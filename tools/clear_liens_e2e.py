@@ -113,6 +113,38 @@ async def main() -> int:
     check({m.id for m in deux} <= effaces, "+clear 2 liens supprime les 2 messages avec un lien avant la commande",
           f"{len({m.id for m in deux} & effaces)}/2")
 
+    # Revue Codex (PR #735) : commande sortie de la fenêtre (messages arrivés entre
+    # temps) : jamais plus de 2 messages examinés.
+    trois = [h.build_message(bot, guild, f"pub https://encore{i}.example", author_id=h.TARGET_ID, author_name="m")
+             for i in range(3)]
+
+    def history_sans_commande(self, *, limit=100, **kwargs):
+        async def gen():
+            for message in list(reversed(trois))[:limit]:
+                yield message
+        return gen()
+
+    sys.modules["cogs.moderation"]._CLEAR_COOLDOWNS.clear()
+    discord.abc.Messageable.history = history_sans_commande
+    debut = len(h.CALLS)
+    try:
+        await asyncio.wait_for(h.run_prefix(bot, guild, "+clear 2 liens", author_id=h.ADMIN_ID,
+                                            author_roles=(h.ADMIN_ROLE_ID,)), 20)
+    finally:
+        discord.abc.Messageable.history = original_history
+    await h.settle(idle=1.0, maximum=6)
+    effaces = set()
+    for m, p, js in h.CALLS[debut:]:
+        if p.endswith("bulk-delete"):
+            effaces |= {int(x) for x in (js or {}).get("messages", [])}
+        elif m == "DELETE" and "/messages/" in p:
+            try:
+                effaces.add(int(p.rsplit("/", 1)[-1]))
+            except ValueError:
+                pass
+    check(len({m.id for m in trois} & effaces) == 2, "commande hors fenêtre : 2 messages examinés, pas 3",
+          f"{len({m.id for m in trois} & effaces)}/3 supprimés")
+
     # Revue Codex (PR #735) : le nombre demandé est gardé ; la portée survit à l'IA.
     borne = await ai_actions.parse_action("supprime les messages avec des liens parmi les 20 derniers messages",
                                           guild_id=guild.id, channel_id=h.CID, user_id=h.ADMIN_ID)

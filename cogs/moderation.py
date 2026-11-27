@@ -2107,9 +2107,18 @@ class Moderation(commands.Cog):
             # Revue Codex (PR #735) : le message de la commande ne prend pas une
             # place des « n derniers » (comme pour un +clear ordinaire).
             limite = requested + (1 if invocation_id is not None and salon.id == ctx.channel.id else 0)
+            examines = 0
             try:
                 async for message in salon.history(limit=limite):
-                    if message.id == invocation_id or message.pinned:
+                    if message.id == invocation_id:
+                        continue
+                    # Revue Codex (PR #735) : jamais plus de « n » messages examinés,
+                    # même si la commande n'est plus dans la fenêtre (messages
+                    # arrivés entre-temps, confirmation de l'IA).
+                    if examines >= requested:
+                        break
+                    examines += 1
+                    if message.pinned:
                         continue
                     if LINK_RE.search(str(message.content or "")):
                         cibles.append(message)
