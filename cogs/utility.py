@@ -105,9 +105,11 @@ class EmojiExportView(discord.ui.View):
             )
         self.member = selected
         self.send_export.disabled = False
-        await interaction.response.edit_message(
-            content=f"Destinataire sélectionné : {selected.mention}. Cliquez sur **Envoyer la liste**.",
-            view=self,
+        # Un message Components V2 refuse `content` : on réaffiche le panneau et on confirme à part.
+        await interaction.response.edit_message(view=panels.vue_panneau(self.send_export))
+        await interaction.followup.send(
+            f"Destinataire sélectionné : {selected.mention}. Cliquez sur **Envoyer la liste**.",
+            ephemeral=True,
         )
 
     @discord.ui.button(label="Envoyer la liste", style=discord.ButtonStyle.primary, emoji="📨")
@@ -153,7 +155,8 @@ class EmojiExportView(discord.ui.View):
 
         self.send_export.disabled = True
         self.member_select.disabled = True
-        await interaction.message.edit(view=self)
+        await interaction.message.edit(view=panels.vue_panneau(self.send_export))
+        panels.terminer_vue(self.send_export)
         await interaction.followup.send(
             f"Liste envoyée en message privé à {member.mention}.", ephemeral=True
         )
@@ -1995,7 +1998,9 @@ class Utility(commands.Cog, name="Utility"):
             ),
             kind="primary",
         )
-        await ctx.send(embed=embed, view=EmojiExportView(ctx.author, ctx.guild))
+        await panels.envoyer(
+            ctx, panels.avec_composants(panels.depuis_embed(embed), EmojiExportView(ctx.author, ctx.guild))
+        )
 
     @commands.hybrid_command(name="poll", description="Créer un sondage rapide (réactions 👍/👎).")
     @app_commands.describe(question="La question du sondage")
