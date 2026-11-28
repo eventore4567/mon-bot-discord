@@ -191,8 +191,11 @@ class AiGroupTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(decision.allowed)
 
     async def test_ai_ask_reste_public_pour_tout_le_monde(self):
+        from cogs import setup_v2_core
         from utils import access_matrix
 
+        # L'IA est opt-in depuis le 25/10/2026 : on vérifie la permission sur un serveur où elle est activée.
+        await setup_v2_core.set_module_enabled(self.bot, 1, "ai", True)
         member = SimpleNamespace(id=1, guild_permissions=SimpleNamespace(administrator=False))
         guild = SimpleNamespace(id=1, owner_id=999)
         decision = await access_matrix.evaluate(self.bot, command_name="ai ask", author=member, guild=guild)

@@ -27,7 +27,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
 
-from cogs import ai_disable_guard, v17_extras
+from cogs import ai_disable_guard, setup_v2_core, v17_extras
 from utils import ai_service
 
 
@@ -53,6 +53,7 @@ class DisableGuardSurvivesReapplicationTests(unittest.IsolatedAsyncioTestCase):
     intercalée) sans booter les 51 extensions."""
 
     def setUp(self):
+        setup_v2_core._MODULE_ROW_CACHE.clear()
         self._original_generate = ai_service.generate
 
     def tearDown(self):
@@ -60,7 +61,8 @@ class DisableGuardSurvivesReapplicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bloque_openai_meme_reapplique_par_dessus_une_autre_couche(self):
         bot = SimpleNamespace(db=SimpleNamespace(
-            fetchone=AsyncMock(return_value=_fake_ai_settings_row(enabled=False))
+            fetchone=AsyncMock(return_value=_fake_ai_settings_row(enabled=False)),
+            execute=AsyncMock(),
         ))
         ai_disable_guard._install_service_guard(bot)  # 1ère application
 

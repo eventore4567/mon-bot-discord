@@ -45,12 +45,13 @@ class ModulesOffParDefautTests(unittest.IsolatedAsyncioTestCase):
 
     # ------------------------------------------------------------ serveur neuf
     async def test_un_serveur_neuf_a_tout_de_configurable_inactif(self):
-        for module in ("levels", "economy", "welcome", "goodbye", "tickets", "logs", "roles", "notifications"):
+        # L'IA est opt-in depuis le 25/10/2026 : inactive tant qu'elle n'est pas activée.
+        for module in ("levels", "economy", "welcome", "goodbye", "tickets", "logs", "roles", "notifications", "ai"):
             with self.subTest(module=module):
                 self.assertFalse(await core.module_enabled(self.bot, NEW_GUILD, module))
                 self.assertEqual(await core.module_state(self.bot, NEW_GUILD, module), core.MODULE_STATE_NOT_CONFIGURED)
         # Les protections restent actives.
-        for module in ("moderation", "security", "ai"):
+        for module in ("moderation", "security"):
             with self.subTest(module=module):
                 self.assertTrue(await core.module_enabled(self.bot, NEW_GUILD, module))
 

@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
 
-from cogs import ai_disable_guard
+from cogs import ai_disable_guard, setup_v2_core
 from utils import ai_service, proof_service
 
 
@@ -39,7 +39,8 @@ def _fake_bot(*, ai_enabled: bool):
         "language": None,
         "logs_enabled": 0,
     }
-    return SimpleNamespace(db=SimpleNamespace(fetchone=AsyncMock(return_value=row)))
+    # execute : le garde passe par setup_v2_core, qui prépare son schéma avant de lire l'état.
+    return SimpleNamespace(db=SimpleNamespace(fetchone=AsyncMock(return_value=row), execute=AsyncMock()))
 
 
 def _fake_openai_response(payload: str):
@@ -48,6 +49,8 @@ def _fake_openai_response(payload: str):
 
 class ProofServiceRespectsAiDisableGuardTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        # Cache d'état des modules partagé par processus : même guild_id d'un test à l'autre.
+        setup_v2_core._MODULE_ROW_CACHE.clear()
         self._original_generate = ai_service.generate
 
     def tearDown(self):

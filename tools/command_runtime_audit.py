@@ -59,8 +59,9 @@ async def run() -> int:
         # Contrat actuel : 97 commandes directes historiques moins les deux retraits
         # produit blacklist-add/blacklist-users = 95. L'ancien alias `me` est aussi
         # marqué retiré, mais n'appartenait pas à ces 97 commandes directes : sa surface
-        # canonique est désormais `stats`, qui reste directe.
-        expected_normal_direct = 97
+        # canonique est désormais `stats`, qui reste directe. Le 24/10/2026, translate et
+        # timestamp sont publiées en commandes directes : 99.
+        expected_normal_direct = 99
         if len(command_catalog_cleanup.NORMAL_DIRECT_COMMANDS) != expected_normal_direct:
             errors.append(
                 "la surface normale doit contenir exactement "
