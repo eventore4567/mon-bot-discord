@@ -469,6 +469,8 @@ class PgConnection:
             logger.debug("SQL Postgres refusé : %s\n%s", exc, sql)
             raise mapped from exc
 
+    _ATTENTE_TX_MAX = 10.0  # secondes d'attente d'une transaction d'une autre tâche
+
     def _tx_etrangere(self) -> bool:
         """Une transaction est ouverte par une AUTRE tâche, encore en vie.
 
@@ -496,15 +498,15 @@ class PgConnection:
         attente = 0.0
         while True:
             await self._lock.acquire()
-            # shortcut: au-delà de 10 s on rejoint comme avant, pour ne jamais
-            # bloquer si la tâche propriétaire attend elle-même celle-ci.
-            if not self._tx_etrangere() or attente >= 10.0:
+            if not self._tx_etrangere():
                 break
             self._lock.release()
+            if attente >= self._ATTENTE_TX_MAX:
+                # Revue Codex #738 (2) : jamais rejoindre en silence (notre commit
+                # ne ferait rien) ; une erreur explicite, comme SQLite verrouillé.
+                raise sqlite3.OperationalError("database is locked")
             await asyncio.sleep(0.02)
             attente += 0.02
-        if attente >= 10.0:
-            logger.warning("Transaction Postgres d'une autre tâche ouverte depuis plus de 10 s : écriture rattachée.")
         try:
             yield
         finally:

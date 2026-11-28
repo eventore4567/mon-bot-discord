@@ -154,3 +154,37 @@ def test_une_transaction_brute_concurrente_attend_au_lieu_d_autocommit():
     assert journal.count("tx-start") == 2
     assert journal.index("tx-start", 1) > journal.index("tx-commit")
     assert journal[-1] == "tx-rollback"
+
+
+def test_attente_trop_longue_echoue_au_lieu_de_rejoindre(monkeypatch):
+    # Revue Codex #738 (2) : après l'attente maximale, ne jamais rejoindre en
+    # silence la transaction d'une autre tâche (son commit ne ferait rien).
+    import sqlite3
+
+    import pytest
+
+    journal: list = []
+    conn = _connexion(journal)
+    monkeypatch.setattr(PgConnection, "_ATTENTE_TX_MAX", 0.05, raising=False)
+
+    async def scenario():
+        ouvert, fini = asyncio.Event(), asyncio.Event()
+
+        async def proprio():
+            await conn.execute("INSERT INTO a (g) VALUES (?)", (1,))
+            ouvert.set()
+            await fini.wait()
+            await conn.rollback()
+
+        async def autre():
+            await ouvert.wait()
+            try:
+                with pytest.raises(sqlite3.OperationalError):
+                    await conn.execute("UPDATE economy SET cash = 0 WHERE g = ?", (1,))
+            finally:
+                fini.set()
+
+        await asyncio.gather(proprio(), autre())
+
+    asyncio.run(scenario())
+    assert "main:SAVEPOINT" not in journal
