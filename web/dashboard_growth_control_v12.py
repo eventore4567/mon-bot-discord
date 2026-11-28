@@ -172,6 +172,14 @@ def _install_listener(bot) -> None:
                 emojis = json.loads(rule.get("emojis_json") or "[]")
             except Exception:
                 emojis = []
+            # 28/11/2026 : les règles enregistrées avec des emojis collés
+            # (« 👍👎 » en un seul jeton) réagissent maintenant avec chacun.
+            try:
+                from cogs.setup_v2_ui import decouper_emojis
+
+                emojis = [e for brut in emojis for e in decouper_emojis(str(brut))]
+            except Exception:
+                logger.debug("Découpage des emojis impossible", exc_info=True)
             for raw in emojis[:8]:
                 token = str(raw).strip()
                 if not token:
