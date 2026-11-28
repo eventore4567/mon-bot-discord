@@ -120,3 +120,37 @@ def test_une_transaction_abandonnee_reste_reprenable():
 
     asyncio.run(scenario())
     assert journal.count("tx-commit") == 1
+
+
+def test_une_transaction_brute_concurrente_attend_au_lieu_d_autocommit():
+    # Revue Codex #738 : un achat (plusieurs _conn.execute puis commit/rollback)
+    # lancé pendant la transaction d'une autre tâche doit garder SA transaction,
+    # pas passer instruction par instruction en autocommit.
+    journal: list = []
+    conn = _connexion(journal)
+
+    async def scenario():
+        a_ouvert = asyncio.Event()
+
+        async def activite():
+            await conn.execute("INSERT INTO activity (g) VALUES (?)", (1,))
+            a_ouvert.set()
+            await asyncio.sleep(0.1)
+            journal.append("activite-commit")
+            await conn.commit()
+
+        async def achat():
+            await a_ouvert.wait()
+            await conn.execute("INSERT INTO shop_role_purchases (g) VALUES (?)", (1,))
+            await conn.execute("UPDATE economy SET cash = cash - 5 WHERE g = ?", (1,))
+            journal.append("achat-rollback")
+            await conn.rollback()
+
+        await asyncio.gather(activite(), achat())
+
+    asyncio.run(scenario())
+    assert "pool-ecriture" not in journal
+    # L'achat n'ouvre sa transaction qu'après la fin de l'autre, et l'annule bien.
+    assert journal.count("tx-start") == 2
+    assert journal.index("tx-start", 1) > journal.index("tx-commit")
+    assert journal[-1] == "tx-rollback"

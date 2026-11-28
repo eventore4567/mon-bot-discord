@@ -25,6 +25,7 @@ reste le défaut.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import decimal
 import logging
 import os
@@ -379,7 +380,7 @@ class PgConnection:
             elif word == "ROLLBACK":
                 await self.rollback()
             elif word == "BEGIN":
-                async with self._lock:
+                async with self._verrou_ecriture():
                     await self._begin()
             return PgCursor()
         if kind == "select" and (self._tx is None or self._tx_etrangere()):
@@ -387,11 +388,7 @@ class PgConnection:
         cle_ddl = _cle_ddl_idempotent(translated.sql) if kind == "ddl" else None
         if cle_ddl is not None and self._tx is None and cle_ddl in self._ddl_idempotents:
             return PgCursor()
-        if kind == "dml" and self._pool is not None and self._tx_etrangere():
-            # Écriture isolée d'une autre tâche : autocommit sur le pool, sans
-            # rejoindre (ni valider plus tard) la transaction en cours.
-            return await self._ecrire_sur_le_pool(translated, params)
-        async with self._lock:
+        async with self._verrou_ecriture():
             opened_here = False
             if kind == "dml" and self._tx is None:
                 await self._begin()
@@ -487,6 +484,31 @@ class PgConnection:
             and not proprio.done()
             and proprio is not asyncio.current_task()
         )
+
+    @contextlib.asynccontextmanager
+    async def _verrou_ecriture(self):
+        """Le verrou principal, une fois la transaction d'une autre tâche finie.
+
+        Revue Codex #738 : un appelant de ``execute`` brut (un achat : réserver,
+        débiter, journaliser, puis commit) attend son tour et ouvre SA
+        transaction, au lieu de rejoindre celle d'une autre tâche.
+        """
+        attente = 0.0
+        while True:
+            await self._lock.acquire()
+            # shortcut: au-delà de 10 s on rejoint comme avant, pour ne jamais
+            # bloquer si la tâche propriétaire attend elle-même celle-ci.
+            if not self._tx_etrangere() or attente >= 10.0:
+                break
+            self._lock.release()
+            await asyncio.sleep(0.02)
+            attente += 0.02
+        if attente >= 10.0:
+            logger.warning("Transaction Postgres d'une autre tâche ouverte depuis plus de 10 s : écriture rattachée.")
+        try:
+            yield
+        finally:
+            self._lock.release()
 
     async def _begin(self) -> None:
         self._tx_proprio = asyncio.current_task()
