@@ -4340,7 +4340,11 @@ class AutoMod(commands.Cog, name="Automod"):
             INVITE_RE.search(link_text) or INVITE_RE.search(_recoller_hotes_invitation(text_normalization.normaliser(text)))
         ):
             return "Invitation Discord envoyée par une application externe."
-        if conf.get("antilink") and LINK_RE.search(link_text):
+        # Revue Codex (PR #735) : le mode « sauf GIFs » vaut aussi pour les
+        # applications externes (un GIF Tenor envoyé par une appli installée).
+        if conf.get("antilink") and LINK_RE.search(link_text) and not (
+            conf.get("antilink_gifs") and _que_des_gifs(link_text) and _que_des_gifs(text)
+        ):
             return "Lien envoyé par une application externe."
         key = (message.guild.id, message.interaction_metadata.user.id)
         bursts = self._external_app_bursts.setdefault(key, [])

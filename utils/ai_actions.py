@@ -1088,22 +1088,25 @@ def local_parse(question: str) -> ParsedAction | None:
     normalized = normalize_text(question)
     if not normalized:
         return None
-    normalized = _SUPPRIME_ABREGE.sub("supprime", normalized)
-    question = _SUPPRIME_ABREGE.sub("supprime", question)
-    if _LIENS_EXISTANTS.search(normalized) and not _extract_link_or_domain(question):
-        portee = "serveur" if re.search(r"\b(?:serv|serveur|partout|tous les salons)\b", normalized) else "salon"
-        emplacement = {"scope": portee}
-        # Revue Codex (PR #735) : « parmi les 20 derniers messages » limite la purge.
-        nombre = re.search(r"\b(\d{1,3})\b", normalized)
-        if nombre:
-            emplacement["count"] = max(2, min(int(nombre.group(1)), 100))
-        return ParsedAction("moderation.purge_links", emplacement, 99, "local")
-
     # -------- actions Discord natives fréquentes --------
     # Les fautes usuelles sont volontairement tolérées ici : le modèle reste le repli.
+    # Revue Codex (PR #735) : l'embed passe AVANT la purge des liens (son TEXTE
+    # peut parler de supprimer des liens), et sur la question d'origine.
     embed_action = _extract_embed_request(question)
     if embed_action is not None:
         return embed_action
+
+    # « sup / suprime » ne servent qu'à DÉTECTER l'intention : la question et
+    # ses contenus (textes, noms, adresses) ne sont jamais réécrits.
+    intention = _SUPPRIME_ABREGE.sub("supprime", normalized)
+    if _LIENS_EXISTANTS.search(intention) and not _extract_link_or_domain(question):
+        portee = "serveur" if re.search(r"\b(?:serv|serveur|partout|tous les salons)\b", intention) else "salon"
+        emplacement = {"scope": portee}
+        # Revue Codex (PR #735) : « parmi les 20 derniers messages » limite la purge.
+        nombre = re.search(r"\b(\d{1,3})\b", intention)
+        if nombre:
+            emplacement["count"] = max(2, min(int(nombre.group(1)), 100))
+        return ParsedAction("moderation.purge_links", emplacement, 99, "local")
 
     link = _extract_link_or_domain(question)
     if link and re.search(
