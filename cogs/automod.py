@@ -130,7 +130,13 @@ _COMMON_TLDS = (
     "pl|tr|in|jp|cn|kr|au|nz|br|mx|ar|za|tk|to|link|club|live|news|cloud|"
     "digital|world|vip|fun|games|social|xn--[a-z0-9]{2,}"
 )
-_VIRGULE_AVANT_TLD_RE = re.compile(rf"\s*,\s*({_COMMON_TLDS})\b", re.IGNORECASE)
+#: 28/11/2026 : une candidature « je suis actif, pro, impartial » était
+#: supprimée comme lien (« actif.pro »). Une virgule ne devient un point que
+#: devant une extension qui n'est JAMAIS un mot courant : « pro », « me »,
+#: « de », « in », « to », « live », « fun », « info », « shop », « ca » (ça)…
+#: en sont exclues. « exemple ,com » et « discord ,gg » restent détectés.
+_TLDS_VIRGULE = "com|net|org|gg|io|xyz|ru|tk|cc|ly|biz|link|dev|fr|uk|eu|xn--[a-z0-9]{2,}"
+_VIRGULE_AVANT_TLD_RE = re.compile(rf"\s*,\s*({_TLDS_VIRGULE})\b", re.IGNORECASE)
 _ESPACE_AVANT_TLD_RE = re.compile(rf"(?<=[a-z0-9])\s+\.\s*({_COMMON_TLDS})\b", re.IGNORECASE)
 # « discord.gg /abcd » : l'espace avant le chemin casse INVITE_RE, qui exige
 # « /quelquechose » collé à l'hôte.
