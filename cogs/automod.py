@@ -130,7 +130,13 @@ _COMMON_TLDS = (
     "pl|tr|in|jp|cn|kr|au|nz|br|mx|ar|za|tk|to|link|club|live|news|cloud|"
     "digital|world|vip|fun|games|social|xn--[a-z0-9]{2,}"
 )
-_VIRGULE_AVANT_TLD_RE = re.compile(rf"\s*,\s*({_COMMON_TLDS})\b", re.IGNORECASE)
+#: 28/11/2026 : une candidature « je suis actif, pro, impartial » était
+#: supprimée comme lien (« actif.pro »). Une virgule ne devient un point que
+#: devant une extension qui n'est JAMAIS un mot courant : « pro », « me »,
+#: « de », « in », « to », « live », « fun », « info », « shop », « ca » (ça)…
+#: en sont exclues. « exemple ,com » et « discord ,gg » restent détectés.
+_TLDS_VIRGULE = "com|net|org|gg|io|xyz|ru|tk|cc|ly|biz|link|dev|fr|uk|eu|xn--[a-z0-9]{2,}"
+_VIRGULE_AVANT_TLD_RE = re.compile(rf"\s*,\s*({_TLDS_VIRGULE})\b", re.IGNORECASE)
 _ESPACE_AVANT_TLD_RE = re.compile(rf"(?<=[a-z0-9])\s+\.\s*({_COMMON_TLDS})\b", re.IGNORECASE)
 # « discord.gg /abcd » : l'espace avant le chemin casse INVITE_RE, qui exige
 # « /quelquechose » collé à l'hôte.
@@ -1141,6 +1147,43 @@ def _canonical_whitelist_domain(value: str) -> str | None:
     if not _WHITELIST_DOMAIN_RE.fullmatch(host):
         return None
     return host
+
+
+#: 27/11/2026 : hôtes de GIF laissés passer quand l'anti-liens est réglé
+#: « sauf GIFs ». Les fichiers Discord ne comptent que s'ils finissent en .gif.
+GIF_HOTES = ("tenor.com", "giphy.com", "gfycat.com", "klipy.com")
+GIF_HOTES_DISCORD = ("cdn.discordapp.com", "media.discordapp.net")
+
+
+def _que_des_gifs(contenu: str) -> bool:
+    """Vrai si TOUS les liens du message sont des GIFs (aucun autre lien)."""
+    liens = [m.group(0) for m in LINK_RE.finditer(str(contenu or ""))]
+    if not liens:
+        return False
+    from urllib.parse import urlsplit
+
+    for lien in liens:
+        # Revue Codex (PR #735) : un navigateur lit « \\ » comme « / » :
+        # « evil.com\\@tenor.com » mène à evil.com. On lit le lien comme lui.
+        brut = lien.strip("<>()[]{}.,;!?").casefold().replace("\\", "/")
+        if not re.match(r"^[a-z][a-z0-9+.-]*://", brut):
+            brut = "https://" + brut
+        # Revue Codex (PR #735) : le VRAI hôte, lu par urlsplit. Couper sur « / »
+        # puis prendre ce qui suit « @ » faisait de « evil.com?@tenor.com » un
+        # lien Tenor alors qu'il mène à evil.com.
+        try:
+            morceaux = urlsplit(brut)
+            hote = (morceaux.hostname or "").strip(".")
+        except ValueError:
+            return False
+        if not hote:
+            return False
+        if any(hote == d or hote.endswith("." + d) for d in GIF_HOTES):
+            continue
+        if hote in GIF_HOTES_DISCORD and morceaux.path.endswith(".gif"):
+            continue
+        return False
+    return True
 
 
 def _domain_allowed(content_lower: str, allowed_domains: list[str]) -> bool:
@@ -4297,7 +4340,11 @@ class AutoMod(commands.Cog, name="Automod"):
             INVITE_RE.search(link_text) or INVITE_RE.search(_recoller_hotes_invitation(text_normalization.normaliser(text)))
         ):
             return "Invitation Discord envoyée par une application externe."
-        if conf.get("antilink") and LINK_RE.search(link_text):
+        # Revue Codex (PR #735) : le mode « sauf GIFs » vaut aussi pour les
+        # applications externes (un GIF Tenor envoyé par une appli installée).
+        if conf.get("antilink") and LINK_RE.search(link_text) and not (
+            conf.get("antilink_gifs") and _que_des_gifs(link_text) and _que_des_gifs(text)
+        ):
             return "Lien envoyé par une application externe."
         key = (message.guild.id, message.interaction_metadata.user.id)
         bursts = self._external_app_bursts.setdefault(key, [])
@@ -4640,6 +4687,7 @@ class AutoMod(commands.Cog, name="Automod"):
             and conf.get("antilink")
             and conf.get("antilink_strict")
             and LINK_RE.search(link_content)
+            and not (conf.get("antilink_gifs") and _que_des_gifs(link_content) and _que_des_gifs(message.content))
             and await self.security_filter_applies_to(message, "antilink")
         ):
             return await self._delete_and_warn(
@@ -4791,7 +4839,12 @@ class AutoMod(commands.Cog, name="Automod"):
             and LINK_RE.search(link_content)
         ):
             allowed = await self.get_whitelist_domains_cached(message.guild.id)
-            if not _domain_allowed(link_content, allowed):
+            # Revue Codex (PR #735) : l'exemption GIF se vérifie AUSSI sur le texte
+            # d'origine — la normalisation replie « tеnor.com » (е cyrillique) en
+            # « tenor.com », un tout autre domaine.
+            if not _domain_allowed(link_content, allowed) and not (
+                conf.get("antilink_gifs") and _que_des_gifs(link_content) and _que_des_gifs(message.content)
+            ):
                 return await self._delete_and_warn(
                     message,
                     "Lien non autorisé.",
