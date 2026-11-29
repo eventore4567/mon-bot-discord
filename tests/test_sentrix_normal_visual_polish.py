@@ -42,10 +42,12 @@ def test_public_site_preserves_real_actions_and_has_polished_copy():
 
 def test_public_site_aligns_cards_and_mobile_typography():
     html = page()
+    # 29/11/2026 : refonte « Phare » — mêmes grilles alignées, valeurs revues
+    # (colonne des commandes à 230px, questions dans la police des titres).
     for required in (
-        ".commands div{display:grid;grid-template-columns:minmax(220px,.8fr) 1.2fr",
+        ".commands div{display:grid;grid-template-columns:minmax(230px,.8fr) 1.2fr",
         ".facts{display:grid;grid-template-columns:repeat(3,1fr)",
-        "summary{cursor:pointer;font-weight:600;font-size:18px",
+        "summary{cursor:pointer;font:650 18px/1.4 var(--titre)",
         "@media(max-width:720px)",
         "@media(max-width:430px)",
         "@media(prefers-reduced-motion:reduce)",

@@ -139,3 +139,17 @@ def test_aucun_selecteur_unique_n_est_parcouru_en_boucle():
     noms = set(re.findall(r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\$\(", page))
     fautifs = sorted(n for n in noms if re.search(rf"\b{re.escape(n)}\.forEach\b", page))
     assert not fautifs, f"parcourus alors qu'ils ne sont pas des tableaux : {fautifs}"
+
+
+def test_identite_phare_accueil_et_dashboard():
+    """29/11/2026 : refonte « Phare » — accueil et dashboard partagent la même
+    identité (bleu nuit + un seul signal ambré), sans les tics génériques."""
+    page = _html()
+    assert 'class="garde"' in page and "Raid détecté" in page and "Retour au calme" in page
+    assert "--nuit:#0d1320" in page and "--phare:#f4b740" in page
+    assert 'class="kicker"' not in page and "text-transform:uppercase" not in page
+    assert '<span class="n">01</span>' not in page
+    css = (Path(__file__).resolve().parents[1] / "web/dashboard_ui/app.css").read_text(encoding="utf-8")
+    assert "--bg:#0d1320" in css and "--blue:#f4b740" in css
+    js = (Path(__file__).resolve().parents[1] / "web/dashboard_ui/js/42_profile.js").read_text(encoding="utf-8")
+    assert "sentrix: { bg:'#0d1320'" in js and "#8f86ff" not in js
