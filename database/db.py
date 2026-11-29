@@ -1623,6 +1623,13 @@ class _SharedConnection:
     async def __aexit__(self, *exc):
         return False
 
+# 29/11/2026 : SQLite n'a qu'un écrivain à la fois, et le bot ouvre plusieurs
+# connexions sur le même fichier (principale, transactions dédiées, historique
+# des logs). Les 5 s par défaut d'aiosqlite donnaient « database is locked » sous
+# charge ; 30 s, comme les connexions de sauvegarde.
+_ATTENTE_VERROU_SQLITE = 30.0
+
+
 class Database:
     """Petit wrapper async autour d'aiosqlite, partagé par tous les cogs."""
 
@@ -1671,7 +1678,7 @@ class Database:
         ouvert ; Postgres : la connexion principale, déjà sérialisée)."""
         if self.backend == "postgres":
             return _SharedConnection(self._conn)
-        return aiosqlite.connect(self.path)
+        return aiosqlite.connect(self.path, timeout=_ATTENTE_VERROU_SQLITE)
 
     async def connect(self):
         global ACTIVE
@@ -1687,7 +1694,7 @@ class Database:
             )
         else:
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-            self._conn = await aiosqlite.connect(self.path)
+            self._conn = await aiosqlite.connect(self.path, timeout=_ATTENTE_VERROU_SQLITE)
         self._conn.row_factory = aiosqlite.Row
         # WAL = lectures/écritures concurrentes sans se bloquer mutuellement.
         # synchronous=NORMAL = bon compromis vitesse/sécurité, recommandé avec WAL.
