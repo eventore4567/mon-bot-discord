@@ -38,7 +38,8 @@ async def main() -> int:
 
     libelles = [b.label for b in await boutons()]
     check(not any(str(l).startswith("Mode raid") for l in libelles), "plus de bouton manuel « Mode raid »", str(libelles))
-    check(any(str(l).startswith("Raids") for l in libelles), "l'anti-raid automatique (« Raids ») reste", str(libelles))
+    # 29/11/2026 : le bouton s'appelle « Anti-raid auto » (avant « Raids », qui ne disait pas que c'est automatique).
+    check(any(str(l).startswith("Anti-raid auto") for l in libelles), "l'anti-raid automatique (« Anti-raid auto ») reste", str(libelles))
 
     await raid_mode.armer_manuel(bot, guild, h.ADMIN_ID)
     desarmer = [b for b in await boutons() if b.label == "Désarmer le mode raid"]

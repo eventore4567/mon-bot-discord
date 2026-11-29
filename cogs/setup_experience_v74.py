@@ -511,8 +511,12 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         resumes = await self._resumes_sections(english, states, resume)
         for cle, nom_fr, nom_en, _icone, _desc_fr, _desc_en, _pages in SECTIONS:
+            # 29/11/2026 : même règle que la page Sécurité, « vert = actif » : une
+            # section dont un module tourne a son bouton vert, sinon gris.
+            section_active = any(states.get(page) == "enabled" for page in _pages)
             ouvrir = discord.ui.Button(
-                label="Open" if english else "Ouvrir", style=discord.ButtonStyle.secondary,
+                label="Open" if english else "Ouvrir",
+                style=discord.ButtonStyle.success if section_active else discord.ButtonStyle.secondary,
                 emoji=icons.partiel("sentrix_fleche") or None,
             )
 
@@ -632,7 +636,11 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             "protections": protections, "protegees": protegees, "total": total,
             "bridees": bridees, "inertes": inertes, "degradees": degradees,
             "verdict": verdict,
-            "ligne": f"🛡️ **{protegees}/{total}** " + ("protections on" if english else "protections actives") + f" · {verdict}",
+            # 29/11/2026 (« trop de trucs ») : « 7/8 · 1 coupée » disait deux fois la
+            # même chose ; le bouton gris montre laquelle. Le verdict ne reste que
+            # quand il apporte quelque chose (tout est actif, ou bridé).
+            "ligne": f"🛡️ **{protegees}/{total}** " + ("protections on" if english else "protections actives")
+                     + (f" · {verdict}" if protegees == total else "."),
         }
 
     def _nom_cle(self, cle: str, english: bool) -> str:
@@ -758,12 +766,11 @@ class SentriXSetupV74(v73.SentriXSetupV73):
                 "🔴 **Raid mode ARMED** — every new member is kicked." if english
                 else "🔴 **Mode raid ARMÉ** — chaque nouvel arrivant est expulsé."
             )
+        lignes.append(
+            "-# Green = on. One click turns it on or off." if english
+            else "-# Vert = active. Un clic l'allume ou la coupe."
+        )
         container.add_item(discord.ui.TextDisplay("\n".join(lignes)))
-        container.add_item(discord.ui.Separator())
-        container.add_item(discord.ui.TextDisplay(
-            "### Protections\n-# Green = on. One click turns it on or off." if english
-            else "### Protections\n-# Vert = active. Un clic l'allume ou la coupe."
-        ))
 
         boutons = []
         for cle, nom in securite_simple.PROTECTION_RECOMMANDEE:
@@ -820,7 +827,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             await mots_bloques.ouvrir(interaction, self.guild)
 
         mots.callback = ouvrir_mots
-        container.add_item(discord.ui.ActionRow(*((tout, raid, mots) if arme else (tout, mots))))
+        # Tout est déjà actif : le bouton grisé n'était que du bruit.
+        rangee = [b for b in (tout, raid if arme else None, mots) if b is not None and not (b is tout and tout.disabled)]
+        container.add_item(discord.ui.ActionRow(*rangee))
 
         avance = discord.ui.Button(
             label="Advanced settings" if english else "Réglages avancés",

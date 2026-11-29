@@ -1805,15 +1805,38 @@ class Logs(commands.Cog, name="Logs"):
 
         if len(fields) == 1:
             return
-        actor, audit = await self._audit_actor(
-            after.guild,
-            discord.AuditLogAction.channel_update
-            if len(fields) > 2 or not change_perms
-            else discord.AuditLogAction.overwrite_update,
-            after.id,
-        )
-        if actor:
-            fields.append(("Responsable", _user_ref(actor.id), True))
+        if len(fields) > 2 or not change_perms:
+            actor, audit = await self._audit_actor(
+                after.guild, discord.AuditLogAction.channel_update, after.id
+            )
+        else:
+            # 29/11/2026 : « pourquoi ça montre pas qui a mis les permissions ».
+            # Donner des permissions à un nouveau rôle est un overwrite_create
+            # pour Discord, en retirer un overwrite_delete : seul overwrite_update
+            # était cherché. On cherche l'action qui s'est VRAIMENT produite
+            # (revue Codex #742 : sinon le retrait de Bob était attribué à Alice,
+            # qui avait ajouté le rôle juste avant).
+            avant_ow = getattr(before, "overwrites", {}) or {}
+            apres_ow = getattr(after, "overwrites", {}) or {}
+            actions = {
+                discord.AuditLogAction.overwrite_create if cible not in avant_ow
+                else discord.AuditLogAction.overwrite_delete if cible not in apres_ow
+                else discord.AuditLogAction.overwrite_update
+                for cible, *_ in change_perms
+            }
+            trouves = [
+                t for t in await asyncio.gather(*(
+                    self._audit_actor(after.guild, action, after.id) for action in actions
+                ))
+                if t[0] is not None
+            ]
+            # Plusieurs actions mêlées : l'entrée la plus récente (ID Discord croissant).
+            actor, audit = max(trouves, key=lambda t: getattr(t[1], "id", 0) or 0) if trouves else (None, None)
+        fields.append((
+            "Responsable",
+            _user_ref(actor.id) if actor else "Introuvable dans le journal d'audit",
+            True,
+        ))
         panel = self._embed(
             "Catégorie modifiée" if est_categorie else "Salon modifié", fields=fields
         )

@@ -34,7 +34,7 @@ PROTECTION_COURTE = (
     ("antiinvite", "pub"),
     ("antiscam", "arnaques"),
     ("antiinsult", "insultes"),
-    ("antiraid", "raids"),
+    ("antiraid", "anti-raid auto"),  # 29/11/2026 : le mode automatique, nommé comme tel
     ("antibot", "bots"),
     ("antinuke", "nuke"),
 )
