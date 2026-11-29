@@ -34,7 +34,7 @@ function accentAlpha(hex, alpha = .18) {
 }
 const DASHBOARD_THEME_BASES = {
   // 04/11/2026 : thème par défaut « sobre », mêmes teintes que la page d'accueil.
-  sentrix: { bg:'#141311', bg2:'#181715', rail:'#181715', sidebar:'#181715', panel:'#1c1b18', panel2:'#22201d', panel3:'#2a2824', line:'#34312c', line2:'#433f39', text:'#efebe3', muted:'#958f84', soft:'#c9c3b8', hover:'#22201d', success:'#55d69a', warning:'#efbd61', danger:'#ff7081' },
+  sentrix: { bg:'#0d1320', bg2:'#111829', rail:'#0b1019', sidebar:'#111829', panel:'#141c2c', panel2:'#1a2437', panel3:'#212d43', line:'#26324a', line2:'#33415c', text:'#e9eef6', muted:'#8e9aab', soft:'#bac4d4', hover:'#1a2437', success:'#4cc38a', warning:'#f4b740', danger:'#f0616d' },
   oled: { bg:'#000000', bg2:'#050607', rail:'#020304', sidebar:'#020304', panel:'#0b0d10', panel2:'#101318', panel3:'#15191f', line:'#1c222a', line2:'#29313b', text:'#f7f7f8', muted:'#9ba3ad', soft:'#c8ced6', hover:'#101318', success:'#55d69a', warning:'#efbd61', danger:'#ff7081' },
   midnight: { bg:'#070b14', bg2:'#0b111d', rail:'#080d17', sidebar:'#0b111d', panel:'#111827', panel2:'#162033', panel3:'#1d2a40', line:'#23324a', line2:'#31435f', text:'#f1f6ff', muted:'#8fa0b8', soft:'#c0ccda', hover:'#162033', success:'#4ed69d', warning:'#f0bd66', danger:'#ff7485' },
   graphite: { bg:'#0d0e10', bg2:'#121417', rail:'#101214', sidebar:'#121417', panel:'#181b1f', panel2:'#1e2227', panel3:'#252a30', line:'#30363d', line2:'#3b434c', text:'#f3f4f6', muted:'#9aa1aa', soft:'#c6cbd1', hover:'#1e2227', success:'#58d39a', warning:'#eebd67', danger:'#ff7586' },
@@ -161,7 +161,7 @@ function captureThemeSnapshot(name='') {
     id: String(Date.now()),
     name: String(name||'').trim().slice(0,32) || 'Mon thème',
     theme,
-    accent: normalizeAccent((()=>{try{return localStorage.getItem('sentrix:accent')||'#8f86ff';}catch(_){return '#8f86ff';}})()),
+    accent: normalizeAccent((()=>{try{return localStorage.getItem('sentrix:accent')||'#f4b740';}catch(_){return '#f4b740';}})()),
     colors: readThemeColors(theme),
     banner:(()=>{try{return localStorage.getItem('sentrix:banner')||'minimal';}catch(_){return 'minimal';}})(),
     density:(()=>{try{return localStorage.getItem('sentrix:density')||'comfortable';}catch(_){return 'comfortable';}})(),
@@ -187,10 +187,10 @@ function applyThemeSnapshot(snapshot) {
 function applyGlobalPreferences() {
   // 04/11/2026 : défauts « sobres » — accent violet, sans halo, bannière minimale.
   // Les préférences déjà enregistrées par l'utilisateur restent prioritaires.
-  let theme='sentrix',accent='#8f86ff',reduced=false,glow=false,density='comfortable',radius='rounded',banner='minimal';
+  let theme='sentrix',accent='#f4b740',reduced=false,glow=false,density='comfortable',radius='rounded',banner='minimal';
   try {
     theme=localStorage.getItem('sentrix:theme')||'sentrix';
-    accent=normalizeAccent(localStorage.getItem('sentrix:accent')||'#8f86ff');
+    accent=normalizeAccent(localStorage.getItem('sentrix:accent')||'#f4b740');
     reduced=localStorage.getItem('sentrix:reduce-motion')==='1';
     glow=localStorage.getItem('sentrix:glow')==='1';
     density=localStorage.getItem('sentrix:density')||'comfortable';

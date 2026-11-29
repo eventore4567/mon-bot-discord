@@ -14,7 +14,7 @@ PAGE_TEMPLATE = r'''<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f4f1ea">
+<meta name="theme-color" content="#0d1320">
 <meta name="color-scheme" content="light dark">
 <title>SentriX — le bot qui garde votre serveur Discord en ordre</title>
 <meta name="description" content="SentriX modère, protège contre les raids et les nukes, gère tickets, logs, musique et économie. Réglages avec /setup ou depuis le dashboard. Gratuit.">
@@ -27,57 +27,75 @@ PAGE_TEMPLATE = r'''<!doctype html>
 <meta property="og:url" content="__CANONICAL__">
 <meta name="twitter:card" content="summary_large_image">
 <style>
-/* 04/11/2026 : refonte « éditoriale ». L'ancienne page avait tous les tics d'une
-   page générée (slogan en dégradé, halos, cubes 3D, fausse maquette, pastilles) :
-   ici du papier, de l'encre, une seule couleur, et le vrai produit. */
+/* 29/11/2026 : refonte « Phare ». SentriX est un veilleur : un poste de garde
+   de nuit, un seul signal ambré. Polices système (la CSP interdit les webfonts).
+   L'élément marquant est le journal de garde du haut ; le reste reste calme. */
 :root{
-  --paper:#f4f1ea;--paper2:#ebe6db;--ink:#17161b;--soft:#4c4955;--muted:#7a7684;
-  --line:#d9d2c3;--accent:#4b3fd1;--accent-ink:#ffffff;--red:#d23f3f;
+  --nuit:#0d1320;--coque:#141c2c;--coque2:#1a2437;--trait:#26324a;
+  --texte:#e9eef6;--brume:#8e9aab;--doux:#bac4d4;
+  --phare:#f4b740;--phare-encre:#1b1404;--phare-texte:#f4b740;
+  --vert:#4cc38a;--rouge:#f0616d;--bleu:#6aa8ff;
   --discord:#313338;--discord2:#2b2d31;--discord-text:#dbdee1;--discord-muted:#949ba4;
-  --serif:ui-serif,"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  --titre:"Avenir Next","Avenir","Segoe UI Variable Display","Segoe UI",ui-sans-serif,system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
-@media(prefers-color-scheme:dark){:root{
-  --paper:#151412;--paper2:#1d1b18;--ink:#efebe3;--soft:#c3bdb2;--muted:#8f897e;
-  --line:#33302b;--accent:#8f86ff;--accent-ink:#151412;
+@media(prefers-color-scheme:light){:root{
+  --nuit:#f4f6fa;--coque:#ffffff;--coque2:#eef2f8;--trait:#d9e0eb;
+  --texte:#121a2a;--brume:#5b6679;--doux:#39445a;--phare-texte:#8f6200;
 }}
 *{box-sizing:border-box}
-html{background:var(--paper)}
-body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+html{background:var(--nuit);color-scheme:dark light}
+body{margin:0;color:var(--texte);background:var(--nuit);font:16px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit}
-code,kbd{font:500 .92em/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.skip{position:absolute;left:-999px;top:8px;background:var(--ink);color:var(--paper);padding:8px 12px;border-radius:6px;z-index:10}
+code,kbd{font:500 .9em/1.4 var(--mono)}
+.skip{position:absolute;left:-999px;top:8px;background:var(--phare);color:var(--phare-encre);padding:8px 12px;border-radius:6px;z-index:10}
 .skip:focus{left:8px}
-.wrap{width:min(1080px,calc(100% - 40px));margin:0 auto}
-header.top{border-bottom:1px solid var(--line)}
-.nav{display:flex;align-items:center;gap:28px;height:64px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none;letter-spacing:-.01em}
-.brand img{width:28px;height:28px;border-radius:7px}
-.nav-links{display:flex;gap:22px;margin-left:auto;font-size:15px}
-.nav-links a{text-decoration:none;color:var(--soft)}
-.nav-links a:hover{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
-.menu{display:none;margin-left:auto;background:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--ink);font:inherit}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--ink);color:var(--ink);text-decoration:none;font-weight:600;font-size:15px;white-space:nowrap}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-.btn.ghost{border-color:var(--line)}
-.btn:hover{filter:brightness(.94)}
-.btn:focus-visible,.nav-links a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.auth-notice{width:min(1080px,calc(100% - 40px));margin:14px auto 0;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--paper2);font-size:14px}
-.hero{display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center;padding:72px 0 64px}
-h1,h2,h3{font-family:var(--serif);font-weight:600;letter-spacing:-.015em;line-height:1.08;margin:0}
+.wrap{width:min(1120px,calc(100% - 40px));margin:0 auto}
+header.top{border-bottom:1px solid var(--trait)}
+.nav{display:flex;align-items:center;gap:28px;height:68px}
+.brand{display:flex;align-items:center;gap:10px;font:700 18px/1 var(--titre);text-decoration:none;letter-spacing:-.01em}
+.brand img{width:30px;height:30px;border-radius:8px}
+.nav-links{display:flex;gap:24px;margin-left:auto;font-size:15px}
+.nav-links a{text-decoration:none;color:var(--brume)}
+.nav-links a:hover{color:var(--texte)}
+.menu{display:none;margin-left:auto;background:none;border:1px solid var(--trait);border-radius:8px;padding:6px 10px;color:var(--texte);font:inherit}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 20px;border-radius:10px;border:1px solid var(--trait);color:var(--texte);background:transparent;text-decoration:none;font-weight:650;font-size:15px;white-space:nowrap}
+.btn.primary{background:var(--phare);border-color:var(--phare);color:var(--phare-encre)}
+.btn.ghost{color:var(--doux)}
+.btn:hover{border-color:var(--brume)}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn:focus-visible,.nav-links a:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--phare);outline-offset:3px}
+.auth-notice{width:min(1120px,calc(100% - 40px));margin:14px auto 0;padding:10px 14px;border:1px solid var(--trait);border-left:3px solid var(--phare);border-radius:8px;background:var(--coque);font-size:14px}
+.hero{display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;padding:84px 0 76px}
+h1,h2,h3{font-family:var(--titre);font-weight:700;letter-spacing:-.025em;line-height:1.05;margin:0}
 h1{font-size:clamp(40px,5vw,64px)}
-h2{font-size:clamp(30px,3.4vw,42px)}
-h3{font-size:22px}
-.lead{font-size:19px;color:var(--soft);margin:22px 0 28px;max-width:34em}
+h2{font-size:clamp(28px,3.2vw,40px)}
+h3{font-size:20px;letter-spacing:-.01em}
+.lead{font-size:19px;color:var(--doux);margin:22px 0 30px;max-width:32em}
 .actions{display:flex;flex-wrap:wrap;gap:12px}
-.proof{margin:22px 0 0;color:var(--muted);font-size:15px}
-.proof strong{color:var(--ink);font-variant-numeric:tabular-nums}
-/* Conversation Discord : le vrai rendu de SentriX, pas une maquette inventée. */
-.chat{background:var(--discord);color:var(--discord-text);border-radius:10px;padding:18px 18px 20px;font-size:15px;line-height:1.45;box-shadow:0 1px 0 rgba(0,0,0,.08)}
+.proof{margin:24px 0 0;color:var(--brume);font-size:15px}
+.proof strong{color:var(--texte);font-variant-numeric:tabular-nums}
+/* Journal de garde : ce que SentriX fait pendant un raid, minute par minute. */
+.garde{background:var(--coque);border:1px solid var(--trait);border-radius:16px;overflow:hidden}
+.garde-tete{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--trait);font:650 14px/1 var(--titre)}
+.garde-tete .feu{width:10px;height:10px;border-radius:50%;background:var(--phare);box-shadow:0 0 0 4px rgba(244,183,64,.18)}
+.garde-tete span:last-child{margin-left:auto;color:var(--brume);font:500 13px/1 var(--mono)}
+.garde ol{list-style:none;margin:0;padding:6px 0}
+.garde li{display:grid;grid-template-columns:72px 1fr;gap:14px;padding:12px 18px;border-left:3px solid transparent}
+.garde li+li{border-top:1px solid var(--trait)}
+.garde time{color:var(--brume);font:500 13px/1.5 var(--mono);font-variant-numeric:tabular-nums}
+.garde b{display:block;font-weight:650}
+.garde small{color:var(--brume);font-size:14px}
+.garde li.alerte{border-left-color:var(--rouge)}
+.garde li.action{border-left-color:var(--phare)}
+.garde li.calme{border-left-color:var(--vert)}
+/* Conversation Discord : le vrai rendu de SentriX. */
+.chat{background:var(--discord);color:var(--discord-text);border-radius:12px;padding:18px 18px 20px;font-size:15px;line-height:1.45}
 .msg{display:grid;grid-template-columns:40px 1fr;gap:12px}
 .msg+.msg{margin-top:16px}
 .avatar{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff}
 .avatar.user{background:#5865f2}
-.avatar.bot{background:#2a2470;overflow:hidden}
+.avatar.bot{background:#1a2437;overflow:hidden}
 .avatar.bot img{width:100%;height:100%}
 .who{font-weight:600;color:#f2f3f5}
 .who .tag{display:inline-block;margin-left:6px;padding:0 5px;border-radius:4px;background:#5865f2;color:#fff;font-size:11px;font-weight:700;vertical-align:2px}
@@ -85,53 +103,57 @@ h3{font-size:22px}
 .slash{color:var(--discord-muted);font-size:13px}
 .slash b{color:#c9cdfb;font-weight:600}
 .mention{background:rgba(88,101,242,.3);color:#c9cdfb;border-radius:3px;padding:0 2px}
-.card{margin-top:6px;background:var(--discord2);border-radius:8px;border-left:4px solid var(--red);padding:12px 14px}
+.card{margin-top:6px;background:var(--discord2);border-radius:8px;border-left:4px solid var(--rouge);padding:12px 14px}
 .card.blue{border-left-color:#5865f2}
 .card h4{margin:0 0 4px;font:600 16px/1.3 ui-sans-serif,system-ui,sans-serif;color:#f2f3f5}
 .card p{margin:4px 0;color:var(--discord-text)}
 .card small{color:var(--discord-muted)}
 .card hr{border:0;border-top:1px solid #3f4147;margin:10px 0}
-section.block{padding:72px 0;border-top:1px solid var(--line)}
-.kicker{display:block;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:12px}
-.intro{max-width:40em;color:var(--soft);margin:14px 0 0}
-.commands{margin-top:36px;border-top:1px solid var(--ink)}
-.commands div{display:grid;grid-template-columns:minmax(220px,.8fr) 1.2fr;gap:24px;padding:18px 0;border-bottom:1px solid var(--line)}
-.commands code{font-size:16px;color:var(--ink)}
-.commands p{margin:0;color:var(--soft)}
+section.block{padding:80px 0;border-top:1px solid var(--trait)}
+.intro{max-width:40em;color:var(--doux);margin:14px 0 0}
+.intro a,details a{color:var(--phare-texte)}
+.commands{margin-top:36px;border:1px solid var(--trait);border-radius:14px;overflow:hidden}
+.commands div{display:grid;grid-template-columns:minmax(230px,.8fr) 1.2fr;gap:24px;padding:18px 22px;background:var(--coque)}
+.commands div+div{border-top:1px solid var(--trait)}
+.commands code{font-size:15px;color:var(--phare-texte)}
+.commands p{margin:0;color:var(--doux)}
 .facts{display:grid;grid-template-columns:repeat(3,1fr);gap:40px;margin-top:40px}
-.facts .n{font-family:var(--serif);font-size:15px;color:var(--muted);display:block;margin-bottom:8px}
-.facts p{color:var(--soft);margin:10px 0 0}
-.split{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:start;margin-top:40px}
+.facts>div{border-top:2px solid var(--phare);padding-top:18px}
+.facts p{color:var(--doux);margin:10px 0 0}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:start;margin-top:48px}
 .list{margin:0;padding:0;list-style:none}
-.list li{padding:12px 0;border-bottom:1px solid var(--line)}
-.list li:first-child{border-top:1px solid var(--line)}
-details{border-bottom:1px solid var(--line);padding:18px 0}
-details:first-of-type{border-top:1px solid var(--ink);margin-top:32px}
-summary{cursor:pointer;font-weight:600;font-size:18px;list-style:none}
+.list li{padding:13px 0 13px 22px;border-bottom:1px solid var(--trait);position:relative}
+.list li::before{content:"";position:absolute;left:2px;top:22px;width:8px;height:8px;border-radius:2px;background:var(--phare)}
+.list li:first-child{border-top:1px solid var(--trait)}
+details{border-bottom:1px solid var(--trait);padding:18px 0}
+details:first-of-type{border-top:1px solid var(--trait);margin-top:32px}
+summary{cursor:pointer;font:650 18px/1.4 var(--titre);list-style:none}
 summary::-webkit-details-marker{display:none}
-summary::after{content:"+";float:right;color:var(--muted);font-weight:400}
+summary::after{content:"+";float:right;color:var(--phare-texte);font-weight:400}
 details[open] summary::after{content:"–"}
-details p{color:var(--soft);margin:12px 0 0;max-width:46em}
-.final{padding:80px 0;border-top:1px solid var(--line)}
-.final p{color:var(--soft);margin:14px 0 26px;max-width:36em}
-footer{border-top:1px solid var(--line);padding:28px 0 40px;color:var(--muted);font-size:14px}
+details p{color:var(--doux);margin:12px 0 0;max-width:46em}
+.final{padding:88px 0;border-top:1px solid var(--trait)}
+.final .wrap{border:1px solid var(--trait);border-radius:18px;padding:48px;background:var(--coque)}
+.final p{color:var(--doux);margin:14px 0 26px;max-width:36em}
+footer{border-top:1px solid var(--trait);padding:28px 0 40px;color:var(--brume);font-size:14px}
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px 24px;justify-content:space-between}
 footer nav{display:flex;flex-wrap:wrap;gap:8px 20px}
 footer a{text-decoration:none}
-footer a:hover{color:var(--ink);text-decoration:underline}
+footer a:hover{color:var(--texte)}
 @media(max-width:1180px){.hero{gap:40px}}
-@media(max-width:900px){.hero,.split{grid-template-columns:1fr}.facts{grid-template-columns:1fr;gap:28px}.hero{padding:48px 0}}
+@media(max-width:900px){.hero,.split{grid-template-columns:1fr}.facts{grid-template-columns:1fr;gap:28px}.hero{padding:52px 0}}
 @media(max-width:720px){
-  .nav-links{display:none;position:absolute;left:0;right:0;top:64px;flex-direction:column;gap:0;background:var(--paper);border-bottom:1px solid var(--line);padding:6px 20px 14px;z-index:5}
+  .nav-links{display:none;position:absolute;left:0;right:0;top:68px;flex-direction:column;gap:0;background:var(--nuit);border-bottom:1px solid var(--trait);padding:6px 20px 14px;z-index:5}
   .nav-links.open{display:flex}
   .nav-links a{padding:10px 0}
   .menu{display:inline-flex}
   header.top{position:relative}
   .nav .btn{display:none}
   .commands div{grid-template-columns:1fr;gap:6px}
-  section.block{padding:56px 0}
+  section.block{padding:60px 0}
+  .final .wrap{padding:28px 22px}
 }
-@media(max-width:430px){.wrap{width:calc(100% - 32px)}.lead{font-size:17px}.actions .btn{flex:1 1 100%}}
+@media(max-width:430px){.wrap{width:calc(100% - 32px)}.lead{font-size:17px}.actions .btn{flex:1 1 100%}.garde li{grid-template-columns:1fr;gap:2px}}
 @media(max-width:380px){h1{font-size:36px}.chat{padding:14px}}
 @media(pointer:coarse){.nav-links a{min-height:44px;display:flex;align-items:center}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
@@ -165,27 +187,20 @@ footer a:hover{color:var(--ink);text-decoration:underline}
     </div>
     <p class="proof">Actif sur <strong id="publicGuilds">—</strong> serveurs, pour <strong id="publicMembers">—</strong> membres.</p>
   </div>
-  <div class="chat" aria-label="Exemple de modération dans Discord">
-    <div class="msg">
-      <div class="avatar user" aria-hidden="true">T</div>
-      <div><div class="who">tomioka<time>aujourd'hui à 16:22</time></div>
-        <div class="slash">a utilisé <b>/moderation ban</b></div>
-        <div>membre : <span class="mention">@raider</span> raison : spam de liens</div></div>
-    </div>
-    <div class="msg">
-      <div class="avatar bot" aria-hidden="true"><img src="/sentrix-avatar.png?v=55" alt=""></div>
-      <div><div class="who">SentriX<span class="tag">APP</span><time>aujourd'hui à 16:22</time></div>
-        <div class="card"><h4>🔨 Bannissement effectué</h4>
-          <p>🔴 raider · <span class="mention">@raider</span></p><hr>
-          <p><b>📝 Motif</b><br>spam de liens</p>
-          <small>🛡️ Par tomioka · 📁 Dossier #42 · visible par vous seul</small></div></div>
-    </div>
-  </div>
+  <section class="garde" aria-label="Journal de garde : SentriX pendant un raid">
+    <div class="garde-tete"><span class="feu" aria-hidden="true"></span><span>Journal de garde</span><span>#général</span></div>
+    <ol>
+      <li class="alerte"><time>16:22:04</time><div><b>Raid détecté</b><small>8 comptes arrivés en 10 secondes</small></div></li>
+      <li class="action"><time>16:22:04</time><div><b>Mode raid activé</b><small>Les nouveaux venus sont exclus automatiquement</small></div></li>
+      <li class="action"><time>16:22:05</time><div><b>12 messages de spam supprimés</b><small>Liens d'invitation et mentions en masse</small></div></li>
+      <li class="action"><time>16:22:06</time><div><b>8 comptes exclus</b><small>Un dossier par compte dans vos logs</small></div></li>
+      <li class="calme"><time>16:32:06</time><div><b>Retour au calme</b><small>Mode raid désactivé après 10 minutes sans arrivée suspecte</small></div></li>
+    </ol>
+  </section>
 </div>
 
 <section class="block" id="commandes">
   <div class="wrap">
-    <span class="kicker">Commandes</span>
     <h2>Ce que vous tapez, ce qui se passe.</h2>
     <p class="intro">Toutes les commandes existent en <code>/</code> et avec le préfixe <code>+</code>. La liste complète est sur la page <a href="/commands">Commandes</a>.</p>
     <div class="commands">
@@ -201,22 +216,27 @@ footer a:hover{color:var(--ink);text-decoration:underline}
 
 <section class="block" id="securite">
   <div class="wrap">
-    <span class="kicker">Sécurité</span>
     <h2>Pensé pour les vraies attaques.</h2>
     <div class="facts">
-      <div><span class="n">01</span><h3>Anti-spam</h3><p>Les rafales sont comptées à l'heure d'envoi : même un compte qui lag est sanctionné, dès la première fois. Majuscules, pings répétés et liens d'invitation aussi.</p></div>
-      <div><span class="n">02</span><h3>Anti-nuke</h3><p>Un compte qui supprime des salons ou des rôles en masse est sanctionné, puis tout est recréé : noms, catégories, positions et permissions.</p></div>
-      <div><span class="n">03</span><h3>Logs lisibles</h3><p>Qui, quoi, où, avec la bonne mention. Les messages supprimés, les rôles déplacés, les arrivées et les départs.</p></div>
+      <div><h3>Anti-spam</h3><p>Les rafales sont comptées à l'heure d'envoi : même un compte qui lag est sanctionné, dès la première fois. Majuscules, pings répétés et liens d'invitation aussi.</p></div>
+      <div><h3>Anti-nuke</h3><p>Un compte qui supprime des salons ou des rôles en masse est sanctionné, puis tout est recréé : noms, catégories, positions et permissions.</p></div>
+      <div><h3>Logs lisibles</h3><p>Qui, quoi, où, avec la bonne mention. Les messages supprimés, les rôles déplacés, les arrivées et les départs.</p></div>
     </div>
     <div class="split">
-      <div class="chat" aria-label="Exemple de log">
+      <div class="chat" aria-label="Exemple de modération dans Discord">
+        <div class="msg">
+          <div class="avatar user" aria-hidden="true">T</div>
+          <div><div class="who">tomioka<time>aujourd'hui à 16:22</time></div>
+            <div class="slash">a utilisé <b>/moderation ban</b></div>
+            <div>membre : <span class="mention">@raider</span> raison : spam de liens</div></div>
+        </div>
         <div class="msg">
           <div class="avatar bot" aria-hidden="true"><img src="/sentrix-avatar.png?v=55" alt=""></div>
-          <div><div class="who">Rôles<span class="tag">APP</span><time>aujourd'hui à 17:13</time></div>
-            <div class="card blue"><h4>Rôle déplacé</h4>
-              <p><span class="mention">@Modérateur</span> · 11 → 3 (⬇️ descendu de 8)</p>
-              <p><b>Autres rôles</b> · 8 décalé(s) d'un cran</p>
-              <p><b>Modérateur</b> · <span class="mention">@tomioka</span></p></div></div>
+          <div><div class="who">SentriX<span class="tag">APP</span><time>aujourd'hui à 16:22</time></div>
+            <div class="card"><h4>Bannissement effectué</h4>
+              <p>raider · <span class="mention">@raider</span></p><hr>
+              <p><b>Motif</b><br>spam de liens</p>
+              <small>Par tomioka · Dossier #42 · visible par vous seul</small></div></div>
         </div>
       </div>
       <ul class="list">
@@ -232,7 +252,6 @@ footer a:hover{color:var(--ink);text-decoration:underline}
 <section class="block" id="dashboard">
   <div class="wrap split" style="margin-top:0">
     <div>
-      <span class="kicker">Dashboard</span>
       <h2>Les mêmes réglages, sur grand écran.</h2>
       <p class="intro">Le dashboard reprend ce que fait <code>/setup</code> : modules, logs, AutoMod, tickets, bienvenue, niveaux et économie. Vous vous connectez avec Discord et vous ne voyez que les serveurs que vous gérez.</p>
       <div class="actions" style="margin-top:26px"><a class="btn primary" href="/app" data-dashboard-entry>Ouvrir le dashboard</a><a class="btn ghost" href="/support">Support</a></div>
@@ -248,7 +267,6 @@ footer a:hover{color:var(--ink);text-decoration:underline}
 
 <section class="block" id="faq">
   <div class="wrap">
-    <span class="kicker">Questions</span>
     <h2>Questions fréquentes.</h2>
     <details><summary>C'est vraiment gratuit ?</summary><p>Oui. La modération, la sécurité, les logs, les tickets, la musique et l'économie sont gratuits. La page <a href="/premium">Premium</a> détaille les options en plus.</p></details>
     <details><summary>De quelles permissions SentriX a-t-il besoin ?</summary><p>Celles des modules que vous activez. Pour sanctionner, son rôle doit être placé au-dessus des membres concernés.</p></details>
