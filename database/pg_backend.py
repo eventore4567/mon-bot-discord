@@ -25,6 +25,7 @@ reste le défaut.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import decimal
 import logging
 import os
@@ -256,6 +257,7 @@ class PgConnection:
         self.schema = schema
         self._lock = asyncio.Lock()
         self._tx = None
+        self._tx_proprio = None  # tâche qui a ouvert self._tx
         self._tables: dict[str, TableInfo] = {}
         self._param_types: dict[str, list[str]] = {}
         self._statements: dict[str, Any] = {}
@@ -378,15 +380,15 @@ class PgConnection:
             elif word == "ROLLBACK":
                 await self.rollback()
             elif word == "BEGIN":
-                async with self._lock:
+                async with self._verrou_ecriture():
                     await self._begin()
             return PgCursor()
-        if kind == "select" and self._tx is None:
+        if kind == "select" and (self._tx is None or self._tx_etrangere()):
             return await self._run(self._pool, translated, params, pooled=True)
         cle_ddl = _cle_ddl_idempotent(translated.sql) if kind == "ddl" else None
         if cle_ddl is not None and self._tx is None and cle_ddl in self._ddl_idempotents:
             return PgCursor()
-        async with self._lock:
+        async with self._verrou_ecriture():
             opened_here = False
             if kind == "dml" and self._tx is None:
                 await self._begin()
@@ -429,7 +431,9 @@ class PgConnection:
         """
         params = tuple(parameters or ())
         translated = pg_dialect.translate(sql, self._catalog)
-        if translated.kind == "dml" and self._tx is None and _ECRITURES_EN_PARALLELE and self._pool is not None:
+        if translated.kind == "dml" and self._pool is not None and (
+            self._tx_etrangere() or (self._tx is None and _ECRITURES_EN_PARALLELE)
+        ):
             # 09/11/2026 : « SentriX est lent ». Toutes les écritures isolées passaient
             # par UNE connexion, sous un verrou, une à la fois : sous un salon actif
             # elles faisaient la queue (250 à 500 ms mesurés en production). Une
@@ -465,7 +469,51 @@ class PgConnection:
             logger.debug("SQL Postgres refusé : %s\n%s", exc, sql)
             raise mapped from exc
 
+    _ATTENTE_TX_MAX = 10.0  # secondes d'attente d'une transaction d'une autre tâche
+
+    def _tx_etrangere(self) -> bool:
+        """Une transaction est ouverte par une AUTRE tâche, encore en vie.
+
+        28/11/2026 (audit) : la transaction appartient à la connexion, pas à la
+        tâche. Un log écrit pendant un achat la rejoignait puis la validait à
+        moitié (rôle réservé, argent pas encore débité). Une tâche terminée sans
+        commit ne bloque personne : sa transaction se reprend comme avant.
+        """
+        proprio = self._tx_proprio
+        return (
+            self._tx is not None
+            and proprio is not None
+            and not proprio.done()
+            and proprio is not asyncio.current_task()
+        )
+
+    @contextlib.asynccontextmanager
+    async def _verrou_ecriture(self):
+        """Le verrou principal, une fois la transaction d'une autre tâche finie.
+
+        Revue Codex #738 : un appelant de ``execute`` brut (un achat : réserver,
+        débiter, journaliser, puis commit) attend son tour et ouvre SA
+        transaction, au lieu de rejoindre celle d'une autre tâche.
+        """
+        attente = 0.0
+        while True:
+            await self._lock.acquire()
+            if not self._tx_etrangere():
+                break
+            self._lock.release()
+            if attente >= self._ATTENTE_TX_MAX:
+                # Revue Codex #738 (2) : jamais rejoindre en silence (notre commit
+                # ne ferait rien) ; une erreur explicite, comme SQLite verrouillé.
+                raise sqlite3.OperationalError("database is locked")
+            await asyncio.sleep(0.02)
+            attente += 0.02
+        try:
+            yield
+        finally:
+            self._lock.release()
+
     async def _begin(self) -> None:
+        self._tx_proprio = asyncio.current_task()
         self._tx = self._main.transaction()
         await self._tx.start()
 
@@ -585,7 +633,7 @@ class PgConnection:
     # ------------------------------------------------------------ transactions
 
     async def commit(self) -> None:
-        if self._tx is None:
+        if self._tx is None or self._tx_etrangere():
             return
         async with self._lock:
             tx, self._tx = self._tx, None
@@ -593,7 +641,7 @@ class PgConnection:
                 await tx.commit()
 
     async def rollback(self) -> None:
-        if self._tx is None:
+        if self._tx is None or self._tx_etrangere():
             return
         async with self._lock:
             tx, self._tx = self._tx, None

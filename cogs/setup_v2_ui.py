@@ -1596,12 +1596,50 @@ async def ensure_automation_schema(bot) -> None:
     await channel_message_rules.ensure_schema(bot)
 
 
+_EMOJI_PERSO_RE = re.compile(r"<a?:[A-Za-z0-9_]{2,32}:\d{5,25}>")
+
+
+def decouper_emojis(texte: str) -> list[str]:
+    """« 👍👎🔥 » → ['👍', '👎', '🔥'] ; « <:nom:id> » reste entier.
+
+    28/11/2026 : collés sans espace, plusieurs emojis formaient UN seul jeton ;
+    Discord refusait la réaction et SentriX n'en ajoutait aucune. Les variantes
+    (❤️), couleurs de peau (👍🏽), drapeaux (🇫🇷) et emojis composés (👨‍👩‍👧)
+    restent entiers.
+    """
+    jetons: list[str] = []
+    for morceau in re.split(r"[\s,;]+", str(texte or "")):
+        pos = 0
+        while pos < len(morceau):
+            perso = _EMOJI_PERSO_RE.match(morceau, pos)
+            if perso:
+                jetons.append(perso.group(0))
+                pos = perso.end()
+                continue
+            debut = pos
+            pos += 1
+            if 0x1F1E6 <= ord(morceau[debut]) <= 0x1F1FF and pos < len(morceau) and 0x1F1E6 <= ord(morceau[pos]) <= 0x1F1FF:
+                pos += 1  # drapeau : deux lettres régionales
+            while pos < len(morceau):
+                c = ord(morceau[pos])
+                if c in (0xFE0F, 0xFE0E, 0x20E3) or 0x1F3FB <= c <= 0x1F3FF or 0xE0020 <= c <= 0xE007F:
+                    pos += 1  # variante, keycap, couleur de peau, tag
+                elif c == 0x200D and pos + 1 < len(morceau):
+                    pos += 2  # ZWJ + emoji suivant
+                else:
+                    break
+            jetons.append(morceau[debut:pos])
+    return [j for j in jetons if j]
+
+
 def _automation_emoji_valid(token: str) -> bool:
     value = str(token or "").strip()
     if not value or len(value) > 100:
         return False
     if re.fullmatch(r"<a?:[A-Za-z0-9_]{2,32}:\d{5,25}>", value):
         return True
+    if value.isascii():
+        return False  # une lettre ou un chiffre seul n'est pas un emoji
     return not value.startswith("<") and not value.endswith(">")
 
 
@@ -1687,7 +1725,7 @@ class AutoReactionModal(discord.ui.Modal, title="Réaction automatique"):
                 if len(emojis) >= 8:
                     break
 
-        raw = str(self.emojis.value or "").replace(",", " ").split()
+        raw = decouper_emojis(self.emojis.value)
         for value in raw:
             token = value.strip()
             if token and token not in emojis:
