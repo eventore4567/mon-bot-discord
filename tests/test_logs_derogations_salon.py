@@ -502,3 +502,35 @@ def _embed_simple(titre, fields):
         if valeur:
             e.add_field(name=nom, value=str(valeur), inline=inline)
     return e
+
+
+def test_un_retrait_n_est_pas_attribue_a_celui_qui_avait_ajoute():
+    """Revue Codex #742 : Alice ajoute un rôle au salon, Bob le retire dans les
+    10 s. Le retrait (overwrite_delete) doit être attribué à Bob, pas à Alice."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from cogs import logs as logs_mod
+
+    role = _RoleFactice(15)
+    guild = SimpleNamespace(id=1)
+    commun = dict(id=6, name="annimation", guild=guild, category_id=None, topic=None,
+                  slowmode_delay=0, permissions_synced=False)
+    avant = SimpleNamespace(**commun, overwrites={role: discord.PermissionOverwrite(manage_channels=True)})
+    apres = SimpleNamespace(**commun, overwrites={})
+    alice, bob = SimpleNamespace(id=101), SimpleNamespace(id=202)
+    envoye = {}
+
+    async def audit(_guild, action, _cible, **_k):
+        if action == discord.AuditLogAction.overwrite_create:
+            return alice, SimpleNamespace(id=1000)
+        if action == discord.AuditLogAction.overwrite_delete:
+            return bob, SimpleNamespace(id=2000)
+        return None, None
+
+    async def send(_guild, _type, panel, **_k):
+        envoye["champs"] = {f.name: f.value for f in panel.fields}
+
+    cog = SimpleNamespace(_audit_actor=audit, _send=send, _embed=_embed_simple)
+    asyncio.run(logs_mod.Logs.on_guild_channel_update(cog, avant, apres))
+    assert "202" in envoye["champs"]["Responsable"]
