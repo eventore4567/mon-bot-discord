@@ -43,6 +43,14 @@ _SNOWFLAKE_RE = re.compile(r"(?<!\d)(\d{15,22})(?!\d)")
 _CHANNEL_MENTION_RE = re.compile(r"<#\d{15,22}>")
 _USER_MENTION_RE = re.compile(r"<@!?\d{15,22}>")
 _ROLE_MENTION_RE = re.compile(r"<@&\d{15,22}>")
+_EMOJI_PERSO_RE = re.compile(r"<a?:\w+:\d+>")
+_MEDIAS_PERMANENTS = (
+    "https://cdn.discordapp.com/stickers/",
+    "https://media.discordapp.net/stickers/",
+    "https://media.tenor.com/",
+    "https://media.giphy.com/",
+    "https://i.giphy.com/",
+)
 _DECORATIVE_LINE_RE = re.compile(r"^[\s━─═—–_\-•·┄┈┉┅┇]{4,}$")
 
 _TARGET_LABELS = (
@@ -200,7 +208,13 @@ def _message_quote(value: object, *, limit: int = 1500) -> str:
     cliquables/visuels sans ping grâce à NO_PINGS au transport.
     """
     text = safe_text(_clean_lines(value) or "Contenu vide")
-    text = discord.utils.escape_markdown(text)
+    # 29/11/2026 : échapper « <:pepe_cry:…> » en « pepe\\_cry » cassait l'emoji.
+    morceaux = _EMOJI_PERSO_RE.split(text)
+    emojis = _EMOJI_PERSO_RE.findall(text)
+    text = "".join(
+        discord.utils.escape_markdown(m) + (emojis[i] if i < len(emojis) else "")
+        for i, m in enumerate(morceaux)
+    )
     text = couper_a_la_phrase(text, limit)
     # 24/11/2026 : une ligne vide devenait « > » tout seul, que Discord affiche
     # tel quel (une citation demande un contenu) : des « > » en trop entre
@@ -1931,6 +1945,10 @@ class WideLogView(discord.ui.LayoutView):
                     content_type.startswith("image/")
                     and attached_name in attached
                     and bool(attached_name)
+                ) or (
+                    # Stickers et GIFs : URL permanentes, toujours servies.
+                    source.startswith(_MEDIAS_PERMANENTS)
+                    and content_type.startswith(("image/", "video/"))
                 )
                 if verified_local_image:
                     try:

@@ -473,6 +473,24 @@ async def _snapshot_deleted_images(
     return previews, media_files
 
 
+def _medias_integres(message) -> list[tuple[str, str, str]]:
+    """Stickers et GIFs (Tenor, Giphy) d'un message, en aperçus.
+
+    Leurs URL restent servies après la suppression du message, contrairement
+    aux pièces jointes : pas besoin de les recopier.
+    """
+    items: list[tuple[str, str, str]] = []
+    for sticker in getattr(message, "stickers", None) or []:
+        if getattr(sticker, "format", None) is not discord.StickerFormatType.lottie:
+            items.append((str(sticker.url), f"{sticker.name}.png", "image/png"))
+    for embed in getattr(message, "embeds", None) or []:
+        if embed.type == "gifv" and embed.video and embed.video.url:
+            items.append((str(embed.video.url), "gif.mp4", "video/mp4"))
+        elif embed.type in ("gifv", "image") and embed.thumbnail and embed.thumbnail.url:
+            items.append((str(embed.thumbnail.url), "gif.gif", "image/gif"))
+    return items
+
+
 def _attachment_summary(items: list[tuple[str, str, str]]) -> str | None:
     if not items:
         return None
@@ -983,11 +1001,14 @@ class Logs(commands.Cog, name="Logs"):
         )
         media_items = _attachment_media(message.attachments)
         preview_items, media_files = await _snapshot_deleted_images(message.attachments, media_items)
+        preview_items = preview_items + _medias_integres(message)
+        stickers = ", ".join(s.name for s in getattr(message, "stickers", None) or [])
+        contenu = message.content or (f"Sticker : {stickers}" if stickers else "")
         fields = [
             ("Auteur", _user_ref(message.author.id), True),
             ("Supprimé par", self._delete_actor_text(actor), True),
             ("Salon", _channel_ref(message.channel.id), True),
-            ("Contenu", _short(message.content, 1024) if message.content else None, False),
+            ("Contenu", _short(contenu, 1024) if contenu else None, False),
             ("Pièces jointes", _attachment_summary(media_items), False),
         ]
         panel = self._embed("Message supprimé", identity=message.author, fields=fields)
