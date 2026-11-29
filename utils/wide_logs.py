@@ -2053,7 +2053,7 @@ async def ensure_log_storage(force: bool = False) -> None:
         return
     _ensure_database_parent()
     async with aiosqlite.connect(_database_path()) as db:
-        await db.execute("PRAGMA busy_timeout = 5000")
+        await db.execute("PRAGMA busy_timeout = 30000")
         # Uniquement la table d'historique des logs. Le routage (log_config) est créé et
         # migré par database/db.py sur la connexion principale du bot.
         await db.executescript(_LOG_SCHEMA)
@@ -2109,7 +2109,7 @@ async def _record_log(*, guild_id: int, log_type: str, kind: str, embed: discord
         )
         return
     async with aiosqlite.connect(_database_path()) as db:
-        await db.execute("PRAGMA busy_timeout = 5000")
+        await db.execute("PRAGMA busy_timeout = 30000")
         await db.execute(
             "INSERT INTO logs (guild_id,log_type,banner_kind,target_id,moderator_id,title,description,created_at) "
             "VALUES (?,?,?,?,?,?,?,?)",
@@ -2458,7 +2458,7 @@ async def fetch_log_history(guild_id: int, target_id: int, limit: int = 10) -> l
         return [dict(zip(row.keys(), row)) for row in rows]
     async with aiosqlite.connect(_database_path()) as db:
         db.row_factory = aiosqlite.Row
-        await db.execute("PRAGMA busy_timeout = 5000")
+        await db.execute("PRAGMA busy_timeout = 30000")
         cursor = await db.execute(
             "SELECT id,guild_id,log_type,banner_kind,target_id,moderator_id,title,description,created_at "
             "FROM logs WHERE guild_id=? AND target_id=? ORDER BY created_at DESC,id DESC LIMIT ?",
@@ -2506,7 +2506,7 @@ async def fetch_log_history_page(
 
     async with aiosqlite.connect(_database_path()) as db:
         db.row_factory = aiosqlite.Row
-        await db.execute("PRAGMA busy_timeout = 5000")
+        await db.execute("PRAGMA busy_timeout = 30000")
         async with db.execute(summary_sql, (int(guild_id), int(target_id))) as cursor:
             counts = {str(row["log_type"]): int(row["n"]) for row in await cursor.fetchall()}
         async with db.execute(count_sql, tuple(params)) as cursor:
