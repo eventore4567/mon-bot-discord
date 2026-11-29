@@ -146,7 +146,9 @@ def _clean_log_embed(embed: discord.Embed) -> discord.Embed:
         embed.set_field_at(
             index,
             name=(strip(field.name)[:256] or "Information"),
-            value=(strip(field.value)[:1024] or "—"),
+            # 29/11/2026 : la valeur est du contenu (message supprimé, raison…) :
+            # retirer ses emojis vidait « 🔥 » ou « <:pepe:…> » en « — ».
+            value=field.value,
             inline=field.inline,
         )
     footer = getattr(embed, "footer", None)
