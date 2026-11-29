@@ -1805,15 +1805,29 @@ class Logs(commands.Cog, name="Logs"):
 
         if len(fields) == 1:
             return
-        actor, audit = await self._audit_actor(
-            after.guild,
-            discord.AuditLogAction.channel_update
-            if len(fields) > 2 or not change_perms
-            else discord.AuditLogAction.overwrite_update,
-            after.id,
-        )
-        if actor:
-            fields.append(("Responsable", _user_ref(actor.id), True))
+        if len(fields) > 2 or not change_perms:
+            actor, audit = await self._audit_actor(
+                after.guild, discord.AuditLogAction.channel_update, after.id
+            )
+        else:
+            # 29/11/2026 : « pourquoi ça montre pas qui a mis les permissions ».
+            # Donner des permissions à un nouveau rôle est un overwrite_create
+            # pour Discord, en retirer un overwrite_delete : seul overwrite_update
+            # était cherché. Les trois en parallèle, la plus précise d'abord.
+            trouves = await asyncio.gather(*(
+                self._audit_actor(after.guild, action, after.id)
+                for action in (
+                    discord.AuditLogAction.overwrite_update,
+                    discord.AuditLogAction.overwrite_create,
+                    discord.AuditLogAction.overwrite_delete,
+                )
+            ))
+            actor, audit = next((t for t in trouves if t[0] is not None), (None, None))
+        fields.append((
+            "Responsable",
+            _user_ref(actor.id) if actor else "Introuvable dans le journal d'audit",
+            True,
+        ))
         panel = self._embed(
             "Catégorie modifiée" if est_categorie else "Salon modifié", fields=fields
         )

@@ -1485,7 +1485,13 @@ def _style_automod_log(embed: discord.Embed, log_type: str) -> discord.Embed:
     from utils import sentrix_emojis
 
     couleur, icone = gravite_automod(sanction_value, protection_value, title)
-    entete = protection_value if not sanction_value else f"{protection_value} · {sanction_value}"
+    # 29/11/2026 : Discord coupe d'un « … » un titre trop long à côté de l'avatar
+    # (« Rôle retiré du membre (auc… »). La sanction complète est juste en dessous :
+    # le titre n'en garde que l'essentiel, sans les précisions entre parenthèses.
+    sanction_courte = re.sub(r"\s*\([^)]*\)", "", sanction_value or "").strip()
+    entete = f"{protection_value} · {sanction_courte}" if sanction_courte else protection_value
+    if len(entete) > 50 and sanction_courte:
+        entete = sanction_courte
     styled = embeds.canonical_log_embed(
         sentrix_emojis.titre(icone, entete[:240]) or "Protection SentriX",
         description=str(embed.description or "")[:3500],
