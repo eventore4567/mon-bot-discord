@@ -43,9 +43,12 @@ async def main() -> int:
     bouton = next((b for b in view.walk_children() if isinstance(b, discord.ui.Button) and b.label == "Salon piège"), None)
     check(bouton is not None and bouton.style == discord.ButtonStyle.secondary, "/setup : bouton « Salon piège » gris tant qu'inactif")
     debut = len(h.CALLS)
-    erreur = await cog.installer_piege_public(guild)
+    # Revue Codex #745 : deux clics simultanés ne créent qu'un salon.
+    erreurs = await asyncio.gather(cog.installer_piege_public(guild), cog.installer_piege_public(guild))
     creations = [js for m, p, js in h.CALLS[debut:] if m == "POST" and p.endswith("/channels")]
-    check(erreur is None and creations, "le salon piège est créé", str(erreur))
+    check(erreurs == [None, None] and len(creations) == 1, "deux clics simultanés : un seul salon créé", str(len(creations)))
+    tous = next((o for o in creations[0].get("permission_overwrites", []) if str(o.get("id")) == str(h.GID)), {})
+    check(int(tous.get("allow", 0)) & (1 << 16), "tout le monde voit l'historique (la carte d'avertissement)", str(tous))
     conf = await cog.piege_public(guild.id)
     salon_id = int(conf["channel_id"])
     # La harness ne connaît pas le salon créé : on l'ajoute au cache, comme Discord le ferait.

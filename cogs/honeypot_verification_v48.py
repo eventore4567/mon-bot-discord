@@ -1355,14 +1355,16 @@ class SalonPiegePublic(commands.Cog, name="SalonPiege"):
             return "SentriX a besoin de « Gérer les salons » et « Bannir des membres »."
         if guild.id in self._installations:
             return None
-        conf = await self.piege_public(guild.id)
-        if conf and guild.get_channel(int(conf["channel_id"])) is not None:
-            return None
-        if conf:
-            # Salon supprimé à la main : on oublie l'ancienne config et on recrée.
-            await self.bot.db.execute("DELETE FROM honeypot_public WHERE guild_id = ?", (guild.id,))
+        # Revue Codex #745 : la garde est posée AVANT le premier await, sinon deux
+        # clics simultanés passaient tous les deux et créaient deux salons.
         self._installations.add(guild.id)
         try:
+            conf = await self.piege_public(guild.id)
+            if conf and guild.get_channel(int(conf["channel_id"])) is not None:
+                return None
+            if conf:
+                # Salon supprimé à la main : on oublie l'ancienne config et on recrée.
+                await self.bot.db.execute("DELETE FROM honeypot_public WHERE guild_id = ?", (guild.id,))
             return await self._creer_salon_piege(guild, me)
         finally:
             self._installations.discard(guild.id)
@@ -1377,7 +1379,11 @@ class SalonPiegePublic(commands.Cog, name="SalonPiege"):
                 "🚫・ne-pas-écrire",
                 position=0,
                 overwrites={
-                    guild.default_role: discord.PermissionOverwrite(view_channel=True, send_messages=True),
+                    # Revue Codex #745 : sans l'historique, un membre voit un salon vide
+                    # (pas la carte d'avertissement) et se fait softbannir sans prévenu.
+                    guild.default_role: discord.PermissionOverwrite(
+                        view_channel=True, send_messages=True, read_message_history=True,
+                    ),
                     me: discord.PermissionOverwrite(view_channel=True, send_messages=True, manage_messages=True),
                 },
                 reason="SentriX : salon piège anti-bot",
