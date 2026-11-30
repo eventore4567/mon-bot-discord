@@ -14,7 +14,7 @@ PAGE_TEMPLATE = r'''<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0d1320">
+<meta name="theme-color" content="#13111c">
 <meta name="color-scheme" content="light dark">
 <title>SentriX — le bot qui garde votre serveur Discord en ordre</title>
 <meta name="description" content="SentriX modère, protège contre les raids et les nukes, gère tickets, logs, musique et économie. Réglages avec /setup ou depuis le dashboard. Gratuit.">
@@ -27,21 +27,21 @@ PAGE_TEMPLATE = r'''<!doctype html>
 <meta property="og:url" content="__CANONICAL__">
 <meta name="twitter:card" content="summary_large_image">
 <style>
-/* 29/11/2026 : refonte « Phare ». SentriX est un veilleur : un poste de garde
-   de nuit, un seul signal ambré. Polices système (la CSP interdit les webfonts).
-   L'élément marquant est le journal de garde du haut ; le reste reste calme. */
+/* 30/11/2026 : palette « Violet Discord », choisie par Jayden (l'ambre « Phare »
+   était jugé moche). Le bouton est en violet profond (#6d5ae6, texte blanc
+   4,9:1) ; le violet clair (#a99bff) sert aux accents. Polices système (CSP). */
 :root{
-  --nuit:#0d1320;--coque:#141c2c;--coque2:#1a2437;--trait:#26324a;
-  --texte:#e9eef6;--brume:#8e9aab;--doux:#bac4d4;
-  --phare:#f4b740;--phare-encre:#1b1404;--phare-texte:#f4b740;
+  --nuit:#13111c;--coque:#1c1830;--coque2:#231e3b;--trait:#2e2848;
+  --texte:#edeaf7;--brume:#9d97bd;--doux:#c7c2de;
+  --phare:#6d5ae6;--phare-encre:#ffffff;--phare-texte:#a99bff;
   --vert:#4cc38a;--rouge:#f0616d;--bleu:#6aa8ff;
   --discord:#313338;--discord2:#2b2d31;--discord-text:#dbdee1;--discord-muted:#949ba4;
   --titre:"Avenir Next","Avenir","Segoe UI Variable Display","Segoe UI",ui-sans-serif,system-ui,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 @media(prefers-color-scheme:light){:root{
-  --nuit:#f4f6fa;--coque:#ffffff;--coque2:#eef2f8;--trait:#d9e0eb;
-  --texte:#121a2a;--brume:#5b6679;--doux:#39445a;--phare-texte:#8f6200;
+  --nuit:#f6f4fc;--coque:#ffffff;--coque2:#efebfa;--trait:#e3def3;
+  --texte:#1a1530;--brume:#5e577a;--doux:#3d3657;--phare-texte:#5b47d6;
 }}
 *{box-sizing:border-box}
 html{background:var(--nuit);color-scheme:dark light}
@@ -63,7 +63,7 @@ header.top{border-bottom:1px solid var(--trait)}
 .btn.primary{background:var(--phare);border-color:var(--phare);color:var(--phare-encre)}
 .btn.ghost{color:var(--doux)}
 .btn:hover{border-color:var(--brume)}
-.btn.primary:hover{filter:brightness(1.06)}
+.btn.primary:hover{filter:brightness(1.1)}
 .btn:focus-visible,.nav-links a:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--phare);outline-offset:3px}
 .auth-notice{width:min(1120px,calc(100% - 40px));margin:14px auto 0;padding:10px 14px;border:1px solid var(--trait);border-left:3px solid var(--phare);border-radius:8px;background:var(--coque);font-size:14px}
 .hero{display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;padding:84px 0 76px}
@@ -78,7 +78,7 @@ h3{font-size:20px;letter-spacing:-.01em}
 /* Journal de garde : ce que SentriX fait pendant un raid, minute par minute. */
 .garde{background:var(--coque);border:1px solid var(--trait);border-radius:16px;overflow:hidden}
 .garde-tete{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--trait);font:650 14px/1 var(--titre)}
-.garde-tete .feu{width:10px;height:10px;border-radius:50%;background:var(--phare);box-shadow:0 0 0 4px rgba(244,183,64,.18)}
+.garde-tete .feu{width:10px;height:10px;border-radius:50%;background:var(--vert);box-shadow:0 0 0 4px rgba(76,195,138,.18)}
 .garde-tete span:last-child{margin-left:auto;color:var(--brume);font:500 13px/1 var(--mono)}
 .garde ol{list-style:none;margin:0;padding:6px 0}
 .garde li{display:grid;grid-template-columns:72px 1fr;gap:14px;padding:12px 18px;border-left:3px solid transparent}
@@ -87,7 +87,7 @@ h3{font-size:20px;letter-spacing:-.01em}
 .garde b{display:block;font-weight:650}
 .garde small{color:var(--brume);font-size:14px}
 .garde li.alerte{border-left-color:var(--rouge)}
-.garde li.action{border-left-color:var(--phare)}
+.garde li.action{border-left-color:var(--phare-texte)}
 .garde li.calme{border-left-color:var(--vert)}
 /* Conversation Discord : le vrai rendu de SentriX. */
 .chat{background:var(--discord);color:var(--discord-text);border-radius:12px;padding:18px 18px 20px;font-size:15px;line-height:1.45}
@@ -118,12 +118,12 @@ section.block{padding:80px 0;border-top:1px solid var(--trait)}
 .commands code{font-size:15px;color:var(--phare-texte)}
 .commands p{margin:0;color:var(--doux)}
 .facts{display:grid;grid-template-columns:repeat(3,1fr);gap:40px;margin-top:40px}
-.facts>div{border-top:2px solid var(--phare);padding-top:18px}
+.facts>div{border-top:2px solid var(--phare-texte);padding-top:18px}
 .facts p{color:var(--doux);margin:10px 0 0}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:start;margin-top:48px}
 .list{margin:0;padding:0;list-style:none}
 .list li{padding:13px 0 13px 22px;border-bottom:1px solid var(--trait);position:relative}
-.list li::before{content:"";position:absolute;left:2px;top:22px;width:8px;height:8px;border-radius:2px;background:var(--phare)}
+.list li::before{content:"";position:absolute;left:2px;top:22px;width:8px;height:8px;border-radius:2px;background:var(--phare-texte)}
 .list li:first-child{border-top:1px solid var(--trait)}
 details{border-bottom:1px solid var(--trait);padding:18px 0}
 details:first-of-type{border-top:1px solid var(--trait);margin-top:32px}

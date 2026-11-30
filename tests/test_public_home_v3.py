@@ -143,13 +143,14 @@ def test_aucun_selecteur_unique_n_est_parcouru_en_boucle():
 
 def test_identite_phare_accueil_et_dashboard():
     """29/11/2026 : refonte « Phare » — accueil et dashboard partagent la même
-    identité (bleu nuit + un seul signal ambré), sans les tics génériques."""
+    identité, sans les tics génériques. 30/11/2026 : palette « Violet Discord »
+    choisie par Jayden (l'ambre était jugé moche)."""
     page = _html()
     assert 'class="garde"' in page and "Raid détecté" in page and "Retour au calme" in page
-    assert "--nuit:#0d1320" in page and "--phare:#f4b740" in page
+    assert "--nuit:#13111c" in page and "--phare:#6d5ae6" in page
     assert 'class="kicker"' not in page and "text-transform:uppercase" not in page
     assert '<span class="n">01</span>' not in page
     css = (Path(__file__).resolve().parents[1] / "web/dashboard_ui/app.css").read_text(encoding="utf-8")
-    assert "--bg:#0d1320" in css and "--blue:#f4b740" in css
+    assert "--bg:#13111c" in css and "--blue:#8b7cf6" in css
     js = (Path(__file__).resolve().parents[1] / "web/dashboard_ui/js/42_profile.js").read_text(encoding="utf-8")
-    assert "sentrix: { bg:'#0d1320'" in js and "#8f86ff" not in js
+    assert "sentrix: { bg:'#13111c'" in js and "#f4b740" not in js
