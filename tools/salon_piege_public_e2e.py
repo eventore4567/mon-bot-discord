@@ -60,10 +60,13 @@ async def main() -> int:
     bouton = next(b for b in view.walk_children() if isinstance(b, discord.ui.Button) and b.label == "Salon piège")
     check(bouton.style == discord.ButtonStyle.success, "/setup : le bouton passe au vert une fois actif")
 
-    async def poster(uid: int, roles: tuple) -> list:
-        guild._add_member(discord.Member(data=h.member_payload(uid, f"c{uid % 1000}", list(roles)), guild=guild, state=state))
+    async def poster(uid: int, roles: tuple, *, recent: bool = True) -> list:
+        fiche = h.member_payload(uid, f"c{uid % 1000}", list(roles))
+        if recent:  # arrivé à l'instant, comme un bot de spam
+            fiche["joined_at"] = discord.utils.utcnow().isoformat()
+        guild._add_member(discord.Member(data=fiche, guild=guild, state=state))
         payload = h.message_payload(h.next_id(), salon_id, "salut", uid, f"c{uid % 1000}")
-        payload["member"] = h.member_payload(uid, f"c{uid % 1000}", list(roles))
+        payload["member"] = fiche
         msg = discord.Message(state=state, channel=guild.get_channel(salon_id), data=payload)
         since = len(h.CALLS)
         bot.dispatch("message", msg)
@@ -84,11 +87,19 @@ async def main() -> int:
     bans = [(m, p, js) for m, p, js in actes if p.endswith(f"/bans/{MEMBRE}")]
     check(any(m == "DELETE" and "/messages/" in p for m, p, _ in actes), "le message est supprimé")
     check(any(m == "PUT" for m, _p, _js in bans) and purges == [86400],
-          "softban : banni en effaçant 24 h de messages", f"{bans} purge={purges}")
+          "compte récent : softban avec 24 h de messages effacés", f"{bans} purge={purges}")
     check(any(m == "DELETE" for m, _p, _js in bans), "puis débanni aussitôt (softban, pas ban)", str(bans))
     check(int((await cog.piege_public(guild.id))["compteur"]) == 1, "le compteur passe à 1")
     edits = json.dumps([js for m, p, js in actes if m == "PATCH" and f"/channels/{salon_id}/messages/" in p], ensure_ascii=False)
     check("Comptes attrapés" in edits and '"1"' in edits, "la carte affiche le compteur à jour", edits[:200])
+
+    # Revue de sécurité : un membre installé ne peut pas effacer ses preuves
+    # en écrivant exprès dans le piège ; seul son message du piège part.
+    purges.clear()
+    discord.Guild.ban = ban_espion
+    await poster(100000000000000603, (h.MEMBER_ROLE_ID,), recent=False)
+    discord.Guild.ban = ban_original
+    check(purges == [0], "membre installé : softban sans effacer ses anciens messages", str(purges))
 
     # Revue : un déban qui échoue ne doit pas être annoncé « softban impossible ».
     deban_original = discord.Guild.unban
