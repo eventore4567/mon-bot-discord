@@ -1881,17 +1881,17 @@ html:not([data-density="compact"]) .workspace{
 @media(prefers-reduced-motion:reduce){.log-route-card{transition:none}}
 
 /* ===================================================================== */
-/* SentriX Phare (29/11/2026) — même identité que l'accueil : un poste de  */
-/* garde de nuit (bleu nuit), un seul signal ambré pour l'action, titres  */
-/* en grotesque géométrique. Surfaces unies, bordures fines, pas d'ombre. */
+/* SentriX Violet Discord (30/11/2026, choisi par Jayden) — même identité */
+/* que l'accueil : fond violet nuit, boutons violet profond (texte blanc  */
+/* 4,9:1), violet clair pour les accents. Surfaces unies, pas d'ombre.    */
 /* Les thèmes choisis par l'utilisateur (html[data-theme]) l'emportent.   */
 /* ===================================================================== */
 :root{
-  --bg:#0d1320;--bg2:#111829;--panel:#141c2c;--panel2:#1a2437;--panel3:#212d43;
-  --line:#26324a;--line2:#33415c;--text:#e9eef6;--muted:#8e9aab;--soft:#bac4d4;
-  --blue:#f4b740;--blue2:#f8c96a;--blue-bg:#2e2611;--accent-glow:transparent;
-  --accent-soft:rgba(244,183,64,.10);--rail-bg:#0b1019;--sidebar-bg:#111829;--hover-bg:#1a2437;
-  --green:#4cc38a;--green-bg:#11301f;--amber:#f4b740;--amber-bg:#2e2611;--red:#f0616d;--red-bg:#3a1a20;
+  --bg:#13111c;--bg2:#171426;--panel:#1c1830;--panel2:#231e3b;--panel3:#2b2547;
+  --line:#2e2848;--line2:#3b345a;--text:#edeaf7;--muted:#9d97bd;--soft:#c7c2de;
+  --blue:#8b7cf6;--blue2:#a99bff;--blue-bg:#2a2350;--accent-glow:transparent;
+  --accent-soft:rgba(139,124,246,.12);--rail-bg:#0f0d17;--sidebar-bg:#171426;--hover-bg:#231e3b;
+  --green:#4cc38a;--green-bg:#11301f;--amber:#efbd61;--amber-bg:#33290f;--red:#f0616d;--red-bg:#3a1a20;
   --radius:14px;--radius-sm:8px;
   --sx-titre:"Avenir Next","Avenir","Segoe UI Variable Display","Segoe UI",ui-sans-serif,system-ui,sans-serif;
   --sx-serif:var(--sx-titre);
@@ -1908,8 +1908,9 @@ body::before,body::after,.cc-hero-glow,.log-center-hero::before{display:none!imp
 .server-rail{background:var(--rail-bg)!important;border-right:1px solid var(--line)}
 .sidebar{background:var(--sidebar-bg)!important;border-right:1px solid var(--line)}
 .brand-mark,.cc-server-icon,.global-avatar,.guidance-progress i{background:var(--blue-bg)!important;box-shadow:none!important}
-/* L'ambre porte l'action : texte foncé dessus, pour le contraste. */
-.btn.primary{background:var(--blue)!important;border-color:var(--blue)!important;color:#1b1404!important;box-shadow:none!important;font-weight:650}
+/* Bouton principal : fond et texte calculés par le JS (boutonAccent) selon le
+   contraste réel de l'accent choisi ; repli = violet par défaut assombri. */
+.btn.primary{background:var(--sx-bouton,#6c61c0)!important;border-color:var(--sx-bouton,#6c61c0)!important;color:var(--sx-bouton-texte,#fff)!important;box-shadow:none!important;font-weight:650}
 .btn.primary:hover{filter:brightness(1.06)}
 :focus-visible{outline-color:var(--blue)!important}
 *{text-shadow:none!important}
@@ -1919,7 +1920,7 @@ body::before,body::after,.cc-hero-glow,.log-center-hero::before{display:none!imp
 .workspace-head::before,.workspace-head::after{display:none!important}
 .workspace-head h1{font-family:var(--sx-titre);font-size:30px;font-weight:700;letter-spacing:-.025em}
 .sx-workspace-kicker{text-transform:none!important;letter-spacing:0!important;font-size:13px!important;color:var(--muted)!important;background:none!important}
-/* Entrée de menu active : un trait ambré, comme le feu du phare. */
+/* Entrée de menu active : un trait violet clair. */
 .nav-item.active,.sidebar [aria-current="page"]{background:var(--hover-bg)!important;color:var(--text)!important;border-color:transparent!important;box-shadow:inset 3px 0 0 var(--blue)!important}
 .nav-group{text-transform:none!important;letter-spacing:0!important;font-size:12px!important;font-weight:600!important;color:var(--muted)!important}
 .cc-etat{display:flex;flex-direction:column;gap:2px;min-width:160px;padding:4px 18px;border-left:1px solid var(--line)}

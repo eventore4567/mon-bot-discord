@@ -28,13 +28,25 @@ function accentMix(hex, toward = 255, amount = .28) {
   const mix = n => Math.max(0, Math.min(255, Math.round(n + (toward - n) * amount)));
   return `rgb(${mix(r)} ${mix(g)} ${mix(b)})`;
 }
+// 30/11/2026 (revue Codex #744) : le texte des boutons principaux suit le
+// contraste réel de l'accent. Violet par défaut : accent assombri + texte blanc.
+// Accent clair (« Or », « Monochrome ») : accent tel quel + texte foncé.
+function luminanceRgb(rgb) {
+  const c = rgb.map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+function boutonAccent(hex) {
+  const sombre = accentRgb(hex).map(v => Math.round(v * 0.78));
+  if (1.05 / (luminanceRgb(sombre) + 0.05) >= 4.5) return { fond: `rgb(${sombre.join(' ')})`, texte: '#ffffff' };
+  return { fond: normalizeAccent(hex), texte: '#141018' };
+}
 function accentAlpha(hex, alpha = .18) {
   const [r,g,b] = accentRgb(hex);
   return `rgb(${r} ${g} ${b} / ${alpha})`;
 }
 const DASHBOARD_THEME_BASES = {
   // 04/11/2026 : thème par défaut « sobre », mêmes teintes que la page d'accueil.
-  sentrix: { bg:'#0d1320', bg2:'#111829', rail:'#0b1019', sidebar:'#111829', panel:'#141c2c', panel2:'#1a2437', panel3:'#212d43', line:'#26324a', line2:'#33415c', text:'#e9eef6', muted:'#8e9aab', soft:'#bac4d4', hover:'#1a2437', success:'#4cc38a', warning:'#f4b740', danger:'#f0616d' },
+  sentrix: { bg:'#13111c', bg2:'#171426', rail:'#0f0d17', sidebar:'#171426', panel:'#1c1830', panel2:'#231e3b', panel3:'#2b2547', line:'#2e2848', line2:'#3b345a', text:'#edeaf7', muted:'#9d97bd', soft:'#c7c2de', hover:'#231e3b', success:'#4cc38a', warning:'#efbd61', danger:'#f0616d' },
   oled: { bg:'#000000', bg2:'#050607', rail:'#020304', sidebar:'#020304', panel:'#0b0d10', panel2:'#101318', panel3:'#15191f', line:'#1c222a', line2:'#29313b', text:'#f7f7f8', muted:'#9ba3ad', soft:'#c8ced6', hover:'#101318', success:'#55d69a', warning:'#efbd61', danger:'#ff7081' },
   midnight: { bg:'#070b14', bg2:'#0b111d', rail:'#080d17', sidebar:'#0b111d', panel:'#111827', panel2:'#162033', panel3:'#1d2a40', line:'#23324a', line2:'#31435f', text:'#f1f6ff', muted:'#8fa0b8', soft:'#c0ccda', hover:'#162033', success:'#4ed69d', warning:'#f0bd66', danger:'#ff7485' },
   graphite: { bg:'#0d0e10', bg2:'#121417', rail:'#101214', sidebar:'#121417', panel:'#181b1f', panel2:'#1e2227', panel3:'#252a30', line:'#30363d', line2:'#3b434c', text:'#f3f4f6', muted:'#9aa1aa', soft:'#c6cbd1', hover:'#1e2227', success:'#58d39a', warning:'#eebd67', danger:'#ff7586' },
@@ -161,7 +173,7 @@ function captureThemeSnapshot(name='') {
     id: String(Date.now()),
     name: String(name||'').trim().slice(0,32) || 'Mon thème',
     theme,
-    accent: normalizeAccent((()=>{try{return localStorage.getItem('sentrix:accent')||'#f4b740';}catch(_){return '#f4b740';}})()),
+    accent: normalizeAccent((()=>{try{return localStorage.getItem('sentrix:accent')||'#8b7cf6';}catch(_){return '#8b7cf6';}})()),
     colors: readThemeColors(theme),
     banner:(()=>{try{return localStorage.getItem('sentrix:banner')||'minimal';}catch(_){return 'minimal';}})(),
     density:(()=>{try{return localStorage.getItem('sentrix:density')||'comfortable';}catch(_){return 'comfortable';}})(),
@@ -187,10 +199,10 @@ function applyThemeSnapshot(snapshot) {
 function applyGlobalPreferences() {
   // 04/11/2026 : défauts « sobres » — accent violet, sans halo, bannière minimale.
   // Les préférences déjà enregistrées par l'utilisateur restent prioritaires.
-  let theme='sentrix',accent='#f4b740',reduced=false,glow=false,density='comfortable',radius='rounded',banner='minimal';
+  let theme='sentrix',accent='#8b7cf6',reduced=false,glow=false,density='comfortable',radius='rounded',banner='minimal';
   try {
     theme=localStorage.getItem('sentrix:theme')||'sentrix';
-    accent=normalizeAccent(localStorage.getItem('sentrix:accent')||'#f4b740');
+    accent=normalizeAccent(localStorage.getItem('sentrix:accent')||'#8b7cf6');
     reduced=localStorage.getItem('sentrix:reduce-motion')==='1';
     glow=localStorage.getItem('sentrix:glow')==='1';
     density=localStorage.getItem('sentrix:density')||'comfortable';
@@ -214,6 +226,9 @@ function applyGlobalPreferences() {
   root.style.setProperty('--amber-bg',accentAlpha(colors.warning,.16));
   root.style.setProperty('--red-bg',accentAlpha(colors.danger,.16));
   root.style.setProperty('--blue',accent);
+  const bouton = boutonAccent(accent);
+  root.style.setProperty('--sx-bouton', bouton.fond);
+  root.style.setProperty('--sx-bouton-texte', bouton.texte);
   root.style.setProperty('--blue2',accentMix(accent,255,.30));
   root.style.setProperty('--blue-bg',accentAlpha(accent,.16));
   root.style.setProperty('--accent-glow',accentAlpha(accent,.22));
