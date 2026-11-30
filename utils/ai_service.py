@@ -459,14 +459,28 @@ _INJECTION_PATTERNS = (
 )
 
 
+# Début du texte d'un fichier joint ajouté à la question (cogs.ai._textes_from_discord_attachments).
+MARQUE_FICHIER_JOINT = "[Fichier joint : "
+LIMITE_FICHIERS_JOINTS = 8000
+
+
 def moderate_input(text: str, *, max_length: int = 1500) -> str | None:
     """Vérifie une entrée AVANT l'appel principal. Retourne un message d'erreur (à afficher
     tel quel) si la demande doit être bloquée, sinon None. Reste permissif : ne bloque que
-    les cas clairement problématiques, jamais une question normale."""
+    les cas clairement problématiques, jamais une question normale.
+
+    30/11/2026 (revue Codex #745) : un fichier texte joint (``message.txt``) n'est pas
+    soumis à la limite de longueur ni au détecteur de répétitions de la question tapée ;
+    les filtres de sécurité (sensible, injection, mentions) s'appliquent à tout.
+    """
     if not text or not text.strip():
         return "Écris une question ou une demande."
-    if len(text) > max_length:
-        return f"Ta demande est trop longue ({len(text)}/{max_length} caractères max)."
+    debut_fichier = text.find(MARQUE_FICHIER_JOINT)
+    saisi = text if debut_fichier < 0 else text[:debut_fichier]
+    if len(saisi) > max_length:
+        return f"Ta demande est trop longue ({len(saisi)}/{max_length} caractères max)."
+    if len(text) > max_length + LIMITE_FICHIERS_JOINTS + 500:
+        return "Ta demande et ses fichiers sont trop longs."
     mention_count = text.count("@everyone") + text.count("@here") + len(re.findall(r"<@!?\d+>", text))
     if mention_count > 3:
         return "Trop de mentions dans ta demande — retire-les et réessaie."
@@ -475,7 +489,7 @@ def moderate_input(text: str, *, max_length: int = 1500) -> str | None:
     lowered = text.lower()
     if any(pat in lowered for pat in _INJECTION_PATTERNS):
         return "Cette demande n'est pas autorisée."
-    if re.search(r"(.)\1{40,}", text):
+    if re.search(r"(.)\1{40,}", saisi):
         return "Ta demande ressemble à du spam — reformule normalement."
     return None
 

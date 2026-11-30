@@ -295,7 +295,8 @@ def _install_ai_pipeline_upgrade(bot: commands.Bot) -> None:
                 len(image_urls), getattr(reply_to, "id", None),
             )
 
-        if _is_bare_trigger(self.bot, reply_to) and not image_urls:
+        # Revue Codex #745 : « @SentriX » + message.txt n'est pas une mention nue.
+        if _is_bare_trigger(self.bot, reply_to) and not image_urls and not textes:
             # Réponse UNIQUE à une mention nue : ce pipeline est la seule
             # autorité pour ce cas. Elle porte désormais le contenu utile
             # (préfixe, commandes réellement chargées, langue du serveur) qui

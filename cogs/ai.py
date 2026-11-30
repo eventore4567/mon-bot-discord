@@ -103,7 +103,7 @@ _EXTENSIONS_TEXTE = (
 )
 
 
-async def _textes_from_discord_attachments(attachments, *, limite: int = 8000) -> str:
+async def _textes_from_discord_attachments(attachments, *, limite: int = ai_service.LIMITE_FICHIERS_JOINTS) -> str:
     """Contenu des fichiers texte joints (30/11/2026).
 
     Discord transforme un message trop long en « message.txt » : l'IA répondait
@@ -129,7 +129,7 @@ async def _textes_from_discord_attachments(attachments, *, limite: int = 8000) -
             continue
         if len(texte) > reste:
             texte = texte[:reste].rstrip() + "\n[… fichier tronqué]"
-        morceaux.append(f"[Fichier joint : {nom}]\n{texte}")
+        morceaux.append(f"{ai_service.MARQUE_FICHIER_JOINT}{nom}]\n{texte}")
         reste -= len(texte)
         if reste <= 0:
             break
