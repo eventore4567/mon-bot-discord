@@ -852,7 +852,30 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             await self._ouvrir_page(interaction, "rules_access", english)
 
         verification.callback = ouvrir_verification
-        container.add_item(discord.ui.ActionRow(avance, verification))
+        # 30/11/2026 : salon piège public (« écrire ici = softban »), vert quand actif.
+        piege_cog = self.bot.get_cog("SalonPiege")
+        piege_actif = bool(piege_cog and await piege_cog.est_actif(self.guild))
+        piege = discord.ui.Button(
+            label="Trap channel" if english else "Salon piège",
+            style=discord.ButtonStyle.success if piege_actif else discord.ButtonStyle.secondary,
+            emoji="✅" if piege_actif else None,
+        )
+
+        async def basculer_piege(interaction: discord.Interaction):
+            if not interaction.response.is_done():
+                await interaction.response.defer()
+            if piege_cog is None:
+                return
+            if piege_actif:
+                await piege_cog.retirer_piege_public(self.guild)
+            else:
+                erreur = await piege_cog.installer_piege_public(self.guild)
+                if erreur:
+                    await interaction.followup.send(f"⚠️ {erreur}", ephemeral=True)
+            await self.refresh(interaction)
+
+        piege.callback = basculer_piege
+        container.add_item(discord.ui.ActionRow(avance, verification, piege))
 
         retour = discord.ui.Button(label="Back" if english else "Retour", style=discord.ButtonStyle.secondary, emoji="↩️")
 

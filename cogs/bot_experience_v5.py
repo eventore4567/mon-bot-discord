@@ -275,14 +275,19 @@ def _install_ai_pipeline_upgrade(bot: commands.Bot) -> None:
         # Le bot Core V5 remplace send_sentrix_reply() APRÈS les correctifs
         # du Cog IA. Historiquement ce wrapper abandonnait les pièces jointes,
         # et gpt-5.6-luna recevait une demande texte seule (log: ai-reply).
-        from .ai import _PASSIVE_IMAGE_CONTEXT, _images_from_discord_attachments
+        from .ai import _PASSIVE_IMAGE_CONTEXT, _images_from_discord_attachments, _textes_from_discord_attachments
         image_urls = list(_PASSIVE_IMAGE_CONTEXT.get())
         attachments = list(getattr(reply_to, "attachments", ()) or ())
         if not image_urls and attachments:
             image_urls = await _images_from_discord_attachments(attachments)
-        if attachments and not image_urls:
+        # 30/11/2026 : « message.txt » (message long de Discord) est lu comme du texte.
+        textes = await _textes_from_discord_attachments(attachments) if attachments else ""
+        if textes:
+            question = f"{question}\n\n{textes}".strip()
+        if attachments and not image_urls and not textes:
             return await _send(
-                content="Je n'ai pas pu lire cette image. Envoie un PNG, JPG, WebP ou GIF de 12 Mo maximum."
+                content="Je n'ai pas pu lire ce fichier. Envoie une image (PNG, JPG, WebP, GIF, 12 Mo max) "
+                        "ou un fichier texte (.txt, .md, code…, 512 Ko max)."
             )
         if image_urls:
             logger.info(
@@ -290,7 +295,8 @@ def _install_ai_pipeline_upgrade(bot: commands.Bot) -> None:
                 len(image_urls), getattr(reply_to, "id", None),
             )
 
-        if _is_bare_trigger(self.bot, reply_to) and not image_urls:
+        # Revue Codex #745 : « @SentriX » + message.txt n'est pas une mention nue.
+        if _is_bare_trigger(self.bot, reply_to) and not image_urls and not textes:
             # Réponse UNIQUE à une mention nue : ce pipeline est la seule
             # autorité pour ce cas. Elle porte désormais le contenu utile
             # (préfixe, commandes réellement chargées, langue du serveur) qui
