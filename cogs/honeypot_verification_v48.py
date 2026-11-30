@@ -1473,19 +1473,21 @@ class SalonPiegePublic(commands.Cog, name="SalonPiege"):
         finally:
             self._trap_locks.discard(lock_key)
 
-    @commands.Cog.listener()
-    async def on_message(self, message: discord.Message):
+    async def traiter_message(self, message: discord.Message) -> bool:
+        """Appelé par le handler on_message du piège v71 (budget de listeners :
+        pas de 26e handler on_message). Retourne True si le message était dans
+        le salon piège public."""
         if message.guild is None or message.author.bot or not isinstance(message.author, discord.Member):
-            return
+            return False
         if message.guild.id not in self._salon_piege:
             await self.piege_public(message.guild.id)
         if message.channel.id != self._salon_piege.get(message.guild.id):
-            return
+            return False
         membre = message.author
-        if (membre.id == message.guild.owner_id or membre.guild_permissions.administrator
+        if not (membre.id == message.guild.owner_id or membre.guild_permissions.administrator
                 or can_bypass_message_filters(membre)):
-            return
-        await self._piege_public_declenche(message, None)
+            await self._piege_public_declenche(message, None)
+        return True
 
 
 async def _patch_setup_when_available(bot: commands.Bot) -> None:

@@ -711,6 +711,10 @@ class SecurityVerificationRuntimeV71:
         from cogs import setup_v2_core as core
         if not await core.module_enabled(self.bot, message.guild.id, "security"):
             return
+        # 30/11/2026 : salon piège public (cog « SalonPiege »), sans 26e listener on_message.
+        piege = self.bot.get_cog("SalonPiege")
+        if piege is not None and await piege.traiter_message(message):
+            return
         conf = await self._legacy_config(message.guild.id)
         if not conf or not _get(conf, "trap_channel_id"):
             return
