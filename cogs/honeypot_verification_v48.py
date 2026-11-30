@@ -1384,13 +1384,24 @@ class SalonPiegePublic(commands.Cog, name="SalonPiege"):
                     guild.default_role: discord.PermissionOverwrite(
                         view_channel=True, send_messages=True, read_message_history=True,
                     ),
-                    me: discord.PermissionOverwrite(view_channel=True, send_messages=True, manage_messages=True),
+                    me: discord.PermissionOverwrite(
+                        view_channel=True, send_messages=True, manage_messages=True, embed_links=True,
+                    ),
                 },
                 reason="SentriX : salon piège anti-bot",
             )
-            carte = await salon.send(embed=carte_piege_public(0))
         except (discord.Forbidden, discord.HTTPException):
             return "Discord a refusé la création du salon piège."
+        try:
+            carte = await salon.send(embed=carte_piege_public(0))
+        except (discord.Forbidden, discord.HTTPException):
+            # Revue Codex #745 : sans sa carte, le salon serait un piège sans
+            # avertissement, ni surveillé ni retirable. On le supprime.
+            try:
+                await salon.delete(reason="SentriX : carte du salon piège impossible à poster")
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+            return "SentriX n'a pas pu poster la carte d'avertissement : le salon piège a été retiré."
         await self.bot.db.execute(
             "INSERT INTO honeypot_public (guild_id, channel_id, message_id, compteur) VALUES (?, ?, ?, 0)",
             (guild.id, salon.id, carte.id),
@@ -1490,10 +1501,18 @@ class SalonPiegePublic(commands.Cog, name="SalonPiege"):
         if message.channel.id != self._salon_piege.get(message.guild.id):
             return False
         membre = message.author
+        # Revue Codex #745 : le propriétaire de SentriX est immunisé (son ban est
+        # bloqué) ; sans cette exemption, le piège annonçait une sanction fictive.
         if not (membre.id == message.guild.owner_id or membre.guild_permissions.administrator
-                or can_bypass_message_filters(membre)):
+                or can_bypass_message_filters(membre) or await self._proprio_sentrix(membre)):
             await self._piege_public_declenche(message, None)
         return True
+
+    async def _proprio_sentrix(self, membre) -> bool:
+        try:
+            return bool(await self.bot.is_owner(membre))
+        except Exception:  # noqa: BLE001 — infos d'application indisponibles : pas d'exemption
+            return False
 
 
 async def _patch_setup_when_available(bot: commands.Bot) -> None:

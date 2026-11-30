@@ -112,6 +112,30 @@ async def main() -> int:
     actes = await poster(h.ADMIN_ID, (h.ADMIN_ROLE_ID,) if hasattr(h, "ADMIN_ROLE_ID") else ())
     check(not any("/bans/" in p for _m, p, _js in actes), "un admin qui écrit n'est pas sanctionné")
 
+    # Revue Codex #745 : le propriétaire de SentriX n'est jamais sanctionné ni compté.
+    proprio_original = bot.is_owner
+
+    async def est_proprio(user):
+        return user.id == 100000000000000604
+
+    # Comme guild_ban_protected (owner_sanction_immunity) : le ban du propriétaire
+    # ne fait rien, sans erreur — l'ancien code comptait alors une sanction fictive.
+    ban_reel = discord.Guild.ban
+
+    async def ban_immunise(self, user, **kwargs):
+        if user.id == 100000000000000604:
+            return None
+        return await ban_reel(self, user, **kwargs)
+
+    bot.is_owner = est_proprio
+    discord.Guild.ban = ban_immunise
+    avant = int((await cog.piege_public(guild.id))["compteur"])
+    actes = await poster(100000000000000604, (h.MEMBER_ROLE_ID,))
+    bot.is_owner = proprio_original
+    discord.Guild.ban = ban_reel
+    check(not any("/bans/" in p for _m, p, _js in actes) and int((await cog.piege_public(guild.id))["compteur"]) == avant,
+          "propriétaire de SentriX : ni sanction ni compteur")
+
     # Revue : salon supprimé à la main → plus « actif », et on peut le recréer.
     guild._remove_channel(guild.get_channel(salon_id))
     check(not await cog.est_actif(guild), "salon supprimé à la main : le piège n'est plus affiché actif")
@@ -121,6 +145,21 @@ async def main() -> int:
 
     await cog.retirer_piege_public(guild)
     check(await cog.piege_public(guild.id) is None, "désactivation : le salon piège est retiré")
+
+    # Revue Codex #745 : carte impossible à poster → le salon créé est supprimé.
+    envoi_original = discord.TextChannel.send
+
+    async def envoi_refuse(self, *a, **k):
+        raise discord.Forbidden(type("R", (), {"status": 403, "reason": "x"})(), "Missing Permissions")
+
+    discord.TextChannel.send = envoi_refuse
+    debut = len(h.CALLS)
+    erreur = await cog.installer_piege_public(guild)
+    discord.TextChannel.send = envoi_original
+    cree = next((js for m, p, js in h.CALLS[debut:] if m == "POST" and p.endswith("/channels")), None)
+    supprime = cree is not None and any(m == "DELETE" and p == f"/channels/{cree.get('id', '')}" for m, p, _ in h.CALLS[debut:])
+    check(erreur and await cog.piege_public(guild.id) is None and (supprime or any(m == "DELETE" and "/channels/" in p and "/messages" not in p for m, p, _ in h.CALLS[debut:])),
+          "carte impossible à poster : salon supprimé, rien d'enregistré", str(erreur))
 
     failed = [r for r in RESULTS if not r[0]]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} étapes réussies.")
