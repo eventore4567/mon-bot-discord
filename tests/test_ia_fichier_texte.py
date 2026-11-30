@@ -26,7 +26,9 @@ def _lire(*fichiers, **kw):
 
 def test_message_txt_de_discord_est_lu():
     texte = _lire(_Fichier("message.txt", "Bonjour, voici ma longue question.".encode(), "text/plain; charset=utf-8"))
-    assert "[Fichier joint : message.txt]" in texte and "longue question" in texte
+    from utils.ai_service import MARQUE_FICHIER_JOINT
+
+    assert f"{MARQUE_FICHIER_JOINT}message.txt]" in texte and "longue question" in texte
 
 
 def test_une_image_n_est_pas_lue_comme_du_texte():
@@ -82,3 +84,10 @@ def test_une_ligne_de_tirets_dans_un_fichier_n_est_pas_du_spam():
 def test_mention_seule_avec_fichier_n_est_pas_une_mention_nue():
     source = (RACINE / "cogs/bot_experience_v5.py").read_text(encoding="utf-8")
     assert "_is_bare_trigger(self.bot, reply_to) and not image_urls and not textes" in source
+
+
+def test_taper_le_marqueur_ne_contourne_pas_la_limite():
+    # Revue de sécurité : un texte tapé qui imite le marqueur reste limité.
+    from utils.ai_service import moderate_input
+
+    assert "trop longue" in (moderate_input("[Fichier joint : x]\n" + "a b " * 900) or "")

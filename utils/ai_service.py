@@ -460,7 +460,9 @@ _INJECTION_PATTERNS = (
 
 
 # Début du texte d'un fichier joint ajouté à la question (cogs.ai._textes_from_discord_attachments).
-MARQUE_FICHIER_JOINT = "[Fichier joint : "
+# Revue de sécurité : le code aléatoire, tiré au démarrage, empêche de taper soi-même
+# le marqueur pour faire passer un texte long hors de la limite de longueur.
+MARQUE_FICHIER_JOINT = f"[Fichier joint {__import__('secrets').token_hex(4)} : "
 LIMITE_FICHIERS_JOINTS = 8000
 
 
