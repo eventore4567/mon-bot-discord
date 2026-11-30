@@ -77,29 +77,6 @@ async def main() -> int:
     check(any(p.endswith("/members/100000000000000505") for _m, p in actes),
           "un membre ordinaire non vérifié qui écrit dans le piège est sanctionné", str(actes))
 
-    # 30/11/2026 : un softban doit purger le spam (24 h) ; il n'effaçait rien (0).
-    await bot.db.execute("UPDATE sentrix_security_v71 SET honeypot_action='softban' WHERE guild_id=?", (h.GID,))
-    purges: list = []
-    ban_original = discord.Guild.ban
-
-    async def ban_espion(self, user, **kwargs):
-        purges.append(kwargs.get("delete_message_seconds"))
-        return await ban_original(self, user, **kwargs)
-
-    discord.Guild.ban = ban_espion
-    msg = h.build_message(bot, guild, "spam spam", author_id=100000000000000506, author_name="c506",
-                          author_roles=(NON_VERIFIE,))
-    # Après build_message (qui réécrit la fiche) : arrivé à l'instant, profil de bot.
-    fiche = h.member_payload(100000000000000506, "c506", [NON_VERIFIE])
-    fiche["joined_at"] = discord.utils.utcnow().isoformat()
-    recent = discord.Member(data=fiche, guild=guild, state=state)
-    guild._add_member(recent)
-    msg.author = recent
-    bot.dispatch("message", msg)
-    await h.settle(idle=0.5, maximum=4)
-    discord.Guild.ban = ban_original
-    check(purges and all(p == 86400 for p in purges), "softban d'un compte récent : 24 h de messages effacés", str(purges))
-
     failed = [r for r in RESULTS if not r[0]]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} étapes réussies.")
     sys.stdout.flush()

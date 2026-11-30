@@ -86,20 +86,12 @@ async def main() -> int:
     discord.Guild.ban = ban_original
     bans = [(m, p, js) for m, p, js in actes if p.endswith(f"/bans/{MEMBRE}")]
     check(any(m == "DELETE" and "/messages/" in p for m, p, _ in actes), "le message est supprimé")
-    check(any(m == "PUT" for m, _p, _js in bans) and purges == [86400],
-          "compte récent : softban avec 24 h de messages effacés", f"{bans} purge={purges}")
+    check(any(m == "PUT" for m, _p, _js in bans) and purges == [0],
+          "softban sans purge automatique (preuves gardées)", f"{bans} purge={purges}")
     check(any(m == "DELETE" for m, _p, _js in bans), "puis débanni aussitôt (softban, pas ban)", str(bans))
     check(int((await cog.piege_public(guild.id))["compteur"]) == 1, "le compteur passe à 1")
     edits = json.dumps([js for m, p, js in actes if m == "PATCH" and f"/channels/{salon_id}/messages/" in p], ensure_ascii=False)
     check("Comptes attrapés" in edits and '"1"' in edits, "la carte affiche le compteur à jour", edits[:200])
-
-    # Revue de sécurité : un membre installé ne peut pas effacer ses preuves
-    # en écrivant exprès dans le piège ; seul son message du piège part.
-    purges.clear()
-    discord.Guild.ban = ban_espion
-    await poster(100000000000000603, (h.MEMBER_ROLE_ID,), recent=False)
-    discord.Guild.ban = ban_original
-    check(purges == [0], "membre installé : softban sans effacer ses anciens messages", str(purges))
 
     # Revue : un déban qui échoue ne doit pas être annoncé « softban impossible ».
     deban_original = discord.Guild.unban

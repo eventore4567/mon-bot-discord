@@ -29,19 +29,3 @@ def can_bypass_message_filters(member: Any) -> bool:
 
 
 __all__ = ["can_bypass_message_filters"]
-
-
-def secondes_purge_softban(member: Any) -> int:
-    """Combien de secondes de messages effacer lors d'un softban de salon piège.
-
-    30/11/2026 (revue de sécurité) : purger 24 h pour tout le monde laissait un
-    membre installé effacer ses propres preuves (insultes, harcèlement) en
-    écrivant exprès dans le salon piège, puis revenir. Seul un compte arrivé
-    depuis moins de 24 h, le profil d'un bot de spam, voit ses messages purgés.
-    """
-    import discord
-
-    arrivee = getattr(member, "joined_at", None)
-    if arrivee is None:
-        return 0
-    return 86400 if (discord.utils.utcnow() - arrivee).total_seconds() < 86400 else 0

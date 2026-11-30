@@ -13,7 +13,7 @@ from discord.ext import commands
 
 from utils import helpers
 from utils import sentrix_panels as panels, rules_flow
-from utils.security_member_bypass import can_bypass_message_filters, secondes_purge_softban
+from utils.security_member_bypass import can_bypass_message_filters
 
 logger = logging.getLogger("bot.security.honeypot-v50")
 _COG_NAME = "HoneypotVerification"
@@ -60,8 +60,7 @@ def carte_piege_public(compteur: int) -> discord.Embed:
         title="N'ÉCRIVEZ PAS DANS CE SALON",
         description=(
             "Ce salon sert à attraper les bots de spam. Tout message envoyé ici "
-            "entraîne un **softban automatique** : le compte est retiré du serveur "
-            "(et, s'il vient d'arriver, ses messages sont effacés)."
+            "entraîne un **softban automatique** : le compte est retiré du serveur."
         ),
         colour=discord.Color.red(),
     )
@@ -1428,7 +1427,9 @@ class SalonPiegePublic(commands.Cog, name="SalonPiege"):
             try:
                 await message.guild.ban(
                     member, reason="SentriX salon piège : message envoyé dans le salon piège",
-                    delete_message_seconds=secondes_purge_softban(member),
+                    # Revue de sécurité : aucune purge automatique. Sinon écrire exprès ici
+                    # effaçait ses propres preuves (harcèlement) avant de revenir.
+                    delete_message_seconds=0,
                 )
                 action_label, reussi = "softban automatique", True
             except (discord.Forbidden, discord.HTTPException, discord.NotFound):

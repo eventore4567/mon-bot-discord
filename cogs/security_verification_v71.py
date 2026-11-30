@@ -783,11 +783,7 @@ class SecurityVerificationRuntimeV71:
         await _mp_piege(message, action, cfg)
         try:
             if action == "softban":
-                # 30/11/2026 : purge du spam pour un compte récent seulement (preuves gardées sinon).
-                from utils.security_member_bypass import secondes_purge_softban
-
-                await message.guild.ban(message.author, reason=reason,
-                                        delete_message_seconds=secondes_purge_softban(message.author))
+                await message.guild.ban(message.author, reason=reason, delete_message_seconds=0)
                 try:
                     await message.guild.unban(message.author, reason="SentriX V71 : fin du softban honeypot")
                 except discord.NotFound:

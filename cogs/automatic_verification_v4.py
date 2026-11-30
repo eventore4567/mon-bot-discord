@@ -714,11 +714,7 @@ class AutomaticVerification(commands.Cog, name=_COG_NAME):
                     pass
             else:
                 try:
-                    # 30/11/2026 : purge du spam pour un compte récent seulement (preuves gardées sinon).
-                    from utils.security_member_bypass import secondes_purge_softban
-
-                    await message.guild.ban(member, reason="SentriX Honeypot anti-bot",
-                                            delete_message_seconds=secondes_purge_softban(member))
+                    await message.guild.ban(member, reason="SentriX Honeypot anti-bot", delete_message_seconds=0)
                     await message.guild.unban(member, reason="SentriX Honeypot : softban terminé")
                 except (discord.Forbidden, discord.HTTPException):
                     pass
