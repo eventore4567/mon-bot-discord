@@ -2381,6 +2381,24 @@ class AutoMod(commands.Cog, name="Automod"):
         )
         return "mute"
 
+    async def _log_everyone_supprime(self, message, action: str) -> None:
+        """30/11/2026 (Jayden) : un @everyone / @here supprimé par SentriX arrive dans les logs."""
+        try:
+            contenu = str(getattr(message, "content", "") or "").strip()
+            champs = [
+                ("Membre", f"<@{message.author.id}>", False),
+                ("Protection", "Anti-mention (@everyone / @here)", True),
+                ("Salon", f"<#{message.channel.id}>", False),
+            ]
+            if contenu:
+                champs.append(("Contenu", "> " + contenu[:500].replace("\n", "\n> "), False))
+            champs.append(("Action", action, False))
+            await self.log_action(
+                message.guild, embeds.canonical_log_embed("@everyone / @here supprimé", fields=champs), "automod",
+            )
+        except Exception:  # noqa: BLE001 — la sanction passe avant le journal
+            logger.exception("Log @everyone impossible guild=%s", message.guild.id)
+
     async def _sync_native_target_links_rule(self, guild: discord.Guild) -> bool:
         rows = await self.bot.db.fetchall(
             "SELECT value FROM blacklist_links WHERE guild_id = ? ORDER BY value",
@@ -4632,7 +4650,11 @@ class AutoMod(commands.Cog, name="Automod"):
                     await message.delete()
                 except (discord.Forbidden, discord.NotFound, discord.HTTPException):
                     pass
-                await self._sanction_everyone(message.guild, message.author, message.channel)
+                sanction = await self._sanction_everyone(message.guild, message.author, message.channel)
+                await self._log_everyone_supprime(message, {
+                    "warn": "Message supprimé + avertissement",
+                    "mute": "Message supprimé + muet 1 heure",
+                }.get(sanction, "Message supprimé"))
                 return
             return await self._delete_and_warn(message, MOTIF_MENTION_MASSIVE, "antimention")
 
@@ -5240,6 +5262,7 @@ class AutoMod(commands.Cog, name="Automod"):
         if fin is not None:
             if time.monotonic() < fin:
                 await self._supprimer_pings_precedents([message])
+                await self._log_everyone_supprime(message, "Message supprimé (@everyone coupé 24 h pour cet admin)")
                 return
             coupes.pop(cle, None)
         suivi = self.__dict__.get("_everyone_admins")
@@ -5256,6 +5279,9 @@ class AutoMod(commands.Cog, name="Automod"):
         except Exception:  # noqa: BLE001 — journal : la suppression passe avant
             pass
         await self._supprimer_pings_precedents(pings)
+        await self._log_everyone_supprime(
+            message, f"{len(pings)} messages supprimés ({ADMIN_EVERYONE_SEUIL} @everyone en {ADMIN_EVERYONE_FENETRE // 60} min)",
+        )
         membre = _as_member(message.author, message.guild)
         resultat = None
         if isinstance(membre, discord.Member):

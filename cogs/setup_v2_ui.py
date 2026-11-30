@@ -1231,6 +1231,7 @@ class NotificationDraftView(discord.ui.View):
                 self.text, self.image, latest_id or None, latest_url, now, now,
             ),
         )
+        core.invalidate_module_cache(self.owner.guild.id, "notifications")
         await panels.envoyer(interaction.followup, panels.depuis_embed(embeds.success('Nouvelle source ajoutée. Les sources précédentes sont inchangées.')), ephemere=True)
 
 
@@ -2363,6 +2364,13 @@ def _patch_render() -> None:
             self.add_item(text_button)
 
         elif category == "notifications":
+            # 30/11/2026 (Jayden : « où je configure les notifs ? je ne vois pas ») :
+            # l'ajout d'une chaîne est visible dès la page, sans passer par la gestion.
+            ajouter = discord.ui.Button(label="Ajouter une chaîne", style=discord.ButtonStyle.success, row=1)
+            async def ajouter_cb(interaction):
+                await interaction.response.send_modal(NotificationSourceModal(self, "add"))
+            ajouter.callback = ajouter_cb
+            self.add_item(ajouter)
             manage = discord.ui.Button(
                 label="Gérer les sources",
                 style=discord.ButtonStyle.secondary,
