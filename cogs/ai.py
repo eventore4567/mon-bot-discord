@@ -97,6 +97,45 @@ async def _remplacer_attente(ctx, message) -> None:
         pass
 
 
+_EXTENSIONS_TEXTE = (
+    ".txt", ".md", ".log", ".json", ".csv", ".py", ".js", ".ts", ".html", ".css",
+    ".yml", ".yaml", ".xml", ".ini", ".toml", ".sql", ".java", ".c", ".cpp", ".rs", ".go", ".sh",
+)
+
+
+async def _textes_from_discord_attachments(attachments, *, limite: int = 8000) -> str:
+    """Contenu des fichiers texte joints (30/11/2026).
+
+    Discord transforme un message trop long en « message.txt » : l'IA répondait
+    « Je n'ai pas pu lire cette image ». Le texte est lu comme si l'auteur
+    l'avait tapé (même règles, même historique), borné à ``limite`` caractères.
+    """
+    morceaux: list[str] = []
+    reste = limite
+    for attachment in list(attachments)[:3]:
+        mime = str(getattr(attachment, "content_type", "") or "").split(";")[0].lower()
+        nom = str(getattr(attachment, "filename", "") or "")
+        if not (mime.startswith("text/") or nom.lower().endswith(_EXTENSIONS_TEXTE)):
+            continue
+        if int(getattr(attachment, "size", 0) or 0) > 512 * 1024:
+            continue
+        try:
+            brut = await attachment.read()
+        except Exception:  # noqa: BLE001 — un fichier illisible ne bloque pas la réponse
+            logger.info("Fichier texte joint illisible : %s", nom)
+            continue
+        texte = brut.decode("utf-8", errors="replace").strip()
+        if not texte:
+            continue
+        if len(texte) > reste:
+            texte = texte[:reste].rstrip() + "\n[… fichier tronqué]"
+        morceaux.append(f"[Fichier joint : {nom}]\n{texte}")
+        reste -= len(texte)
+        if reste <= 0:
+            break
+    return "\n\n".join(morceaux)
+
+
 async def _images_from_discord_attachments(attachments) -> list[str]:
     """Images autorisées par l'auteur pour une seule question ; aucune URL distante suivie.
 
@@ -1073,9 +1112,13 @@ class Ai(commands.Cog, name="Ai"):
         )
         if not images and explicit_attachments:
             images = await _images_from_discord_attachments(explicit_attachments)
-        if not images and explicit_attachments:
+        textes = await _textes_from_discord_attachments(explicit_attachments) if explicit_attachments else ""
+        if textes:
+            question = f"{question}\n\n{textes}".strip()
+        if not images and not textes and explicit_attachments:
             return await _send(
-                content="Je n'ai pas pu lire cette image. Utilisez un fichier PNG, JPG, WebP ou GIF de 12 Mo maximum."
+                content="Je n'ai pas pu lire ce fichier. Utilisez une image (PNG, JPG, WebP, GIF, 12 Mo max) "
+                        "ou un fichier texte (.txt, .md, code…, 512 Ko max)."
             )
         if images:
             logger.info(
