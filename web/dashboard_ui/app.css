@@ -1908,9 +1908,9 @@ body::before,body::after,.cc-hero-glow,.log-center-hero::before{display:none!imp
 .server-rail{background:var(--rail-bg)!important;border-right:1px solid var(--line)}
 .sidebar{background:var(--sidebar-bg)!important;border-right:1px solid var(--line)}
 .brand-mark,.cc-server-icon,.global-avatar,.guidance-progress i{background:var(--blue-bg)!important;box-shadow:none!important}
-/* Bouton principal : l'accent (celui choisi dans « Mon profil », sinon le violet)
-   assombri de 22 %, pour que le texte blanc reste lisible (5,1:1 sur le violet). */
-.btn.primary{background:color-mix(in srgb,var(--blue) 78%,#000)!important;border-color:color-mix(in srgb,var(--blue) 78%,#000)!important;color:#fff!important;box-shadow:none!important;font-weight:650}
+/* Bouton principal : fond et texte calculés par le JS (boutonAccent) selon le
+   contraste réel de l'accent choisi ; repli = violet par défaut assombri. */
+.btn.primary{background:var(--sx-bouton,#6c61c0)!important;border-color:var(--sx-bouton,#6c61c0)!important;color:var(--sx-bouton-texte,#fff)!important;box-shadow:none!important;font-weight:650}
 .btn.primary:hover{filter:brightness(1.06)}
 :focus-visible{outline-color:var(--blue)!important}
 *{text-shadow:none!important}

@@ -28,6 +28,18 @@ function accentMix(hex, toward = 255, amount = .28) {
   const mix = n => Math.max(0, Math.min(255, Math.round(n + (toward - n) * amount)));
   return `rgb(${mix(r)} ${mix(g)} ${mix(b)})`;
 }
+// 30/11/2026 (revue Codex #744) : le texte des boutons principaux suit le
+// contraste réel de l'accent. Violet par défaut : accent assombri + texte blanc.
+// Accent clair (« Or », « Monochrome ») : accent tel quel + texte foncé.
+function luminanceRgb(rgb) {
+  const c = rgb.map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+function boutonAccent(hex) {
+  const sombre = accentRgb(hex).map(v => Math.round(v * 0.78));
+  if (1.05 / (luminanceRgb(sombre) + 0.05) >= 4.5) return { fond: `rgb(${sombre.join(' ')})`, texte: '#ffffff' };
+  return { fond: normalizeAccent(hex), texte: '#141018' };
+}
 function accentAlpha(hex, alpha = .18) {
   const [r,g,b] = accentRgb(hex);
   return `rgb(${r} ${g} ${b} / ${alpha})`;
@@ -214,6 +226,9 @@ function applyGlobalPreferences() {
   root.style.setProperty('--amber-bg',accentAlpha(colors.warning,.16));
   root.style.setProperty('--red-bg',accentAlpha(colors.danger,.16));
   root.style.setProperty('--blue',accent);
+  const bouton = boutonAccent(accent);
+  root.style.setProperty('--sx-bouton', bouton.fond);
+  root.style.setProperty('--sx-bouton-texte', bouton.texte);
   root.style.setProperty('--blue2',accentMix(accent,255,.30));
   root.style.setProperty('--blue-bg',accentAlpha(accent,.16));
   root.style.setProperty('--accent-glow',accentAlpha(accent,.22));
