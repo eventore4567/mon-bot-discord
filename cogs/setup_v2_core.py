@@ -53,6 +53,9 @@ _PREUVES_DE_CONFIGURATION: dict[str, str] = {
     "welcome": "SELECT 1 AS ok FROM guild_config WHERE guild_id=? AND welcome_channel IS NOT NULL LIMIT 1",
     "goodbye": "SELECT 1 AS ok FROM guild_config WHERE guild_id=? AND goodbye_channel IS NOT NULL LIMIT 1",
     "roles": "SELECT 1 AS ok FROM guild_config WHERE guild_id=? AND autorole IS NOT NULL LIMIT 1",
+    # 30/11/2026 (« le système de notifs ne marche pas ») : une chaîne ajoutée
+    # dans /setup restait ignorée tant que personne ne cliquait « Activer ».
+    "notifications": "SELECT 1 AS ok FROM social_notifications WHERE guild_id=? AND enabled=1 LIMIT 1",
 }
 _PREUVE_CACHE: dict[tuple[int, str], tuple[float, bool]] = {}
 MODULE_STATE_ENABLED = "enabled"
