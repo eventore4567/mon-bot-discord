@@ -314,8 +314,11 @@ function finishStartupScreen({ immediate = false } = {}) {
 
   const finishWhenSmooth = () => {
     const elapsed = performance.now() - startupStartedAt;
-    const visuallyComplete = startupPercent >= 99.7;
-    const minimumShown = elapsed >= 2200;
+    // 30/11/2026 : l'écran restait au moins 2,2 s même tout prêt, et la barre
+    // (requestAnimationFrame) se figeait dans un onglet en arrière-plan : le
+    // dashboard ouvert en fond ne finissait jamais de charger. 0,3 s évite le flash.
+    const visuallyComplete = startupPercent >= 99.7 || document.hidden;
+    const minimumShown = elapsed >= 300;
     if (!immediate && (!visuallyComplete || !minimumShown)) {
       setTimeout(finishWhenSmooth, 45);
       return;

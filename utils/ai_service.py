@@ -204,6 +204,12 @@ _ADVANCED_KEYWORDS = (
     "analyse ce repo", "analyse ce dépôt", "debug complexe", "race condition",
     "concurrence", "haute disponibilité", "failover", "migration complète",
     "optimise tout", "optimiser tout", "performance globale", "sécurité complète",
+    # 30/11/2026 : un exercice d'olympiade (« déterminer toutes les fonctions
+    # aquatiques ») partait sur Terra SANS raisonnement et revenait avec une
+    # preuve fausse. Les démonstrations demandent Sol.
+    "déterminer toutes", "déterminer tous", "trouver toutes les fonctions",
+    "démontrer que", "prouver que", "équation fonctionnelle", "olympiade",
+    "\\mathbb", "find all functions", "determine all", "prove that",
 )
 
 

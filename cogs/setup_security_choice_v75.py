@@ -803,6 +803,14 @@ async def _build_logs_v75(self: v74.SentriXSetupV74) -> None:
             discord.ui.TextDisplay(
                 "# 📜 Logs du serveur\n"
                 "Une catégorie, un salon."
+                # 30/11/2026 : sans cette permission, les logs ne peuvent pas dire QUI
+                # a supprimé un message ou changé des permissions (« Introuvable »).
+                + (
+                    "\n⚠️ **SentriX n'a pas « Voir les logs du serveur ».** Les logs ne peuvent pas "
+                    "dire qui a fait l'action. Donnez-lui cette permission dans Paramètres du serveur → Rôles."
+                    if self.guild.me is not None and not self.guild.me.guild_permissions.view_audit_log
+                    else ""
+                )
             ),
             accessory=v74.v73._thumbnail(self.bot),
         )
