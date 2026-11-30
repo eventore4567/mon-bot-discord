@@ -1882,8 +1882,8 @@ html:not([data-density="compact"]) .workspace{
 
 /* ===================================================================== */
 /* SentriX Violet Discord (30/11/2026, choisi par Jayden) — même identité */
-/* que l'accueil : fond violet nuit, boutons violet profond (texte blanc  */
-/* 4,9:1), violet clair pour les accents. Surfaces unies, pas d'ombre.    */
+/* que l’accueil : fond violet nuit, boutons à texte lisible ≥ 4,5:1   */
+/* (calculé par le JS selon l’accent), violet clair pour les accents.     */
 /* Les thèmes choisis par l'utilisateur (html[data-theme]) l'emportent.   */
 /* ===================================================================== */
 :root{
