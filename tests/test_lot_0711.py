@@ -121,5 +121,13 @@ def test_un_blocage_discord_anti_everyone_compte_pour_la_sanction():
         action=SimpleNamespace(type=discord.AutoModRuleActionType.block_message),
         guild_id=1, rule_id=2, user_id=5, channel_id=3,
     )
+    # 30/11/2026 : le blocage doit aussi arriver dans les logs (avant : return
+    # juste après la sanction, aucune carte).
+    cog._native_block_last_seen, cog._native_rule_details = {}, {(1, 2): (am.NATIVE_ANTIEVERYONE_RULE_NAME, None)}
+    cog.log_action = AsyncMock()
     asyncio.run(cog.on_automod_action(execution))
     cog._sanction_everyone.assert_awaited_once_with(guild, membre, salon)
+    cog.log_action.assert_awaited_once()
+    champs = {f.name: f.value for f in cog.log_action.await_args.args[1].fields}
+    assert champs["Action"] == "Message bloqué + avertissement"
+    assert champs["Règle"] == am.NATIVE_ANTIEVERYONE_RULE_NAME

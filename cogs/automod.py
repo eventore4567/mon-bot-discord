@@ -2035,14 +2035,16 @@ class AutoMod(commands.Cog, name="Automod"):
             return
         # 07/11/2026 : @everyone / @here bloqué par la règle SentriX — chaque essai
         # compte (avertissement, avertissement, mute d'1 h), avant l'anti-doublon.
+        # 30/11/2026 (Jayden : « ça l'a pas mis dans les logs ») : le blocage est
+        # ensuite journalisé comme les autres règles natives, avec la sanction.
+        sanction = None
         try:
             if await self._nom_regle_native(guild_id, rule_id) == NATIVE_ANTIEVERYONE_RULE_NAME:
                 guild = self.bot.get_guild(guild_id)
                 member = guild.get_member(user_id) if guild is not None else None
                 if member is not None:
                     salon = guild.get_channel(int(getattr(execution, "channel_id", 0) or 0))
-                    await self._sanction_everyone(guild, member, salon)
-                return
+                    sanction = await self._sanction_everyone(guild, member, salon)
         except Exception:  # noqa: BLE001 — le journal du blocage continue
             logger.debug("Sanction @everyone native impossible guild=%s", guild_id, exc_info=True)
         seen_key = (guild_id, rule_id, user_id)
@@ -2114,7 +2116,10 @@ class AutoMod(commands.Cog, name="Automod"):
         champs.append(("Salon", f"<#{channel_id}>" if channel_id else "Non communiqué", False))
         if contenu:
             champs.append(("Contenu", "> " + contenu[:500].replace("\n", "\n> "), False))
-        champs.append(("Action", "Message bloqué", False))
+        champs.append(("Action", {
+            "warn": "Message bloqué + avertissement",
+            "mute": "Message bloqué + muet 1 heure",
+        }.get(sanction, "Message bloqué"), False))
         panel = embeds.canonical_log_embed("Discord AutoMod · message bloqué", fields=champs)
         actions = discord.ui.View(timeout=None)
         if channel_id:
