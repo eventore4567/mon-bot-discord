@@ -95,7 +95,8 @@ def test_trace_v7_layout_is_compact_and_media_stays_below_context():
     ]
 
     assert "SentriX Trace V7" in block
-    assert "header_lines = [meta, f\"### {title}\"]" in block
+    # 30/11/2026 : le titre passe par titre_court (Discord coupait les titres longs d'un « … »).
+    assert "header_lines = [meta, f\"### {titre_court(title)}\"]" in block
     # Une bande quasi transparente 1200×24 remplace la bannière opaque :
     # la galerie doit être placée avant l'en-tête de la carte, jamais après.
     assert 'strip_gallery.add_item(media=f"attachment://{banner_filename}")' in block

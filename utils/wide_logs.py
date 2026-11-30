@@ -232,6 +232,19 @@ def _message_quote(value: object, *, limit: int = 1500) -> str:
     return "\n".join(lignes)
 
 
+def titre_court(titre: str, limite: int = 55) -> str:
+    """Titre d'une carte qui tient sur une ligne à côté de l'avatar.
+
+    30/11/2026 : Discord coupe d'un « … » un titre trop long (« Rôle retiré du
+    membre (auc… »). On retire d'abord les précisions entre parenthèses, puis
+    les derniers segments « · … » ; le détail reste dans le corps de la carte.
+    """
+    texte = re.sub(r"\s*\([^)]*\)", "", str(titre or "")).strip() or str(titre or "")
+    while len(texte) > limite and " · " in texte:
+        texte = texte.rsplit(" · ", 1)[0].strip()
+    return texte
+
+
 def couper_a_la_phrase(text: str, limit: int) -> str:
     """Coupe un texte trop long à la fin d'une phrase, jamais au milieu d'un mot.
 
@@ -1817,7 +1830,7 @@ class WideLogView(discord.ui.LayoutView):
         # 2 — en-tête compact : vraie mention Discord, suivie de son ID. Une
         # mention ne survit pas au départ du membre ou à la suppression du
         # salon (« @utilisateur inconnu ») : l'ID reste lisible et copiable.
-        header_lines = [meta, f"### {title}"]
+        header_lines = [meta, f"### {titre_court(title)}"]
         identity_ref = _trace_identity_ref(event_type, identity_id)
         # 05/11/2026 : « Membre vérifié — site SentriX » (journal Sécurité)
         # s'affichait « Élément · . » — le pseudo du membre sans sa mention.
