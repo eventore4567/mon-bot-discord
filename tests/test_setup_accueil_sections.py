@@ -58,6 +58,13 @@ def test_les_fiches_prennent_l_emoji_anime_du_pack(monkeypatch):
 def test_chaque_icone_animee_existe_dans_le_pack():
     from pathlib import Path
 
+    from tools.generer_emojis_application_v2 import generer
+
     dossier = Path(v74.__file__).resolve().parents[1] / "assets" / "sentrix_emojis"
+    # 30/11/2026 : les sentrix_live_*.gif ne sont pas dans git (.gitignore) : le bot
+    # les fabrique au démarrage. Sur une copie neuve du dépôt, ce test échouait s'il
+    # passait avant qu'un test e2e ait démarré le bot. On les fabrique comme lui
+    # (idempotent : rien n'est recréé s'il existe déjà).
+    generer(dossier)
     for cle, (nom, _repli) in v74.ICONES_SECTIONS.items():
         assert (dossier / f"{nom}.gif").exists(), (cle, nom)
