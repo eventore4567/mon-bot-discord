@@ -43,6 +43,35 @@ CREATE TABLE IF NOT EXISTS honeypot_verification (
 )
 """
 
+# 30/11/2026 : salon piège PUBLIC, comme celui de la capture de Jayden (« Kicks: 20 ») :
+# visible par tous, n'importe quel compte non-staff qui y écrit est softbanni.
+_PUBLIC_SCHEMA = """
+CREATE TABLE IF NOT EXISTS honeypot_public (
+    guild_id INTEGER PRIMARY KEY,
+    channel_id INTEGER NOT NULL,
+    message_id INTEGER,
+    compteur INTEGER NOT NULL DEFAULT 0
+)
+"""
+# Softban : ban (en effaçant 24 h de messages, le but du softban) puis déban immédiat.
+_SOFTBAN_PURGE_SECONDES = 86400
+
+
+def carte_piege_public(compteur: int) -> discord.Embed:
+    embed = discord.Embed(
+        title="N'ÉCRIVEZ PAS DANS CE SALON",
+        description=(
+            "Ce salon sert à attraper les bots de spam. Tout message envoyé ici "
+            "entraîne un **softban automatique** : le compte est retiré du serveur "
+            "et ses messages des dernières 24 h sont effacés."
+        ),
+        colour=discord.Color.red(),
+    )
+    embed.add_field(name="Comptes attrapés", value=str(int(compteur)))
+    embed.set_footer(text="SentriX • Salon piège")
+    return embed
+
+
 _PENDING_SCHEMA = """
 CREATE TABLE IF NOT EXISTS honeypot_pending_members (
     guild_id INTEGER NOT NULL,
@@ -1294,6 +1323,172 @@ class HoneypotVerification(commands.Cog, name=_COG_NAME):
             self._trap_locks.discard(lock_key)
 
 
+class SalonPiegePublic(commands.Cog, name="SalonPiege"):
+    """Salon piège PUBLIC (30/11/2026) : écrire dedans = softban.
+
+    Cog à part, avec son propre nom : « HoneypotVerification » est remplacé au
+    démarrage par automatic_verification_v5, qui aurait effacé ces méthodes.
+    """
+
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self._trap_locks: set[tuple[int, int]] = set()
+        # guild_id -> salon piège (0 = aucun) : évite une requête par message.
+        self._salon_piege: dict[int, int] = {}
+        self._installations: set[int] = set()  # double clic : un seul salon créé
+
+    async def _log(self, guild: discord.Guild, title: str, description: str, *, danger: bool = False):
+        embed = discord.Embed(title=title, description=description,
+                              colour=discord.Color.red() if danger else discord.Color.blurple())
+        embed.set_footer(text="SentriX • Salon piège")
+        try:
+            await helpers.send_log(self.bot, guild, "automod", embed)
+        except Exception:
+            logger.exception("Impossible d'envoyer le log du salon piège sur %s.", guild.id)
+
+    async def piege_public(self, guild_id: int):
+        conf = await self.bot.db.fetchone("SELECT * FROM honeypot_public WHERE guild_id = ?", (guild_id,))
+        self._salon_piege[guild_id] = int(conf["channel_id"]) if conf else 0
+        return conf
+
+    async def installer_piege_public(self, guild: discord.Guild) -> str | None:
+        """Crée le salon piège public et sa carte. Retourne un message d'erreur, sinon None."""
+        me = guild.me
+        if me is None or not (me.guild_permissions.manage_channels and me.guild_permissions.ban_members):
+            return "SentriX a besoin de « Gérer les salons » et « Bannir des membres »."
+        if guild.id in self._installations:
+            return None
+        conf = await self.piege_public(guild.id)
+        if conf and guild.get_channel(int(conf["channel_id"])) is not None:
+            return None
+        if conf:
+            # Salon supprimé à la main : on oublie l'ancienne config et on recrée.
+            await self.bot.db.execute("DELETE FROM honeypot_public WHERE guild_id = ?", (guild.id,))
+        self._installations.add(guild.id)
+        try:
+            return await self._creer_salon_piege(guild, me)
+        finally:
+            self._installations.discard(guild.id)
+
+    async def est_actif(self, guild: discord.Guild) -> bool:
+        conf = await self.piege_public(guild.id)
+        return bool(conf) and guild.get_channel(int(conf["channel_id"])) is not None
+
+    async def _creer_salon_piege(self, guild: discord.Guild, me: discord.Member) -> str | None:
+        try:
+            salon = await guild.create_text_channel(
+                "🚫・ne-pas-écrire",
+                position=0,
+                overwrites={
+                    guild.default_role: discord.PermissionOverwrite(view_channel=True, send_messages=True),
+                    me: discord.PermissionOverwrite(view_channel=True, send_messages=True, manage_messages=True),
+                },
+                reason="SentriX : salon piège anti-bot",
+            )
+            carte = await salon.send(embed=carte_piege_public(0))
+        except (discord.Forbidden, discord.HTTPException):
+            return "Discord a refusé la création du salon piège."
+        await self.bot.db.execute(
+            "INSERT INTO honeypot_public (guild_id, channel_id, message_id, compteur) VALUES (?, ?, ?, 0)",
+            (guild.id, salon.id, carte.id),
+        )
+        self._salon_piege[guild.id] = salon.id
+        return None
+
+    async def retirer_piege_public(self, guild: discord.Guild) -> None:
+        conf = await self.piege_public(guild.id)
+        if not conf:
+            return
+        await self.bot.db.execute("DELETE FROM honeypot_public WHERE guild_id = ?", (guild.id,))
+        self._salon_piege[guild.id] = 0
+        salon = guild.get_channel(int(conf["channel_id"]))
+        if salon is not None:
+            try:
+                await salon.delete(reason="SentriX : salon piège désactivé")
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+
+    async def _piege_public_declenche(self, message: discord.Message, conf) -> None:
+        member = message.author
+        lock_key = (message.guild.id, member.id)
+        if lock_key in self._trap_locks:
+            return
+        self._trap_locks.add(lock_key)
+        try:
+            try:
+                await message.delete()
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                pass
+            # Le MP part AVANT la sanction : après, le membre n'est plus joignable.
+            try:
+                await member.send(
+                    f"Votre message dans **{message.guild.name}** a été envoyé dans le salon piège anti-bot. "
+                    "Vous avez été retiré du serveur (softban) : vous pouvez le rejoindre à nouveau avec une invitation."
+                )
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+            try:
+                await message.guild.ban(
+                    member, reason="SentriX salon piège : message envoyé dans le salon piège",
+                    delete_message_seconds=_SOFTBAN_PURGE_SECONDES,
+                )
+                action_label, reussi = "softban automatique", True
+            except (discord.Forbidden, discord.HTTPException, discord.NotFound):
+                action_label, reussi = "softban impossible (permissions/hiérarchie)", False
+            if reussi:
+                # Revue : déban séparé, sinon un échec ici laissait un ban définitif
+                # annoncé « softban impossible ».
+                try:
+                    await message.guild.unban(discord.Object(id=member.id), reason="SentriX salon piège : fin du softban")
+                except (discord.Forbidden, discord.HTTPException, discord.NotFound):
+                    action_label = "banni, mais le déban a échoué : débannissez-le à la main"
+            if reussi:
+                await self.bot.db.execute(
+                    "UPDATE honeypot_public SET compteur = compteur + 1 WHERE guild_id = ?", (message.guild.id,)
+                )
+                conf = await self.piege_public(message.guild.id)
+                if conf and conf["message_id"]:
+                    try:
+                        carte = message.channel.get_partial_message(int(conf["message_id"]))
+                        await carte.edit(embed=carte_piege_public(int(conf["compteur"])))
+                    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                        pass
+                try:
+                    await self.bot.db.record_sanction(
+                        message.guild.id, member.id, self.bot.user.id if self.bot.user else 0,
+                        "honeypot_softban", "Message envoyé dans le salon piège public SentriX",
+                    )
+                except Exception:
+                    logger.warning("Sanction du salon piège non enregistrée", exc_info=True)
+            await self._log(
+                message.guild,
+                "Salon piège déclenché",
+                (
+                    f"Compte : {member.mention} (`{member.id}`)\n"
+                    f"Salon : {message.channel.mention}\n"
+                    f"Action : **{action_label}**\n"
+                    "Raison : message envoyé dans le salon piège anti-bot."
+                ),
+                danger=True,
+            )
+        finally:
+            self._trap_locks.discard(lock_key)
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.guild is None or message.author.bot or not isinstance(message.author, discord.Member):
+            return
+        if message.guild.id not in self._salon_piege:
+            await self.piege_public(message.guild.id)
+        if message.channel.id != self._salon_piege.get(message.guild.id):
+            return
+        membre = message.author
+        if (membre.id == message.guild.owner_id or membre.guild_permissions.administrator
+                or can_bypass_message_filters(membre)):
+            return
+        await self._piege_public_declenche(message, None)
+
+
 async def _patch_setup_when_available(bot: commands.Bot) -> None:
     """Attend Configuration puis injecte la vérification renforcée dans +setup > Sécurité."""
     for _ in range(240):
@@ -1678,12 +1873,15 @@ async def install(bot: commands.Bot) -> None:
         return
 
     await bot.db.execute(_SCHEMA)
+    await bot.db.execute(_PUBLIC_SCHEMA)
     await bot.db.execute(_PENDING_SCHEMA)
     await bot.db.execute(_VERIFIED_SCHEMA)
     await bot.db.execute(_MIGRATION_SCHEMA)
 
     if bot.get_cog(_COG_NAME) is None:
         await bot.add_cog(HoneypotVerification(bot))
+    if bot.get_cog("SalonPiege") is None:
+        await bot.add_cog(SalonPiegePublic(bot))
 
     if not getattr(bot, "_sentrix_honeypot_verify_view_registered", False):
         bot.add_view(HoneypotVerifyView())

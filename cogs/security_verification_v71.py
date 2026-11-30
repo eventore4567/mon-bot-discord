@@ -783,7 +783,8 @@ class SecurityVerificationRuntimeV71:
         await _mp_piege(message, action, cfg)
         try:
             if action == "softban":
-                await message.guild.ban(message.author, reason=reason, delete_message_seconds=0)
+                # 30/11/2026 : 0 n'effaçait rien ; un softban sert à purger le spam (24 h).
+                await message.guild.ban(message.author, reason=reason, delete_message_seconds=86400)
                 try:
                     await message.guild.unban(message.author, reason="SentriX V71 : fin du softban honeypot")
                 except discord.NotFound:

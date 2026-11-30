@@ -714,7 +714,8 @@ class AutomaticVerification(commands.Cog, name=_COG_NAME):
                     pass
             else:
                 try:
-                    await message.guild.ban(member, reason="SentriX Honeypot anti-bot", delete_message_seconds=0)
+                    # 30/11/2026 : un softban purge le spam (24 h), sinon il ne sert à rien.
+                    await message.guild.ban(member, reason="SentriX Honeypot anti-bot", delete_message_seconds=86400)
                     await message.guild.unban(member, reason="SentriX Honeypot : softban terminé")
                 except (discord.Forbidden, discord.HTTPException):
                     pass
