@@ -641,6 +641,8 @@ class Logs(commands.Cog, name="Logs"):
         guild: discord.Guild,
         action: discord.AuditLogAction,
         target_id: int,
+        *,
+        role_ids: set[int] | None = None,
     ) -> tuple[discord.abc.User | discord.Object | None, discord.AuditLogEntry | None]:
         """L'auteur réel d'une modification de membre.
 
@@ -652,7 +654,21 @@ class Logs(commands.Cog, name="Logs"):
         """
         from utils import audit_trail
 
-        actor, audit = await self._audit_actor(guild, action, target_id)
+        extra_match = None
+        if role_ids:
+            # Sans ce filtre, un rôle donné par SentriX quelques secondes après un
+            # rôle donné à la main était attribué à ce modérateur.
+            def extra_match(entry) -> bool:
+                changes = getattr(entry, "changes", None)
+                vus = {
+                    getattr(role, "id", None)
+                    for cote in (getattr(changes, "before", None), getattr(changes, "after", None))
+                    for role in (getattr(cote, "roles", None) or [])
+                }
+                vus.discard(None)
+                return not vus or bool(vus & role_ids)
+
+        actor, audit = await self._audit_actor(guild, action, target_id, extra_match=extra_match)
         bot_id = getattr(getattr(self.bot, "user", None), "id", None)
         local_id = audit_trail.acteur_local(self.bot, guild.id, target_id, action.name)
         if local_id and (actor is None or getattr(actor, "id", None) == bot_id):
@@ -666,6 +682,7 @@ class Logs(commands.Cog, name="Logs"):
         target_id: int,
         *,
         max_age_seconds: int = 10,
+        extra_match=None,
     ) -> tuple[discord.abc.User | None, discord.AuditLogEntry | None]:
         """Corrèle type + cible + timestamp ; jamais simplement la dernière entrée."""
         from utils.audit_correlation import correlate_audit_entry
@@ -675,6 +692,7 @@ class Logs(commands.Cog, name="Logs"):
             action,
             target_id=target_id,
             max_age_seconds=max_age_seconds,
+            extra_match=extra_match,
         )
         return result.actor, result.entry
 
@@ -1400,6 +1418,7 @@ class Logs(commands.Cog, name="Logs"):
                 after.guild,
                 discord.AuditLogAction.member_role_update,
                 after.id,
+                role_ids={role.id for role in added + removed},
             )
 
         for event_name, roles in (("Rôle ajouté", added), ("Rôle retiré", removed)):
