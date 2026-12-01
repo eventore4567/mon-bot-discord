@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 import ipaddress
+import re
 import socket
 from urllib.parse import urljoin, urlsplit
 
@@ -203,9 +204,17 @@ def _neutral_background(
     return Image.new("RGBA", _SIZE, (*canvas, 255))
 
 
+# 01/12/2026 : DejaVu n'a pas d'emojis ; « SAB FR 🇫🇷 » sortait « SAB FR ▯▯ ».
+_EMOJI_RE = re.compile("[\U0001F000-\U0001FFFF\u2600-\u27BF\u2B00-\u2BFF\uFE0E\uFE0F\u200D\u20E3]+")
+
+
+def _sans_emoji(text: str) -> str:
+    return " ".join(_EMOJI_RE.sub(" ", str(text or "")).split())
+
+
 def _fit_text(draw: ImageDraw.ImageDraw, text: str, max_width: int, start_size: int, min_size: int = 26):
     size = start_size
-    clean = str(text or "").strip()
+    clean = _sans_emoji(text)
     while size > min_size:
         font = _font(size, bold=True)
         box = draw.textbbox((0, 0), clean, font=font)
