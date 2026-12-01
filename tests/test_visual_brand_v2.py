@@ -350,8 +350,11 @@ def test_guild_arrival_is_a_compact_owner_dm_only():
     source = inspect.getsource(guild_arrival.GuildArrival.on_guild_join)
     assert 'async def on_guild_join' in source
     assert 'owner.send(' in source
-    assert '`+help` — voir les commandes' in source
-    assert '`+setup` — configurer le serveur' in source
+    # 01/12/2026 : le MP est devenu une carte (carte_arrivee) qui pointe vers
+    # `/setup` et `/help` ; l'ancien texte `+setup` / `+help` n'existe plus.
+    carte = inspect.getsource(guild_arrival.carte_arrivee)
+    assert 'carte_arrivee(' in source
+    assert '`/help`' in carte and '`/setup`' in carte
 
     # Le lien réellement partagé est celui de la configuration, et c'est une URL.
     lien = guild_arrival._dashboard_url()
