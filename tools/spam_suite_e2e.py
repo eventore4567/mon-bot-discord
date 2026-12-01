@@ -32,7 +32,7 @@ async def main() -> int:
     automod = bot.get_cog("Automod")
     automod.automod_cache.clear()
 
-    async def serie(auteurs, ecart, texte="w"):
+    async def serie(auteurs, ecart, texte="w", tous=None):
         debut = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=len(auteurs) * ecart)
         ids, reaction = {}, None
         for i, auteur in enumerate(auteurs):
@@ -43,10 +43,25 @@ async def main() -> int:
             await h.settle(idle=1.0, maximum=3)
             if reaction is None and any(reaction_pour(h.CALLS[avant:], a, v) for a, v in ids.items()):
                 reaction = i + 1
+        if tous is not None:
+            tous.extend(v for vs in ids.values() for v in vs)
         return reaction
 
     seul = await serie([h.TARGET_ID] * 11, 4)
     check(seul is not None and seul <= 10, "11 « w » à 4 s d'écart sans réponse : arrêté au 10e au plus", str(seul))
+
+    # Revue Codex : une suite étalée sur plus de 30 s (fenêtre du compteur de
+    # rafales) part en entier à la récidive, pas seulement ses 3 derniers messages.
+    automod.incidents.clear()  # l'incident de la 1re suite est clos (fenêtre écoulée)
+    recidive, avant = [], len(h.CALLS)
+    await serie([h.TARGET_ID] * 10, 12, texte="ww", tous=recidive)
+    supprimes = {
+        int(x) for m, p, js in h.CALLS[avant:]
+        for x in ((js or {}).get("messages", []) if p.endswith("bulk-delete") else
+                  [p.rsplit("/", 1)[-1]] if m == "DELETE" and "/messages/" in p else [])
+    }
+    check(set(recidive) <= supprimes, "récidive à 12 s d'écart : les 10 messages de la suite sont supprimés",
+          f"{len(set(recidive) & supprimes)}/10")
 
     a, b = h.SECOND_ID, h.TARGET_ID + 50
     conversation = await serie([a, a, a, b, a, a, b, b, a, a, a, b, a, a], 4, texte="oui je vois")

@@ -4977,16 +4977,18 @@ class AutoMod(commands.Cog, name="Automod"):
                 ]
                 if len(ordinaires) >= seuils.messages + 1:
                     soutenu, fenetre_longue = True, fenetre_moyenne
-            if not rafale and not soutenu and not commande and await self._suite_sans_reponse(message, instant):
-                soutenu, fenetre_longue = True, self.spam_tracker.fenetre
+            suite = None
+            if not rafale and not soutenu and not commande:
+                suite = await self._suite_sans_reponse(message, instant)
+                soutenu = soutenu or bool(suite)
             if rafale or soutenu:
                 self.__dict__.get("_suites", {}).pop((message.guild.id, getattr(message.channel, "id", 0)), None)
                 # La rafale entière part, pas seulement le message qui franchit le seuil :
                 # les premiers restaient affichés (4 par spammeur, mesuré).
                 burst = [
-                    m for m in self.spam_tracker.valeurs(
+                    m for m in (suite or self.spam_tracker.valeurs(
                         key, maintenant=instant, fenetre=seuils.secondes if rafale else fenetre_longue
-                    )
+                    ))
                     if m is not None and m is not message
                 ]
                 # 27/11/2026 : flood massif — le seuil de rafale atteint en MOINS DE
@@ -5094,17 +5096,22 @@ class AutoMod(commands.Cog, name="Automod"):
         precedent = suites.get(cle)
         envois = precedent[1] if precedent and precedent[0] == auteur else []
         envois = [e for e in envois if instant - e[0] <= SUITE_FENETRE]
-        envois.append((instant, str(getattr(message, "content", "") or "")[:8]))
+        envois.append((instant, message))
         suites[cle] = (auteur, envois)
 
-    async def _suite_sans_reponse(self, message, instant: float) -> bool:
+    async def _suite_sans_reponse(self, message, instant: float) -> list | None:
+        """Les messages de la suite, si elle est assez longue. Gardés ici en entier :
+        le compteur de rafales ne retient que 30 s, la suite en couvre 120."""
         suite = self.__dict__.get("_suites", {}).get((message.guild.id, getattr(message.channel, "id", 0)))
         if not suite or suite[0] != message.author.id or len(suite[1]) < SUITE_SANS_REPONSE:
-            return False
+            return None
         # Les commandes enchaînées dans un salon de bots ne sont pas une suite de messages.
         prefixes = tuple(await self._prefixes_commandes(message.guild.id))
-        ordinaires = [d for t, d in suite[1] if instant - t <= SUITE_FENETRE and not d.startswith(prefixes)]
-        return len(ordinaires) >= SUITE_SANS_REPONSE
+        ordinaires = [
+            m for t, m in suite[1]
+            if instant - t <= SUITE_FENETRE and not str(getattr(m, "content", "") or "").startswith(prefixes)
+        ]
+        return ordinaires if len(ordinaires) >= SUITE_SANS_REPONSE else None
 
     def _pings_repetes(self, message) -> str | None:
         """Même membre pingué 3 fois, ou 6 mentions, en 60 s par le même auteur."""
