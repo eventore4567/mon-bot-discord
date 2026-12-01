@@ -115,6 +115,13 @@ async def test_active_conversation_single_channel_is_not_cross_channel_spam():
             clock[0] = 1000.0 + i * 3.0
             message = _message(member, i, "conversation normale avec phrases distinctes")
             await cog.on_message(message)
+            # 01/12/2026 : 10 messages d'affilée sans que personne d'autre ne parle
+            # sont désormais du spam (cogs/automod.SUITE_SANS_REPONSE). Une vraie
+            # conversation a un interlocuteur : un autre membre répond en cours de route.
+            if i == 7:
+                autre = _member()
+                autre.id = 8
+                await cog.on_message(_message(autre, 100, "réponse d'un autre membre"))
 
     cog._delete_and_warn.assert_not_awaited()
 

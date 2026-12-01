@@ -4586,7 +4586,6 @@ class AutoMod(commands.Cog, name="Automod"):
             return
         if message.author.bot or not message.guild:
             return
-        self._noter_suite(message)
         # 07/11/2026 : « mute SentriX » — Discord a refusé le timeout (permission ou
         # rôle trop bas) : SentriX retire lui-même les messages pendant la durée prévue.
         if self._est_mute_sentrix(message.guild.id, message.author.id):
@@ -4597,6 +4596,7 @@ class AutoMod(commands.Cog, name="Automod"):
             except (discord.Forbidden, discord.NotFound, discord.HTTPException):
                 pass
             return
+        self._noter_suite(message)
         # Le bypass admin s'applique AVANT la blacklist, le spam, l'anti-arnaque,
         # les insultes et toute détection qui pourrait supprimer un message.
         if await self._admin_exempte(_as_member(message.author, message.guild), message.guild.id):
@@ -5088,7 +5088,7 @@ class AutoMod(commands.Cog, name="Automod"):
         suites = self.__dict__.setdefault("_suites", {})
         if len(suites) > 5000:
             suites.clear()
-        cle = (message.guild.id, getattr(message.channel, "id", 0))
+        cle = (message.guild.id, getattr(getattr(message, "channel", None), "id", 0))
         instant = _instant_message(message)
         auteur = getattr(message.author, "id", None)
         precedent = suites.get(cle)
