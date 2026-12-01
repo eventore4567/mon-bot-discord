@@ -274,6 +274,48 @@ class GuildArrivalView(discord.ui.View):
         await request_setup_help(self.bot, interaction)
 
 
+def carte_arrivee(bot: commands.Bot, guild: discord.Guild, dashboard: str | None) -> discord.ui.LayoutView:
+    """MP au propriétaire quand SentriX rejoint son serveur.
+
+    01/12/2026 (Jayden : « refais complètement l'interface du MP ») : carte
+    Components V2 au lieu d'un embed chargé — trois étapes, puis les liens.
+    """
+    vue = discord.ui.LayoutView(timeout=None)
+    carte = discord.ui.Container(accent_colour=discord.Colour(WELCOME_COLOUR))
+    entete = (
+        "## Merci d'avoir ajouté SentriX\n"
+        f"Le bot est maintenant sur **{discord.utils.escape_markdown(guild.name)}**.\n"
+        "-# Modération, sécurité, tickets, logs, niveaux, notifications et IA."
+    )
+    avatar = getattr(getattr(getattr(bot, "user", None), "display_avatar", None), "url", None)
+    if avatar:
+        carte.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(entete), accessory=discord.ui.Thumbnail(str(avatar)),
+        ))
+    else:
+        carte.add_item(discord.ui.TextDisplay(entete))
+    carte.add_item(discord.ui.Separator())
+    carte.add_item(discord.ui.TextDisplay(
+        "### Bien démarrer\n"
+        "**1.** Dans Paramètres du serveur → Rôles, placez le rôle **SentriX** "
+        "au-dessus des rôles qu'il doit gérer.\n"
+        "**2.** Tapez `/setup` sur votre serveur et activez seulement ce dont vous avez besoin.\n"
+        "**3.** Tapez `/help` pour voir toutes les commandes."
+    ))
+    carte.add_item(discord.ui.Separator())
+    boutons = discord.ui.ActionRow()
+    public_home = _safe_url(PUBLIC_HOME_URL)
+    if public_home:
+        boutons.add_item(discord.ui.Button(label="Découvrir SentriX", style=discord.ButtonStyle.link, url=public_home))
+    if dashboard:
+        boutons.add_item(discord.ui.Button(label="Ouvrir le Dashboard", style=discord.ButtonStyle.link, url=dashboard))
+    support = _safe_url(SUPPORT_URL) or OFFICIAL_SUPPORT_URL
+    boutons.add_item(discord.ui.Button(label="Serveur officiel", style=discord.ButtonStyle.link, url=support))
+    carte.add_item(boutons)
+    vue.add_item(carte)
+    return vue
+
+
 class GuildArrival(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -318,64 +360,11 @@ class GuildArrival(commands.Cog):
             logger.info("Accueil MP ignoré : propriétaire introuvable guild=%s", guild.id)
             return
 
-        embed = discord.Embed(
-            title="Bienvenue sur SentriX",
-            description=(
-                f"SentriX vient d'être ajouté à **{guild.name}**.\n\n"
-                "**Votre centre de contrôle Discord** pour la modération, la sécurité, "
-                "l'AutoMod, les tickets, les logs, les rôles, les niveaux, l'économie, "
-                "les notifications et l'IA — dans une expérience claire et centralisée."
-            ),
-            colour=discord.Colour(WELCOME_COLOUR),
-        )
-        embed.add_field(
-            name="Commencer",
-            value=(
-                f"**Découvrir SentriX :** {PUBLIC_HOME_URL}\n"
-                "`+setup` — configurer le serveur\n"
-                "`+help` — voir les commandes réellement disponibles"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name="Conseil rapide",
-            value=(
-                "Placez le rôle **SentriX** au-dessus des rôles qu'il doit gérer, "
-                "puis configurez uniquement les modules dont votre serveur a besoin."
-            ),
-            inline=False,
-        )
-        bot_user = getattr(self.bot, "user", None)
-        avatar = getattr(getattr(bot_user, "display_avatar", None), "url", None)
-        if avatar:
-            embed.set_thumbnail(url=str(avatar))
-        embed.set_footer(text=f"SentriX • {guild.name} • sentrixbot.up.railway.app")
-
-        view = discord.ui.View(timeout=None)
-        public_home = _safe_url(PUBLIC_HOME_URL)
-        if public_home:
-            view.add_item(discord.ui.Button(
-                label="Découvrir SentriX",
-                style=discord.ButtonStyle.link,
-                url=public_home,
-            ))
-        if dashboard:
-            view.add_item(discord.ui.Button(
-                label="Ouvrir le Dashboard",
-                style=discord.ButtonStyle.link,
-                url=dashboard,
-            ))
-        support = _safe_url(SUPPORT_URL) or OFFICIAL_SUPPORT_URL
-        view.add_item(discord.ui.Button(
-            label="Serveur officiel",
-            style=discord.ButtonStyle.link,
-            url=support,
-        ))
+        vue = carte_arrivee(self.bot, guild, dashboard)
 
         try:
             await owner.send(
-                embed=embed,
-                view=view,
+                view=vue,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             logger.info("Accueil MP SentriX envoyé au propriétaire de %s.", guild.id)
