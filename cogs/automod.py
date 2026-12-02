@@ -759,6 +759,12 @@ SPAM_FENETRE_LONGUE = 20
 #: qu'au 10e message (fenêtre longue). Palier intermédiaire : seuil + 1 messages
 #: en 10 s (normal : 6 en 10 s ; strict : 5 ; souple : 8).
 SPAM_FENETRE_MOYENNE = 10
+#: 01/12/2026 (« faudrait que SentriX détecte combien de messages sans que personne
+#: parle ») : 11 « w » envoyés doucement passaient sous tous les paliers de vitesse.
+#: Une suite de messages d'un même membre, sans aucun autre message dans le salon,
+#: compte comme du spam soutenu.
+SUITE_SANS_REPONSE = 10
+SUITE_FENETRE = 120
 #: Majuscules : dès 5 lettres (« WWWWW », « # WWWWWW »), plus de 70 % en capitales.
 CAPS_LETTRES_MIN = 5
 CAPS_RATIO = 0.7
@@ -4590,6 +4596,7 @@ class AutoMod(commands.Cog, name="Automod"):
             except (discord.Forbidden, discord.NotFound, discord.HTTPException):
                 pass
             return
+        self._noter_suite(message)
         # Le bypass admin s'applique AVANT la blacklist, le spam, l'anti-arnaque,
         # les insultes et toute détection qui pourrait supprimer un message.
         if await self._admin_exempte(_as_member(message.author, message.guild), message.guild.id):
@@ -4962,17 +4969,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 # commande isolée est retirée du compte, elle n'annule pas la
                 # fenêtre (revue Codex, PR #731).
                 recents = self.spam_tracker.valeurs(key, maintenant=instant, fenetre=fenetre_moyenne)
-                prefixes = {str(getattr(self.bot, "prefix_cache", {}).get(message.guild.id, config.DEFAULT_PREFIX)), "/"}
-                # Revue Codex (PR #731) : les commandes personnalisées ont leur
-                # propre préfixe (utils/command_prefixes), indépendant du préfixe officiel.
-                try:
-                    from utils import command_prefixes
-
-                    perso = await command_prefixes.get_custom_prefix(self.bot, message.guild.id)
-                    if perso:
-                        prefixes.add(str(perso))
-                except Exception:  # noqa: BLE001 — sans préfixe perso, on garde l'officiel
-                    pass
+                prefixes = await self._prefixes_commandes(message.guild.id)
                 ordinaires = [
                     m for m in recents
                     if m is not None and not isinstance(m, _ReponseDeCommande)
@@ -4980,13 +4977,18 @@ class AutoMod(commands.Cog, name="Automod"):
                 ]
                 if len(ordinaires) >= seuils.messages + 1:
                     soutenu, fenetre_longue = True, fenetre_moyenne
+            suite = None
+            if not rafale and not soutenu and not commande:
+                suite = await self._suite_sans_reponse(message, instant)
+                soutenu = soutenu or bool(suite)
             if rafale or soutenu:
+                self.__dict__.get("_suites", {}).pop((message.guild.id, getattr(message.channel, "id", 0)), None)
                 # La rafale entière part, pas seulement le message qui franchit le seuil :
                 # les premiers restaient affichés (4 par spammeur, mesuré).
                 burst = [
-                    m for m in self.spam_tracker.valeurs(
+                    m for m in (suite or self.spam_tracker.valeurs(
                         key, maintenant=instant, fenetre=seuils.secondes if rafale else fenetre_longue
-                    )
+                    ))
                     if m is not None and m is not message
                 ]
                 # 27/11/2026 : flood massif — le seuil de rafale atteint en MOINS DE
@@ -5065,6 +5067,51 @@ class AutoMod(commands.Cog, name="Automod"):
                     await asyncio.gather(*earlier, return_exceptions=True)
                     return result
                 return await self._delete_and_warn(message, motif_repete, "antispam")
+
+    async def _prefixes_commandes(self, guild_id: int) -> set[str]:
+        prefixes = {str(getattr(self.bot, "prefix_cache", {}).get(guild_id, config.DEFAULT_PREFIX)), "/"}
+        # Revue Codex (PR #731) : les commandes personnalisées ont leur
+        # propre préfixe (utils/command_prefixes), indépendant du préfixe officiel.
+        try:
+            from utils import command_prefixes
+
+            perso = await command_prefixes.get_custom_prefix(self.bot, guild_id)
+            if perso:
+                prefixes.add(str(perso))
+        except Exception:  # noqa: BLE001 — sans préfixe perso, on garde l'officiel
+            pass
+        return {p for p in prefixes if p}
+
+    def _noter_suite(self, message) -> None:
+        """Qui parle à la suite dans ce salon. Tout message humain, exemptés compris :
+        la réponse d'un admin interrompt bien la suite d'un membre."""
+        if getattr(message, "_sentrix_edit", False):
+            return
+        suites = self.__dict__.setdefault("_suites", {})
+        if len(suites) > 5000:
+            suites.clear()
+        cle = (message.guild.id, getattr(getattr(message, "channel", None), "id", 0))
+        instant = _instant_message(message)
+        auteur = getattr(message.author, "id", None)
+        precedent = suites.get(cle)
+        envois = precedent[1] if precedent and precedent[0] == auteur else []
+        envois = [e for e in envois if instant - e[0] <= SUITE_FENETRE]
+        envois.append((instant, message))
+        suites[cle] = (auteur, envois)
+
+    async def _suite_sans_reponse(self, message, instant: float) -> list | None:
+        """Les messages de la suite, si elle est assez longue. Gardés ici en entier :
+        le compteur de rafales ne retient que 30 s, la suite en couvre 120."""
+        suite = self.__dict__.get("_suites", {}).get((message.guild.id, getattr(message.channel, "id", 0)))
+        if not suite or suite[0] != message.author.id or len(suite[1]) < SUITE_SANS_REPONSE:
+            return None
+        # Les commandes enchaînées dans un salon de bots ne sont pas une suite de messages.
+        prefixes = tuple(await self._prefixes_commandes(message.guild.id))
+        ordinaires = [
+            m for t, m in suite[1]
+            if instant - t <= SUITE_FENETRE and not str(getattr(m, "content", "") or "").startswith(prefixes)
+        ]
+        return ordinaires if len(ordinaires) >= SUITE_SANS_REPONSE else None
 
     def _pings_repetes(self, message) -> str | None:
         """Même membre pingué 3 fois, ou 6 mentions, en 60 s par le même auteur."""
