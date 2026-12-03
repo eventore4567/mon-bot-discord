@@ -18,7 +18,8 @@ def _renderer():
     render = next(n for n in ticket_class.body if isinstance(n, ast.AsyncFunctionDef)
                   and n.name == "build_public_panel")
     scope = {
-        "SlimTicketPanel": lambda panel: SlimTicketPanel({"color": 0x7658E8, "banner_enabled": 0, **panel}),
+        # 03/12/2026 : le rendu passe aussi l'icône du serveur (miniature par défaut).
+        "SlimTicketPanel": lambda panel, icone=None: SlimTicketPanel({"color": 0x7658E8, "banner_enabled": 0, **panel}, icone),
         "language_runtime": SimpleNamespace(
             LANG_FR="fr", LANG_EN="en",
             get_language=lambda *_args: _language()
@@ -47,7 +48,7 @@ class TicketPanelLocalized(unittest.TestCase):
         }
         types = [{"name": "Assistance"}, {"name": "Signalement"}]
         renderer = _renderer()
-        public, view = asyncio.run(renderer(SimpleNamespace(bot=object()), panel, types))
+        public, view = asyncio.run(renderer(SimpleNamespace(bot=SimpleNamespace(get_guild=lambda _id: None)), panel, types))
         text = [x.content for x in public.walk_children() if isinstance(x, discord.ui.TextDisplay)]
         self.assertEqual(text, [f"## {panel['title']}\n{panel['description']}"])
         self.assertEqual(view[1], types)
@@ -57,7 +58,7 @@ class TicketPanelLocalized(unittest.TestCase):
             "guild_id": 123, "title": "Tickets",
             "description": "", "thumbnail_url": None, "image_url": None, "footer_text": None,
         }
-        public, _view = asyncio.run(_renderer()(SimpleNamespace(bot=object()), panel, []))
+        public, _view = asyncio.run(_renderer()(SimpleNamespace(bot=SimpleNamespace(get_guild=lambda _id: None)), panel, []))
         text = [x.content for x in public.walk_children() if isinstance(x, discord.ui.TextDisplay)]
         self.assertEqual(text, ["## Tickets\n"])
 

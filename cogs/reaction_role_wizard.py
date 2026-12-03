@@ -92,6 +92,7 @@ class ReactionRoleWizard(AdminView):
             "Réagissez pour recevoir un rôle. Retirez votre réaction pour l'enlever."
         )
         self.channel_id = None
+        self.ping = ""  # "", "everyone" ou "here" : ghost ping à la publication
         self.publishing = False
         self.published = False
         self.build()
@@ -190,6 +191,29 @@ class ReactionRoleWizard(AdminView):
                     f"### Aperçu — {self.title}\n{self.text}\n\n**Salon :** <#{self.channel_id}>\nSentriX ajoutera les réactions. Réagir donne le rôle ; retirer sa réaction le retire."
                 )
             )
+            ping = discord.ui.Select(
+                placeholder="Ghost ping à la publication",
+                options=[
+                    discord.SelectOption(label="Aucun ping", value="", default=not self.ping),
+                    discord.SelectOption(
+                        label="Ghost ping @everyone", value="everyone",
+                        description="Mention envoyée puis supprimée aussitôt",
+                        default=self.ping == "everyone",
+                    ),
+                    discord.SelectOption(
+                        label="Ghost ping @here", value="here",
+                        description="Mention envoyée puis supprimée aussitôt",
+                        default=self.ping == "here",
+                    ),
+                ],
+            )
+
+            async def choose_ping(i):
+                self.ping = ping.values[0]
+                await self.refresh(i)
+
+            ping.callback = choose_ping
+            box.add_item(discord.ui.ActionRow(ping))
             box.add_item(discord.ui.ActionRow(button("Publier", self.publish)))
         if self.stage != "roles":
 
@@ -208,6 +232,22 @@ class ReactionRoleWizard(AdminView):
             )
         self.add_item(box)
         return self
+
+    async def ghost_ping(self, channel) -> str:
+        """Mentionne @everyone/@here puis efface le message ; le panneau reste publié."""
+        if not self.ping:
+            return ""
+        if not channel.permissions_for(self.guild.me).mention_everyone:
+            return "\nGhost ping non envoyé : SentriX n'a pas la permission « Mentionner @everyone »."
+        try:
+            await channel.send(
+                f"@{self.ping}",
+                allowed_mentions=discord.AllowedMentions(everyone=True),
+                delete_after=1,
+            )
+        except discord.HTTPException:
+            return "\nGhost ping non envoyé : Discord a refusé le message."
+        return f"\nGhost ping @{self.ping} envoyé."
 
     async def publish(self, i):
         if not await self.interaction_check(i):
@@ -319,9 +359,10 @@ class ReactionRoleWizard(AdminView):
             return
         self.published = True
         self.publishing = False
+        note = await self.ghost_ping(channel)
         self.clear_items()
         box = discord.ui.Container(accent_colour=PURPLE)
-        box.add_item(discord.ui.TextDisplay("## Panneau publié\n" + message.jump_url))
+        box.add_item(discord.ui.TextDisplay("## Panneau publié\n" + message.jump_url + note))
         self.add_item(box)
         await i.edit_original_response(view=self)
         self.stop()

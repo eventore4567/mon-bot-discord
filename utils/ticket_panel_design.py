@@ -39,7 +39,7 @@ def thin_banner_png(color: int, width: int = 960, height: int = 4) -> bytes:
 class SlimTicketPanel(discord.ui.LayoutView):
     """A slim, single-message, persistent Components V2 ticket panel."""
 
-    def __init__(self, panel):
+    def __init__(self, panel, icone_serveur: str | None = None):
         super().__init__(timeout=None)
         color = int(panel["color"] or 0x7658E8) & 0xFFFFFF
         self._banner_enabled = bool(panel["banner_enabled"])
@@ -59,7 +59,9 @@ class SlimTicketPanel(discord.ui.LayoutView):
             description = "Choisissez une catégorie pour contacter notre équipe."
 
         header = discord.ui.TextDisplay(f"## {title}\n{description}")
-        thumbnail_url = (panel["thumbnail_url"] or "").strip()
+        # Jayden, 03/12/2026 : panneau jugé trop nu ; l'icône du serveur sert de
+        # miniature tant que l'admin n'en a pas choisi une.
+        thumbnail_url = (panel["thumbnail_url"] or "").strip() or (icone_serveur or "")
         if thumbnail_url:
             try:
                 container.add_item(
@@ -79,6 +81,8 @@ class SlimTicketPanel(discord.ui.LayoutView):
         footer = (panel["footer_text"] or "").strip()
         if footer:
             container.add_item(discord.ui.TextDisplay(f"-# {footer}"))
+        # Respiration entre le texte et le menu d'ouverture ajouté ensuite.
+        container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.large))
 
         self.add_item(container)
 
