@@ -1304,7 +1304,9 @@ class Tickets(commands.Cog):
     async def build_public_panel(self, panel, types):
         """Rendu compact Components V2 ; aucun paramètre du serveur n'est remplacé."""
         language = await language_runtime.get_language(self.bot, int(panel["guild_id"]))
-        public = SlimTicketPanel(panel)
+        guild = self.bot.get_guild(int(panel["guild_id"]))
+        icone = guild.icon.url if guild is not None and guild.icon else None
+        public = SlimTicketPanel(panel, icone)
         return sx_panels.avec_composants(
             public, TicketPanelView(panel, types, language)
         )

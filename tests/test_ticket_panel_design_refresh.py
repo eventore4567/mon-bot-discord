@@ -8,6 +8,8 @@ import zlib
 
 os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
 
+import discord
+
 from database.db import Database
 from utils.ticket_panel_design import SlimTicketPanel, thin_banner_png
 
@@ -44,7 +46,9 @@ class TicketPanelDesignTests(unittest.TestCase):
         self.assertEqual(pane.fichiers(), [])
         self.assertEqual(len(pane.children), 1)
         container = pane.children[0]
-        self.assertEqual(len(container.children), 2)
+        # 03/12/2026 : un séparateur (non textuel) aère désormais le texte du menu.
+        self.assertEqual(len(container.children), 3)
+        self.assertIsInstance(container.children[-1], discord.ui.Separator)
         text = " ".join(getattr(child, "content", "") for child in container.children)
         self.assertIn("Assistance", text)
         self.assertIn("Contactez notre équipe.", text)
