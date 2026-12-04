@@ -4507,34 +4507,42 @@ class AutoMod(commands.Cog, name="Automod"):
     async def _webhook_de_raid(self, message: discord.Message) -> bool:
         """« @everyone + invitation » posté par un webhook qu'un bot a créé.
 
-        04/12/2026 (2e test) : le bot de raid poste par ses webhooks ; banni, il
-        continuait de pinguer pendant 15 min. Le webhook est supprimé et son
-        créateur sanctionné, une seule fois par webhook.
+        04/12/2026 (2e test) : le bot de raid postait par ses webhooks ; banni, il
+        continuait de pinguer pendant 15 min. Le webhook et le message sont
+        supprimés. Le créateur n'est PAS sanctionné pour ça : l'adresse d'un
+        webhook peut avoir fuité, et n'importe qui ferait alors bannir un bot
+        légitime (revue de sécurité). Le raideur est banni par ses propres
+        messages et ses actions sur les salons.
         """
         if getattr(message, "mention_everyone", False) is not True or not INVITE_RE.search(message.content or ""):
             return False
         traites = self.__dict__.setdefault("_webhooks_raid_traites", set())
-        if message.webhook_id in traites:
-            return True
-        conf = await self.get_automod_cached(message.guild.id)
-        if not conf or not conf.get("antinuke"):
-            return False
+        if message.webhook_id not in traites:
+            conf = await self.get_automod_cached(message.guild.id)
+            if not conf or not conf.get("antinuke"):
+                return False
+            try:
+                webhook = await self.bot.fetch_webhook(message.webhook_id)
+            except discord.HTTPException:
+                return False
+            createur = getattr(webhook, "user", None)
+            # Un webhook créé par un humain (annonces, partenariats) n'est pas touché ici.
+            if createur is None or not getattr(createur, "bot", False):
+                return False
+            if self.bot.user and createur.id == self.bot.user.id:
+                return False
+            if await self._bot_is_allowlisted(message.guild.id, createur.id):
+                return False
+            traites.add(message.webhook_id)
+            try:
+                await webhook.delete(reason="SentriX anti-nuke : webhook qui pingue @everyone avec une invitation")
+            except discord.HTTPException:
+                logger.warning("Anti-nuke : webhook %s non supprimé guild=%s.", message.webhook_id, message.guild.id)
         try:
-            webhook = await self.bot.fetch_webhook(message.webhook_id)
+            log_service.mark_purged((message.id,))
+            await message.delete()
         except discord.HTTPException:
-            return False
-        createur = getattr(webhook, "user", None)
-        # Un webhook créé par un humain (annonces, partenariats) n'est pas touché ici.
-        if createur is None or not getattr(createur, "bot", False):
-            return False
-        if self.bot.user and createur.id == self.bot.user.id:
-            return False
-        if await self._bot_is_allowlisted(message.guild.id, createur.id) or await self.is_antinuke_exempt(
-            message.guild, message.guild.get_member(createur.id) or createur
-        ):
-            return False
-        traites.add(message.webhook_id)
-        await self.punish_nuker(message.guild, createur.id, "Bot qui mentionne @everyone avec une invitation")
+            pass
         return True
 
     async def _neutraliser_webhooks(self, guild: discord.Guild, actor_id: int) -> None:

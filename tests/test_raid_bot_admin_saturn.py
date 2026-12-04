@@ -618,22 +618,25 @@ def _message_webhook(guild, webhook_id=77):
     )
 
 
-def test_spam_par_webhook_d_un_bot_sanctionne_son_createur_une_fois():
+def test_spam_par_webhook_d_un_bot_webhook_supprime_sans_ban():
+    """Le webhook est supprimé une fois, ses messages aussi ; son créateur n'est
+    pas banni pour ça (une adresse de webhook fuitée ferait bannir un bot légitime)."""
     guild = _guild()
-    guild.get_member = Mock(return_value=None)
     cog = _cog()
-    cog.is_antinuke_exempt = AsyncMock(return_value=False)
     cog.punish_nuker = AsyncMock()
-    cog.bot.fetch_webhook = AsyncMock(return_value=SimpleNamespace(user=SimpleNamespace(id=RAIDER, bot=True)))
+    webhook = SimpleNamespace(user=SimpleNamespace(id=RAIDER, bot=True), delete=AsyncMock())
+    cog.bot.fetch_webhook = AsyncMock(return_value=webhook)
+    messages = [_message_webhook(guild) for _ in range(3)]
 
     async def scenario():
-        for _ in range(3):
-            assert await cog._message_de_bot_raideur(_message_webhook(guild)) is True
+        for m in messages:
+            assert await cog._message_de_bot_raideur(m) is True
 
     asyncio.run(scenario())
     cog.bot.fetch_webhook.assert_awaited_once()
-    cog.punish_nuker.assert_awaited_once()
-    assert cog.punish_nuker.await_args.args[1] == RAIDER
+    webhook.delete.assert_awaited_once()
+    assert all(m.delete.await_count == 1 for m in messages)
+    cog.punish_nuker.assert_not_awaited()
 
 
 def test_webhook_cree_par_un_humain_n_est_pas_sanctionne():
