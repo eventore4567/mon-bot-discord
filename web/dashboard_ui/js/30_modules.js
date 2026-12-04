@@ -31,7 +31,7 @@ function eventBackgroundOptions(value) {
 }
 
 function messageTypeSwitch(mode, key = 'mode') {
-  return `<div class="field full"><span class="label">Type de message</span><div class="seg" role="radiogroup" aria-label="Type de message" data-mode-key="${esc(key)}"><button type="button" role="radio" aria-checked="${mode !== 'embed'}" data-mode="text" class="${mode !== 'embed' ? 'active' : ''}">Message simple</button><button type="button" role="radio" aria-checked="${mode === 'embed'}" data-mode="embed" class="${mode === 'embed' ? 'active' : ''}">Embed</button></div><small>${mode === 'embed' ? 'Un encadré avec titre, avatar et image.' : 'Un message texte, comme un membre l’écrirait.'}</small></div>`;
+  return `<div class="field full"><span class="label">Type de message</span><div class="seg" role="radiogroup" aria-label="Type de message" data-mode-key="${esc(key)}"><button type="button" role="radio" aria-checked="${mode !== 'embed'}" data-mode="text" class="${mode !== 'embed' ? 'active' : ''}">Message texte</button><button type="button" role="radio" aria-checked="${mode === 'embed'}" data-mode="embed" class="${mode === 'embed' ? 'active' : ''}">Embed</button></div><small>${mode === 'embed' ? 'Un encadré avec titre, avatar et image.' : 'Un message texte, comme un membre l’écrirait.'}</small></div>`;
 }
 async function renderWelcome() {
   const s = settings();
@@ -407,8 +407,8 @@ async function renderSecurity() {
       ${switchRow(`Activer ${policy.label || 'cette protection'}`, policyKey, Boolean(a[policyKey]), policy.description || '')}
       ${policy.supports_policy ? `
         <div class="notice" style="margin-top:12px">
-          <b>Équipe de direction :</b> les membres ayant la permission Discord <b>Administrateur</b> ou <b>Gérer le serveur</b> contournent les filtres de messages SentriX (anti-spam, anti-arnaque, liens, mots interdits), même en salon strict. L’anti-nuke et les protections du serveur restent actifs. Un simple nom de rôle « Admin » ne suffit pas.
-          <p>Pour les autres membres : <b>membre ou rôle exempté → salon strict → protection normale</b>. Les exemptions enregistrées restent valables même dans un salon strict. Les threads héritent du salon parent.</p>
+          <b>Équipe de direction :</b> les membres ayant la permission Discord <b>Administrateur</b> ou <b>Gérer le serveur</b> contournent les filtres de messages SentriX (anti-spam, anti-arnaque, liens, mots interdits), même en salon strict. L’anti-nuke et les protections du serveur restent actifs. Un nom de rôle « Admin » ne suffit pas.
+          <p>Pour les autres membres : <b>d’abord membre ou rôle exempté, puis salon strict, puis protection normale</b>. Les exemptions enregistrées restent valables même dans un salon strict. Les threads héritent du salon parent.</p>
         </div>
         <div class="fields" style="margin-top:12px">
           <div class="field full">

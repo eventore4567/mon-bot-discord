@@ -212,7 +212,7 @@ function paletteItems(q = '') {
     }
     for (const [p, subs] of Object.entries(SUBS)) {
       for (const [k, l] of subs) items.push({
-        page: p, sub: k, label: `${pageMeta(p)[0]} › ${l}`, group: pageMeta(p)[0],
+        page: p, sub: k, label: `${pageMeta(p)[0]} · ${l}`, group: pageMeta(p)[0],
         keywords: `${PALETTE_KEYWORDS[p] || ''} ${k} ${l}`,
       });
     }
