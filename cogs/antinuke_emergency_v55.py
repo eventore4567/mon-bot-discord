@@ -1271,7 +1271,16 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             carte = self._cartes_incident.get(guild.id)
             if carte is None or time.monotonic() - carte[0] > _CARTE_INCIDENT_S:
                 carte = (time.monotonic(), {}, {}, {})
-            _debut, channel_map, role_map, channel_snapshots = carte
+            debut_incident, channel_map, role_map, channel_snapshots = carte
+            # Un objet recréé puis supprimé depuis ne doit plus masquer l'ancien ID
+            # au filet : sinon il ne serait jamais recréé.
+            for ancien, objet in list(channel_map.items()):
+                if guild.get_channel(getattr(objet, "id", 0)) is None:
+                    channel_map.pop(ancien, None)
+                    channel_snapshots.pop(ancien, None)
+            for ancien, objet in list(role_map.items()):
+                if guild.get_role(getattr(objet, "id", 0)) is None:
+                    role_map.pop(ancien, None)
 
             for delay in RESTORE_DRAIN_DELAYS:
                 await asyncio.sleep(delay)
@@ -1308,7 +1317,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
 
             await self._send_summary(guild, int(actor_id), reason, total)
             self._restaures_recemment[(int(guild.id), int(actor_id))] = time.monotonic()
-            self._cartes_incident[guild.id] = (time.monotonic(), channel_map, role_map, channel_snapshots)
+            # Début d'incident conservé : la carte expire vraiment 10 min après.
+            self._cartes_incident[guild.id] = (debut_incident, channel_map, role_map, channel_snapshots)
             return total
 
 

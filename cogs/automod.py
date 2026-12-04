@@ -6856,7 +6856,8 @@ class AutoMod(commands.Cog, name="Automod"):
         identites = self.__dict__.setdefault("_identite_avant_rafale", {})
         avant = identites.get(after.id)
         if avant is None or time.monotonic() - avant["_depuis"] > 600:
-            avant = identites[after.id] = {"_depuis": time.monotonic()}
+            avant = identites[after.id] = {"_depuis": time.monotonic(), "_acteurs": set()}
+        avant["_acteurs"].add(actor.id)
         for champ in ("name", "icon", "banner"):
             if champ in modifies:
                 avant.setdefault(champ, getattr(before, champ, None))
@@ -6871,7 +6872,8 @@ class AutoMod(commands.Cog, name="Automod"):
 
     async def _restaurer_identite_serveur(self, guild: discord.Guild, actor_id: int) -> None:
         avant = self.__dict__.get("_identite_avant_rafale", {}).get(guild.id)
-        if not avant or time.monotonic() - avant["_depuis"] > 600:
+        # Seulement pour un auteur qui a lui-même touché à l'identité du serveur.
+        if not avant or time.monotonic() - avant["_depuis"] > 600 or actor_id not in avant["_acteurs"]:
             return
         modifs: dict = {}
         if avant.get("name") and avant["name"] != guild.name:

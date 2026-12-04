@@ -420,3 +420,48 @@ def test_fenetre_figee_avant_d_attendre_le_verrou():
     finally:
         v55.RESTORE_DRAIN_DELAYS = ancien
     assert vus and vus[0] <= debut - v55.DAMAGE_WINDOW_SECONDS
+
+
+def test_objet_recree_puis_supprime_n_est_plus_masque_au_filet():
+    from cogs import antinuke_emergency_v55 as v55
+
+    guild = _guild()
+    guild.get_channel = lambda _id: None  # le salon recréé a été supprimé depuis
+    guild.get_role = lambda _id: None
+    r = _restaurateur_vide()
+    vus = []
+
+    async def filet(_g, channel_map, *_a):
+        vus.append(dict(channel_map))
+        channel_map.setdefault(1, SimpleNamespace(id=500))
+        return {}
+
+    r._restaurer_depuis_empreinte = filet
+    ancien, v55.RESTORE_DRAIN_DELAYS = v55.RESTORE_DRAIN_DELAYS, (0,)
+
+    async def scenario():
+        await r.restore_burst(guild, RAIDER, "raid")
+        await r.restore_burst(guild, RAIDER, "rattrapage")
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        v55.RESTORE_DRAIN_DELAYS = ancien
+    assert vus[1] == {}  # le filet peut recréer l'ancien salon
+
+
+def test_identite_non_remise_pour_un_autre_auteur():
+    cog = _cog()
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=RAIDER))
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    cog.record_nuke_action = AsyncMock(return_value=False)
+    avant = SimpleNamespace(id=10, name="Serveur", icon=None, banner=None, splash=None, description=None)
+    apres = SimpleNamespace(id=10, name="Nouveau nom", icon=None, banner=None, splash=None,
+                            description=None, edit=AsyncMock(), get_member=lambda _id: object())
+
+    async def scenario():
+        await cog._garde_identite_serveur(avant, apres)
+        await cog._restaurer_identite_serveur(apres, 4242)  # sanction d'un autre compte
+
+    asyncio.run(scenario())
+    apres.edit.assert_not_awaited()
