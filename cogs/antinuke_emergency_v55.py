@@ -593,6 +593,12 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             automod = self.bot.get_cog("Automod")
             if automod is None:
                 return
+            try:
+                conf = await automod.get_automod_cached(guild.id)
+            except Exception:
+                return
+            if not conf or not conf.get("antinuke"):
+                return
             actor = await automod.get_audit_actor(guild, action, target_id)
             if actor is None:
                 return
@@ -629,15 +635,16 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         _automod, actor = await self._context(
             channel.guild, discord.AuditLogAction.channel_create, channel.id
         )
+        payload = {"id": int(channel.id), "name": channel.name, "kind": _channel_kind(channel)}
         if actor is None:
+            # Audit log en retard pendant une rafale : sans ce rattrapage, le
+            # salon du raideur n'était jamais supprimé à la restauration.
+            self._schedule_late_record(
+                channel.guild, discord.AuditLogAction.channel_create, channel.id,
+                "channel_create", payload,
+            )
             return
-        await self._record(
-            channel.guild,
-            actor.id,
-            "channel_create",
-            channel.id,
-            {"id": int(channel.id), "name": channel.name, "kind": _channel_kind(channel)},
-        )
+        await self._record(channel.guild, actor.id, "channel_create", channel.id, payload)
 
     @commands.Cog.listener()
     async def on_guild_channel_update(
@@ -656,6 +663,10 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             after.guild, discord.AuditLogAction.channel_update, after.id
         )
         if actor is None:
+            self._schedule_late_record(
+                after.guild, discord.AuditLogAction.channel_update, after.id,
+                "channel_update", snapshot,
+            )
             return
         await self._record(after.guild, actor.id, "channel_update", after.id, snapshot)
 

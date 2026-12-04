@@ -142,3 +142,40 @@ def test_auteur_deja_parti_restauration_immediate():
     finally:
         sv2._write_incident = ancien
     restaurateur.restore_burst.assert_awaited_once()
+
+
+def _entree(cible_id, age_s=0):
+    import datetime as dt
+
+    return SimpleNamespace(
+        user=SimpleNamespace(id=RAIDER),
+        created_at=discord.utils.utcnow() - dt.timedelta(seconds=age_s),
+        target=SimpleNamespace(id=cible_id),
+    )
+
+
+def test_rafale_de_20_salons_chaque_salon_retrouve_son_auteur():
+    """Le salon n°3 d'une rafale de 20 est la 18e entrée de l'audit log."""
+    guild = _guild()
+    entrees = [_entree(1000 + i, age_s=20) for i in reversed(range(20))]
+
+    def audit_logs(limit, action):
+        async def gen():
+            for e in entrees[:limit]:
+                yield e
+        return gen()
+
+    guild.audit_logs = audit_logs
+    cog = _cog()
+    acteur = asyncio.run(cog.get_audit_actor(guild, discord.AuditLogAction.channel_create, 1002))
+    assert acteur is not None and acteur.id == RAIDER
+
+
+def test_salon_cree_sans_auteur_immediat_rattrape_plus_tard():
+    guild = _guild()
+    restaurateur = AntiNukeEmergencyV55(SimpleNamespace())
+    restaurateur._context = AsyncMock(return_value=(None, None))
+    restaurateur._schedule_late_record = Mock()
+    salon = SimpleNamespace(guild=guild, id=77, name="nuked", type=discord.ChannelType.text)
+    asyncio.run(restaurateur.on_guild_channel_create(salon))
+    restaurateur._schedule_late_record.assert_called_once()

@@ -6882,10 +6882,17 @@ class AutoMod(commands.Cog, name="Automod"):
         On rattrape maintenant discord.HTTPException (qui couvre aussi Forbidden) et on
         trace l'échec dans les logs du process, comme le fait déjà helpers.send_log()."""
         try:
-            async for entry in guild.audit_logs(limit=5, action=action):
-                if (discord.utils.utcnow() - entry.created_at).total_seconds() > 15:
+            # 04/12/2026 : avec limit=5 et 15 s, une rafale de 20 salons sortait
+            # la plupart des entrées de la fenêtre : auteur inconnu, action non
+            # comptée (réaction lente) et salon jamais supprimé à la restauration.
+            # Une seule requête rend jusqu'à 100 entrées ; une cible exacte (ID
+            # unique) n'a pas besoin de la limite d'âge.
+            async for entry in guild.audit_logs(limit=50, action=action):
+                if target_id is None:
+                    if (discord.utils.utcnow() - entry.created_at).total_seconds() <= 15:
+                        return entry.user
                     continue
-                if target_id is None or (audit_entries.cible_id(entry) == target_id):
+                if audit_entries.cible_id(entry) == target_id:
                     return entry.user
         except discord.HTTPException as exc:
             logger.warning(
