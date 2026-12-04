@@ -733,6 +733,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         ):
             return
         snapshot = _channel_update_snapshot(before)
+        snapshot["_t"] = time.time()  # ordre réel, même si l'enregistrement est différé
         _automod, actor = await self._context(
             after.guild, discord.AuditLogAction.channel_update, after.id
         )
@@ -791,6 +792,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         ):
             return
         snapshot = _role_snapshot(before)
+        snapshot["_t"] = time.time()  # ordre réel, même si l'enregistrement est différé
         _automod, actor = await self._context(
             after.guild, discord.AuditLogAction.role_update, after.id
         )
@@ -1095,9 +1097,17 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         # ses modifications arrivent en plusieurs passes (Codex, PR 754) : sinon
         # un rattrapage « Raid 1 → Raid 2 » remettait « Raid 1 ».
         if etats_initiaux is not None:
+            # Le plus ANCIEN événement gagne, d'après l'heure de réception notée
+            # dans le snapshot : un enregistrement différé arrive en base après
+            # un plus récent (Codex, PR 754).
             for row, payload in sorted(parsed, key=lambda item: int(item[0]["id"])):
                 if row["action_type"] in ("channel_update", "role_update") and row["target_id"]:
-                    etats_initiaux.setdefault((row["action_type"], int(row["target_id"])), payload)
+                    cle = (row["action_type"], int(row["target_id"]))
+                    retenu = etats_initiaux.get(cle)
+                    if retenu is None or float(payload.get("_t", float("inf"))) < float(
+                        retenu.get("_t", float("inf"))
+                    ):
+                        etats_initiaux[cle] = payload
             parsed = [
                 (row, etats_initiaux.get((row["action_type"], int(row["target_id"] or 0)), payload))
                 for row, payload in parsed

@@ -514,3 +514,31 @@ def test_rattrapage_remet_l_etat_d_avant_le_raid_pas_l_intermediaire():
 
     asyncio.run(scenario())
     assert remis == ["général", "général"]
+
+
+def test_renommage_d_origine_enregistre_en_retard_reste_la_reference():
+    """Codex PR 754 : « Original → Raid 1 » (différé) arrive en base APRÈS
+    « Raid 1 → Raid 2 » ; l'original doit quand même revenir."""
+    import json as _json
+
+    guild = _guild()
+    r = _restaurateur_vide()
+    lignes = [
+        # id 1 : enregistré tout de suite, mais événement plus récent
+        {"id": 1, "action_type": "channel_update", "target_id": 55,
+         "payload_json": _json.dumps({"id": 55, "name": "raid-1", "_t": 200.0})},
+        # id 2 : enregistrement différé de l'événement le plus ancien
+        {"id": 2, "action_type": "channel_update", "target_id": 55,
+         "payload_json": _json.dumps({"id": 55, "name": "général", "_t": 100.0})},
+    ]
+    r.bot.db.fetchall = AsyncMock(return_value=list(reversed(lignes)))
+    r.bot.db.execute = AsyncMock()
+    remis = []
+
+    async def restaurer_etat(_g, payload, *_a):
+        remis.append(payload["name"])
+        return True
+
+    r._restore_channel_state = restaurer_etat
+    asyncio.run(r._rollback_once(guild, RAIDER, {}, {}, {}, etats_initiaux={}))
+    assert set(remis) == {"général"}
