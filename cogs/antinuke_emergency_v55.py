@@ -40,6 +40,8 @@ MAX_DAMAGE_ROWS = 1500
 # Une restauration différée attend l'auteur jusqu'à 1 h (DEFERRAL_MAX_SECONDS) :
 # ses dégâts non traités doivent survivre jusque-là (Codex, PR 753).
 DEFERRAL_MAX_SECONDS = 3600
+# Durée pendant laquelle un incident garde ses correspondances d'objets recréés.
+_CARTE_INCIDENT_S = 600
 PURGE_AFTER_SECONDS = DEFERRAL_MAX_SECONDS + DAMAGE_WINDOW_SECONDS + 120
 
 # Les Audit Logs Discord ne sont pas toujours visibles au même instant que l'événement.
@@ -353,6 +355,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         #: Fin de la dernière restauration par (serveur, auteur), et rattrapages en attente.
         self._restaures_recemment: dict[tuple[int, int], float] = {}
         self._rattrapages_prevus: set[tuple[int, int]] = set()
+        self._cartes_incident: dict[int, tuple] = {}
 
     _ATTENTE_DEPART_S = 5.0
 
@@ -1244,6 +1247,11 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         # sanctionnés ensemble lançaient deux restaurations en parallèle ; leurs
         # filets lisaient la même empreinte avant que l'un l'oublie, et chaque
         # salon manquant était recréé deux fois (« Salons vocaux » en double).
+        # Fenêtre figée AVANT d'attendre le verrou (Codex, PR 754) : une
+        # restauration en file derrière une longue autre gardait sinon une
+        # fenêtre de 180 s recalculée trop tard, et perdait ses dégâts.
+        if depuis is None:
+            depuis = int(time.time()) - DAMAGE_WINDOW_SECONDS
         lock = self._restore_locks[guild.id]
         async with lock:
             total = {
@@ -1256,9 +1264,14 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 "roles_reverted": 0,
                 "failed": 0,
             }
-            channel_map: dict[int, discord.abc.GuildChannel] = {}
-            role_map: dict[int, discord.Role] = {}
-            channel_snapshots: dict[int, dict[str, Any]] = {}
+            # Correspondances ancien ID → objet recréé, partagées par toutes les
+            # restaurations d'un même incident (auteurs multiples, rattrapages) :
+            # sans elles, le filet empreinte recréait une seconde fois ce qu'une
+            # passe précédente avait déjà restauré (Codex, PR 754).
+            carte = self._cartes_incident.get(guild.id)
+            if carte is None or time.monotonic() - carte[0] > _CARTE_INCIDENT_S:
+                carte = (time.monotonic(), {}, {}, {})
+            _debut, channel_map, role_map, channel_snapshots = carte
 
             for delay in RESTORE_DRAIN_DELAYS:
                 await asyncio.sleep(delay)
@@ -1295,6 +1308,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
 
             await self._send_summary(guild, int(actor_id), reason, total)
             self._restaures_recemment[(int(guild.id), int(actor_id))] = time.monotonic()
+            self._cartes_incident[guild.id] = (time.monotonic(), channel_map, role_map, channel_snapshots)
             return total
 
 

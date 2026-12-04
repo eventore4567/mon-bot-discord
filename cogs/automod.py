@@ -6850,9 +6850,13 @@ class AutoMod(commands.Cog, name="Automod"):
         # qu'il est sanctionné (punish_nuker), quelle que soit l'action qui a
         # déclenché la sanction (04/12/2026 : le nom n'était remis que si le
         # renommage était lui-même la 3e action ; l'icône jamais).
-        avant = self.__dict__.setdefault("_identite_avant_rafale", {}).setdefault(
-            (after.id, actor.id), {}
-        )
+        # Une identité de référence PAR SERVEUR, gardée 10 min (Codex, PR 754) :
+        # des mises à jour tardives « Raid 1 → Raid 2 », ou un second raideur,
+        # ne doivent pas devenir la référence à remettre.
+        identites = self.__dict__.setdefault("_identite_avant_rafale", {})
+        avant = identites.get(after.id)
+        if avant is None or time.monotonic() - avant["_depuis"] > 600:
+            avant = identites[after.id] = {"_depuis": time.monotonic()}
         for champ in ("name", "icon", "banner"):
             if champ in modifies:
                 avant.setdefault(champ, getattr(before, champ, None))
@@ -6866,8 +6870,8 @@ class AutoMod(commands.Cog, name="Automod"):
         await self.punish_nuker(after, actor.id, "Modifications répétées du serveur (nom, icône, bannière)")
 
     async def _restaurer_identite_serveur(self, guild: discord.Guild, actor_id: int) -> None:
-        avant = self.__dict__.get("_identite_avant_rafale", {}).pop((guild.id, actor_id), None)
-        if not avant:
+        avant = self.__dict__.get("_identite_avant_rafale", {}).get(guild.id)
+        if not avant or time.monotonic() - avant["_depuis"] > 600:
             return
         modifs: dict = {}
         if avant.get("name") and avant["name"] != guild.name:
