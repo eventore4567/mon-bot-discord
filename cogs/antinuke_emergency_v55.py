@@ -343,6 +343,22 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         #: tour de veille coûte zéro lecture de base quand rien n'est dû.
         self._derniere_empreinte: dict[int, float] = {}
         self._tache_empreinte: asyncio.Task | None = None
+        #: (serveur, auteur) dont la restauration attend son départ : l'anti-nuke
+        #: n'a pu ni le bannir ni l'expulser (04/12/2026).
+        self._restaurations_differees: set[tuple[int, int]] = set()
+
+    def differer_restauration(self, guild_id: int, actor_id: int) -> None:
+        self._restaurations_differees.add((int(guild_id), int(actor_id)))
+
+    async def _restaurer_si_differee(self, guild: discord.Guild, user_id: int) -> None:
+        cle = (int(guild.id), int(user_id))
+        if cle not in self._restaurations_differees:
+            return
+        self._restaurations_differees.discard(cle)
+        try:
+            await self.restore_burst(guild, int(user_id), "Restauration après le départ de l'auteur du nuke")
+        except Exception:
+            logger.exception("Restauration différée incomplète guild=%s actor=%s.", guild.id, user_id)
 
     async def cog_load(self) -> None:
         if self._tache_empreinte is None:
@@ -698,7 +714,12 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         await self._record(after.guild, actor.id, "role_update", after.id, snapshot)
 
     @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member):
+        await self._restaurer_si_differee(member.guild, member.id)
+
+    @commands.Cog.listener()
     async def on_member_ban(self, guild: discord.Guild, user: discord.User):
+        await self._restaurer_si_differee(guild, user.id)
         _automod, actor = await self._context(guild, discord.AuditLogAction.ban, user.id)
         if actor is None:
             return

@@ -1,0 +1,113 @@
+"""04/12/2026 : raid réel par un bot invité avec « Administrateur ».
+
+1. Il passait l'anti-bot : l'immunité « accès total » couvrait aussi les bots.
+2. Ses « @everyone @here discord.gg/… » ne passaient par aucun filtre.
+3. Son ban échouait (rôle au-dessus de SentriX) et la restauration se relançait
+   toutes les 20 s pendant qu'il continuait : salons en double.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
+
+import discord  # noqa: E402
+
+from cogs.antinuke_emergency_v55 import AntiNukeEmergencyV55  # noqa: E402
+from cogs.automod import AutoMod  # noqa: E402
+
+OWNER, SENTRIX, RAIDER = 1, 2, 666
+
+
+def _guild():
+    guild = Mock(spec=discord.Guild)
+    guild.id = 10
+    guild.owner_id = OWNER
+    guild.owner = None
+    guild.name = "Serveur"
+    return guild
+
+
+def _bot_admin(guild):
+    bot = Mock(spec=discord.Member)
+    bot.id = RAIDER
+    bot.bot = True
+    bot.guild = guild
+    bot.roles = []
+    bot.guild_permissions = SimpleNamespace(administrator=True, manage_guild=True)
+    return bot
+
+
+def _cog():
+    bot = SimpleNamespace(user=SimpleNamespace(id=SENTRIX), db=SimpleNamespace(fetchone=AsyncMock(return_value=None)))
+    cog = AutoMod(bot)
+    cog.get_automod_cached = AsyncMock(return_value={"antibot": 1, "antinuke": 1, "antiraid": 0})
+    cog._bot_is_allowlisted = AsyncMock(return_value=False)
+    return cog
+
+
+def test_un_bot_administrateur_qui_arrive_est_expulse():
+    guild = _guild()
+    raider = _bot_admin(guild)
+    raider.kick = AsyncMock()
+    cog = _cog()
+    cog._recent_raid_joins = SimpleNamespace(first_join=lambda *_a: True)
+    cog.get_audit_actor = AsyncMock(return_value=None)
+    cog.add_risk_signal = AsyncMock()
+    cog._journal_arrivee = AsyncMock()
+    asyncio.run(cog.on_member_join(raider))
+    raider.kick.assert_awaited_once()
+
+
+def test_message_de_raid_d_un_bot_supprime_et_sanctionne():
+    guild = _guild()
+    raider = _bot_admin(guild)
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    message = SimpleNamespace(
+        id=5, guild=guild, author=raider, webhook_id=None, mention_everyone=True,
+        content="@everyone @here https://discord.gg/A5qswUUweE", delete=AsyncMock(),
+    )
+    assert asyncio.run(cog._message_de_bot_raideur(message)) is True
+    message.delete.assert_awaited_once()
+    cog.punish_nuker.assert_awaited_once()
+
+
+def test_un_bot_autorise_peut_pinguer():
+    guild = _guild()
+    cog = _cog()
+    cog._bot_is_allowlisted = AsyncMock(return_value=True)
+    cog.punish_nuker = AsyncMock()
+    message = SimpleNamespace(
+        id=5, guild=guild, author=_bot_admin(guild), webhook_id=None, mention_everyone=True,
+        content="@everyone https://discord.gg/abc", delete=AsyncMock(),
+    )
+    assert asyncio.run(cog._message_de_bot_raideur(message)) is False
+    message.delete.assert_not_awaited()
+
+
+def test_pas_de_restauration_tant_que_l_auteur_est_present_puis_apres_son_ban():
+    guild = _guild()
+    cog = _cog()
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    cog._sanctionner_nuker = AsyncMock(return_value=False)  # ban et kick refusés
+    restaurateur = AntiNukeEmergencyV55(SimpleNamespace())
+    restaurateur.restore_burst = AsyncMock()
+    cog.bot.get_cog = lambda nom: restaurateur if nom == "AntiNukeEmergencyV55" else None
+    import cogs.security_v2_runtime as sv2
+
+    ancien, sv2._write_incident = sv2._write_incident, AsyncMock()
+    try:
+        asyncio.run(cog.punish_nuker(guild, RAIDER, "Création massive de salons"))
+    finally:
+        sv2._write_incident = ancien
+    restaurateur.restore_burst.assert_not_awaited()
+
+    # Le propriétaire bannit le bot à la main : la restauration part, une fois.
+    restaurateur._context = AsyncMock(return_value=(None, None))
+    asyncio.run(restaurateur.on_member_ban(guild, SimpleNamespace(id=RAIDER)))
+    asyncio.run(restaurateur.on_member_remove(SimpleNamespace(guild=guild, id=RAIDER)))
+    restaurateur.restore_burst.assert_awaited_once()
