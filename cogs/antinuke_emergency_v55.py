@@ -725,11 +725,10 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         await self._record(after.guild, actor.id, "role_update", after.id, snapshot)
 
     @commands.Cog.listener()
-    async def on_member_remove(self, member: discord.Member):
-        await self._restaurer_si_differee(member.guild, member.id)
-
-    @commands.Cog.listener()
     async def on_member_ban(self, guild: discord.Guild, user: discord.User):
+        # shortcut: seul le ban relance une restauration différée (c'est ce que
+        # demande la carte en MP) ; un départ volontaire est rattrapé par le filet
+        # empreinte. Pas d'écouteur on_member_remove : budget d'écouteurs atteint.
         await self._restaurer_si_differee(guild, user.id)
         _automod, actor = await self._context(guild, discord.AuditLogAction.ban, user.id)
         if actor is None:

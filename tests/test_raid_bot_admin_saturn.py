@@ -109,7 +109,7 @@ def test_pas_de_restauration_tant_que_l_auteur_est_present_puis_apres_son_ban():
     # Le propriétaire bannit le bot à la main : la restauration part, une fois.
     restaurateur._context = AsyncMock(return_value=(None, None))
     asyncio.run(restaurateur.on_member_ban(guild, SimpleNamespace(id=RAIDER)))
-    asyncio.run(restaurateur.on_member_remove(SimpleNamespace(guild=guild, id=RAIDER)))
+    asyncio.run(restaurateur.on_member_ban(guild, SimpleNamespace(id=RAIDER)))  # 2e ban : rien de plus
     restaurateur.restore_burst.assert_awaited_once()
 
 
