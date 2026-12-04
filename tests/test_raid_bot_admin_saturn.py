@@ -192,3 +192,43 @@ def test_auteur_expulse_a_la_main_restauration_apres_son_depart():
 
     asyncio.run(scenario())
     restaurateur.restore_burst.assert_awaited_once()
+
+
+def test_restauration_differee_reprend_les_degats_depuis_le_debut_de_l_incident():
+    """Codex (PR 753) : après plus de 3 min d'attente, la fenêtre normale de
+    180 s ne voyait plus les dégâts du raid."""
+    import time as _time
+
+    from cogs import antinuke_emergency_v55 as v55
+
+    guild = _guild()
+    requetes = []
+
+    async def fetchall(sql, params):
+        requetes.append(params)
+        return []
+
+    restaurateur = AntiNukeEmergencyV55(SimpleNamespace(db=SimpleNamespace(fetchall=fetchall)))
+    restaurateur._context = AsyncMock(return_value=(None, None))
+    restaurateur._reconcile_restored_channels = AsyncMock()
+    restaurateur._restaurer_depuis_empreinte = AsyncMock(return_value={})
+    restaurateur._send_summary = AsyncMock()
+    restaurateur.bot.db.fetchone = AsyncMock(return_value=None)
+    ancien, v55.RESTORE_DRAIN_DELAYS = v55.RESTORE_DRAIN_DELAYS, (0,)
+
+    async def scenario():
+        restaurateur._ATTENTE_DEPART_S = 3600  # le sondage ne doit pas intervenir
+        restaurateur.differer_restauration(guild, RAIDER)
+        cle = (guild.id, RAIDER)
+        restaurateur._restaurations_differees[cle] -= 600  # l'incident date de 10 min
+        attendu = restaurateur._restaurations_differees[cle]
+        await restaurateur.on_member_ban(guild, SimpleNamespace(id=RAIDER))
+        return attendu
+
+    try:
+        attendu = asyncio.run(scenario())
+    finally:
+        v55.RESTORE_DRAIN_DELAYS = ancien
+    assert requetes and requetes[0][2] == attendu
+    assert attendu < int(_time.time()) - v55.DAMAGE_WINDOW_SECONDS
+    assert v55.PURGE_AFTER_SECONDS > v55.DEFERRAL_MAX_SECONDS
