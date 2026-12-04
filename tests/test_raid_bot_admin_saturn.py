@@ -179,3 +179,17 @@ def test_salon_cree_sans_auteur_immediat_rattrape_plus_tard():
     salon = SimpleNamespace(guild=guild, id=77, name="nuked", type=discord.ChannelType.text)
     asyncio.run(restaurateur.on_guild_channel_create(salon))
     restaurateur._schedule_late_record.assert_called_once()
+
+
+def test_ancienne_entree_sur_la_meme_cible_n_accuse_personne():
+    guild = _guild()
+    vieille = _entree(1002, age_s=600)
+
+    def audit_logs(limit, action):
+        async def gen():
+            yield vieille
+        return gen()
+
+    guild.audit_logs = audit_logs
+    cog = _cog()
+    assert asyncio.run(cog.get_audit_actor(guild, discord.AuditLogAction.channel_update, 1002)) is None

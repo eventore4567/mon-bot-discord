@@ -6885,14 +6885,16 @@ class AutoMod(commands.Cog, name="Automod"):
             # 04/12/2026 : avec limit=5 et 15 s, une rafale de 20 salons sortait
             # la plupart des entrées de la fenêtre : auteur inconnu, action non
             # comptée (réaction lente) et salon jamais supprimé à la restauration.
-            # Une seule requête rend jusqu'à 100 entrées ; une cible exacte (ID
-            # unique) n'a pas besoin de la limite d'âge.
+            # Une seule requête rend jusqu'à 100 entrées. Une cible exacte garde
+            # une borne (120 s) : un salon ou un membre peut avoir une ancienne
+            # entrée d'un autre auteur, qu'il ne faut pas accuser.
             async for entry in guild.audit_logs(limit=50, action=action):
+                age = (discord.utils.utcnow() - entry.created_at).total_seconds()
                 if target_id is None:
-                    if (discord.utils.utcnow() - entry.created_at).total_seconds() <= 15:
+                    if age <= 15:
                         return entry.user
                     continue
-                if audit_entries.cible_id(entry) == target_id:
+                if age <= 120 and audit_entries.cible_id(entry) == target_id:
                     return entry.user
         except discord.HTTPException as exc:
             logger.warning(
