@@ -268,8 +268,10 @@ def test_renommage_arrive_apres_le_ban_remis_tout_de_suite():
     apres = SimpleNamespace(id=10, name="Saturn Was Here", icon=None, banner=None,
                             splash=None, description=None, edit=AsyncMock(),
                             get_member=lambda _id: None)  # déjà banni
+    cog.record_nuke_action = AsyncMock(return_value=False)
     asyncio.run(cog._garde_identite_serveur(avant, apres))
     assert apres.edit.await_args.kwargs["name"] == "Serveur de tomioka"
+    cog.record_nuke_action.assert_awaited_once()  # absent du cache : compté quand même
 
 
 def test_deux_bots_sanctionnes_ensemble_restaurations_l_une_apres_l_autre():

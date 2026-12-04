@@ -6857,9 +6857,10 @@ class AutoMod(commands.Cog, name="Automod"):
             if champ in modifies:
                 avant.setdefault(champ, getattr(before, champ, None))
         if after.get_member(actor.id) is None:
-            # Événement arrivé après le ban de l'auteur (rafale) : on remet tout de suite.
+            # Probablement arrivé après le ban de l'auteur (rafale) : on remet tout
+            # de suite. Le comptage et la sanction ont lieu quand même : l'absence
+            # du cache ne prouve pas une sanction.
             await self._restaurer_identite_serveur(after, actor.id)
-            return
         if not await self.record_nuke_action(after, actor.id):
             return
         await self.punish_nuker(after, actor.id, "Modifications répétées du serveur (nom, icône, bannière)")
