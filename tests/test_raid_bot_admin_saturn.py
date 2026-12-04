@@ -232,3 +232,313 @@ def test_restauration_differee_reprend_les_degats_depuis_le_debut_de_l_incident(
     assert requetes and requetes[0][2] == attendu
     assert attendu < int(_time.time()) - v55.DAMAGE_WINDOW_SECONDS
     assert v55.PURGE_AFTER_SECONDS > v55.DEFERRAL_MAX_SECONDS
+
+
+def test_raid_par_salons_remet_aussi_le_nom_et_l_icone_du_serveur():
+    """Le raideur renomme le serveur et change l'icône UNE fois, puis la sanction
+    part sur la création de salons : nom et icône doivent quand même revenir."""
+    cog = _cog()
+    cog.record_nuke_action = AsyncMock(return_value=False)
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=RAIDER))
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    ancienne_icone = SimpleNamespace(read=AsyncMock(return_value=b"png"))
+    avant = SimpleNamespace(id=10, name="Serveur de tomioka", icon=ancienne_icone, banner=None,
+                            splash=None, description=None)
+    apres = SimpleNamespace(id=10, name="Saturn Was Here", icon=object(), banner=None,
+                            splash=None, description=None, edit=AsyncMock(),
+                            get_member=lambda _id: object())
+
+    async def scenario():
+        await cog._garde_identite_serveur(avant, apres)
+        apres.edit.assert_not_awaited()  # un seul renommage : pas encore de sanction
+        await cog._restaurer_identite_serveur(apres, RAIDER)  # étape 3 de punish_nuker
+
+    asyncio.run(scenario())
+    apres.edit.assert_awaited_once()
+    assert apres.edit.await_args.kwargs["name"] == "Serveur de tomioka"
+    assert apres.edit.await_args.kwargs["icon"] == b"png"
+
+
+def test_renommage_arrive_apres_le_ban_remis_tout_de_suite():
+    cog = _cog()
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=RAIDER))
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    avant = SimpleNamespace(id=10, name="Serveur de tomioka", icon=None, banner=None,
+                            splash=None, description=None)
+    apres = SimpleNamespace(id=10, name="Saturn Was Here", icon=None, banner=None,
+                            splash=None, description=None, edit=AsyncMock(),
+                            get_member=lambda _id: None)  # déjà banni
+    cog.record_nuke_action = AsyncMock(return_value=False)
+    asyncio.run(cog._garde_identite_serveur(avant, apres))
+    assert apres.edit.await_args.kwargs["name"] == "Serveur de tomioka"
+    cog.record_nuke_action.assert_awaited_once()  # absent du cache : compté quand même
+
+
+def test_deux_bots_sanctionnes_ensemble_restaurations_l_une_apres_l_autre():
+    """Deux restaurations en parallèle recréaient chaque salon manquant deux fois."""
+    guild = _guild()
+    restaurateur = AntiNukeEmergencyV55(SimpleNamespace(db=SimpleNamespace(
+        fetchall=AsyncMock(return_value=[]), fetchone=AsyncMock(return_value=None))))
+    en_cours = {"n": 0, "max": 0}
+
+    async def filet(*_a):
+        en_cours["n"] += 1
+        en_cours["max"] = max(en_cours["max"], en_cours["n"])
+        await asyncio.sleep(0.02)
+        en_cours["n"] -= 1
+        return {}
+
+    restaurateur._restaurer_depuis_empreinte = filet
+    restaurateur._reconcile_restored_channels = AsyncMock()
+    restaurateur._send_summary = AsyncMock()
+    from cogs import antinuke_emergency_v55 as v55
+
+    ancien, v55.RESTORE_DRAIN_DELAYS = v55.RESTORE_DRAIN_DELAYS, (0,)
+
+    async def scenario():
+        await asyncio.gather(
+            restaurateur.restore_burst(guild, 1575, "raid"),
+            restaurateur.restore_burst(guild, 1565, "raid"),
+        )
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        v55.RESTORE_DRAIN_DELAYS = ancien
+    assert en_cours["max"] == 1
+
+
+def test_renommage_livre_apres_la_restauration_est_rattrape():
+    """Test réel 04/12/2026 20:31 : bot banni et restauré en 5 s, puis Discord
+    livrait encore ses renommages « nuked by saturn », jamais annulés."""
+    import time as _time
+
+    guild = _guild()
+    restaurateur = AntiNukeEmergencyV55(SimpleNamespace(db=SimpleNamespace(execute=AsyncMock())))
+    restaurateur._RATTRAPAGE_DELAI_S = 0.01
+    restaurateur.restore_burst = AsyncMock()
+
+    async def scenario():
+        # Hors fenêtre : rien.
+        await restaurateur._record(guild, 999, "channel_update", 1, {})
+        restaurateur._restaures_recemment[(guild.id, RAIDER)] = _time.monotonic()
+        for salon in (1, 2, 3):  # trois renommages en retard : un seul rattrapage
+            await restaurateur._record(guild, RAIDER, "channel_update", salon, {})
+        await asyncio.sleep(0.05)
+
+    asyncio.run(scenario())
+    restaurateur.restore_burst.assert_awaited_once()
+    assert restaurateur.restore_burst.await_args.args[1] == RAIDER
+
+
+def _restaurateur_vide():
+    db = SimpleNamespace(fetchall=AsyncMock(return_value=[]), fetchone=AsyncMock(return_value=None))
+    r = AntiNukeEmergencyV55(SimpleNamespace(db=db))
+    r._reconcile_restored_channels = AsyncMock()
+    r._send_summary = AsyncMock()
+    return r
+
+
+def test_deux_renommages_tardifs_remettent_le_nom_d_origine():
+    """Codex PR 754 : « Original → Raid 1 » puis « Raid 1 → Raid 2 » après le ban."""
+    cog = _cog()
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=RAIDER))
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    cog.record_nuke_action = AsyncMock(return_value=False)
+
+    def serveur(nom):
+        return SimpleNamespace(id=10, name=nom, icon=None, banner=None, splash=None,
+                               description=None, edit=AsyncMock(), get_member=lambda _id: None)
+
+    deuxieme = serveur("Raid 2")
+
+    async def scenario():
+        await cog._garde_identite_serveur(serveur("Serveur de tomioka"), serveur("Raid 1"))
+        await cog._garde_identite_serveur(serveur("Raid 1"), deuxieme)
+
+    asyncio.run(scenario())
+    assert deuxieme.edit.await_args.kwargs["name"] == "Serveur de tomioka"
+
+
+def test_rattrapage_reutilise_les_objets_deja_recrees():
+    """Codex PR 754 : sans les correspondances, le filet recréait une 2e fois."""
+    from cogs import antinuke_emergency_v55 as v55
+
+    guild = _guild()
+    r = _restaurateur_vide()
+    cartes = []
+
+    async def filet(_g, channel_map, *_a):
+        cartes.append(channel_map)
+        channel_map.setdefault(1, "salon recréé")
+        return {}
+
+    r._restaurer_depuis_empreinte = filet
+    ancien, v55.RESTORE_DRAIN_DELAYS = v55.RESTORE_DRAIN_DELAYS, (0,)
+
+    async def scenario():
+        await r.restore_burst(guild, RAIDER, "raid")
+        await r.restore_burst(guild, RAIDER, "rattrapage")
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        v55.RESTORE_DRAIN_DELAYS = ancien
+    assert cartes[0] is cartes[1] and cartes[1][1] == "salon recréé"
+
+
+def test_fenetre_figee_avant_d_attendre_le_verrou():
+    """Codex PR 754 : une restauration en file gardait une fenêtre recalculée trop tard."""
+    import time as _time
+
+    from cogs import antinuke_emergency_v55 as v55
+
+    guild = _guild()
+    r = _restaurateur_vide()
+    r._restaurer_depuis_empreinte = AsyncMock(return_value={})
+    vus = []
+
+    async def rollback(*_a, depuis=None, **_k):
+        vus.append(depuis)
+        return {}
+
+    r._rollback_once = rollback
+    ancien, v55.RESTORE_DRAIN_DELAYS = v55.RESTORE_DRAIN_DELAYS, (0,)
+
+    async def scenario():
+        verrou = r._restore_locks[guild.id]
+        await verrou.acquire()  # une autre restauration, longue, tient le serveur
+        debut = int(_time.time())
+        tache = asyncio.create_task(r.restore_burst(guild, RAIDER, "raid"))
+        await asyncio.sleep(1.2)
+        verrou.release()
+        await tache
+        return debut
+
+    try:
+        debut = asyncio.run(scenario())
+    finally:
+        v55.RESTORE_DRAIN_DELAYS = ancien
+    assert vus and vus[0] <= debut - v55.DAMAGE_WINDOW_SECONDS
+
+
+def test_objet_recree_puis_supprime_n_est_plus_masque_au_filet():
+    from cogs import antinuke_emergency_v55 as v55
+
+    guild = _guild()
+    guild.get_channel = lambda _id: None  # le salon recréé a été supprimé depuis
+    guild.get_role = lambda _id: None
+    r = _restaurateur_vide()
+    vus = []
+
+    async def filet(_g, channel_map, *_a):
+        vus.append(dict(channel_map))
+        channel_map.setdefault(1, SimpleNamespace(id=500))
+        return {}
+
+    r._restaurer_depuis_empreinte = filet
+    ancien, v55.RESTORE_DRAIN_DELAYS = v55.RESTORE_DRAIN_DELAYS, (0,)
+
+    async def scenario():
+        await r.restore_burst(guild, RAIDER, "raid")
+        await r.restore_burst(guild, RAIDER, "rattrapage")
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        v55.RESTORE_DRAIN_DELAYS = ancien
+    assert vus[1] == {}  # le filet peut recréer l'ancien salon
+
+
+def test_identite_non_remise_pour_un_autre_auteur():
+    cog = _cog()
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=RAIDER))
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    cog.record_nuke_action = AsyncMock(return_value=False)
+    avant = SimpleNamespace(id=10, name="Serveur", icon=None, banner=None, splash=None, description=None)
+    apres = SimpleNamespace(id=10, name="Nouveau nom", icon=None, banner=None, splash=None,
+                            description=None, edit=AsyncMock(), get_member=lambda _id: object())
+
+    async def scenario():
+        await cog._garde_identite_serveur(avant, apres)
+        await cog._restaurer_identite_serveur(apres, 4242)  # sanction d'un autre compte
+
+    asyncio.run(scenario())
+    apres.edit.assert_not_awaited()
+
+
+def test_role_deja_recree_n_est_pas_recree_une_seconde_fois():
+    guild = _guild()
+    guild.get_role = lambda _id: None
+    guild.create_role = AsyncMock()
+    r = _restaurateur_vide()
+    deja = SimpleNamespace(id=900)
+    role_map = {77: deja}
+    resultat = asyncio.run(r._restore_role(guild, {"id": 77, "name": "Modo"}, role_map))
+    assert resultat is deja
+    guild.create_role.assert_not_awaited()
+
+
+def test_rattrapage_remet_l_etat_d_avant_le_raid_pas_l_intermediaire():
+    """« Original → Raid 1 » traité en 1re passe, « Raid 1 → Raid 2 » en rattrapage."""
+    import json as _json
+
+    guild = _guild()
+    r = _restaurateur_vide()
+    lignes = {
+        1: [{"id": 1, "action_type": "channel_update", "target_id": 55,
+             "payload_json": _json.dumps({"id": 55, "name": "général"})}],
+        2: [{"id": 2, "action_type": "channel_update", "target_id": 55,
+             "payload_json": _json.dumps({"id": 55, "name": "raid-1"})}],
+    }
+    passe = {"n": 0}
+
+    async def fetchall(sql, params):
+        passe["n"] += 1
+        return lignes.get(passe["n"], [])
+
+    r.bot.db.fetchall = fetchall
+    r.bot.db.execute = AsyncMock()
+    remis = []
+
+    async def restaurer_etat(_g, payload, *_a):
+        remis.append(payload["name"])
+        return True
+
+    r._restore_channel_state = restaurer_etat
+    etats = {}
+
+    async def scenario():
+        await r._rollback_once(guild, RAIDER, {}, {}, {}, etats_initiaux=etats)
+        await r._rollback_once(guild, RAIDER, {}, {}, {}, etats_initiaux=etats)
+
+    asyncio.run(scenario())
+    assert remis == ["général", "général"]
+
+
+def test_renommage_d_origine_enregistre_en_retard_reste_la_reference():
+    """Codex PR 754 : « Original → Raid 1 » (différé) arrive en base APRÈS
+    « Raid 1 → Raid 2 » ; l'original doit quand même revenir."""
+    import json as _json
+
+    guild = _guild()
+    r = _restaurateur_vide()
+    lignes = [
+        # id 1 : enregistré tout de suite, mais événement plus récent
+        {"id": 1, "action_type": "channel_update", "target_id": 55,
+         "payload_json": _json.dumps({"id": 55, "name": "raid-1", "_t": 200.0})},
+        # id 2 : enregistrement différé de l'événement le plus ancien
+        {"id": 2, "action_type": "channel_update", "target_id": 55,
+         "payload_json": _json.dumps({"id": 55, "name": "général", "_t": 100.0})},
+    ]
+    r.bot.db.fetchall = AsyncMock(return_value=list(reversed(lignes)))
+    r.bot.db.execute = AsyncMock()
+    remis = []
+
+    async def restaurer_etat(_g, payload, *_a):
+        remis.append(payload["name"])
+        return True
+
+    r._restore_channel_state = restaurer_etat
+    asyncio.run(r._rollback_once(guild, RAIDER, {}, {}, {}, etats_initiaux={}))
+    assert set(remis) == {"général"}

@@ -40,6 +40,8 @@ MAX_DAMAGE_ROWS = 1500
 # Une restauration différée attend l'auteur jusqu'à 1 h (DEFERRAL_MAX_SECONDS) :
 # ses dégâts non traités doivent survivre jusque-là (Codex, PR 753).
 DEFERRAL_MAX_SECONDS = 3600
+# Durée pendant laquelle un incident garde ses correspondances d'objets recréés.
+_CARTE_INCIDENT_S = 600
 PURGE_AFTER_SECONDS = DEFERRAL_MAX_SECONDS + DAMAGE_WINDOW_SECONDS + 120
 
 # Les Audit Logs Discord ne sont pas toujours visibles au même instant que l'événement.
@@ -339,7 +341,7 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
 class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self._restore_locks: dict[tuple[int, int], asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._restore_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._late_tasks: set[asyncio.Task] = set()
         self._last_summary: dict[tuple[int, int], float] = {}
         #: Dernière capture réussie par serveur (time.monotonic), pour que le
@@ -350,6 +352,10 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         #: n'a pu ni le bannir ni l'expulser (04/12/2026).
         #: Valeur : début de l'incident (epoch), pour retrouver tous ses dégâts.
         self._restaurations_differees: dict[tuple[int, int], int] = {}
+        #: Fin de la dernière restauration par (serveur, auteur), et rattrapages en attente.
+        self._restaures_recemment: dict[tuple[int, int], float] = {}
+        self._rattrapages_prevus: set[tuple[int, int]] = set()
+        self._cartes_incident: dict[int, tuple] = {}
 
     _ATTENTE_DEPART_S = 5.0
 
@@ -614,6 +620,39 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             )
         except Exception:
             logger.exception("Anti-nuke V55: impossible d'enregistrer un dégât sur %s.", guild.id)
+            return
+        self._rattraper_si_deja_restaure(guild, int(actor_id))
+
+    _RATTRAPAGE_FENETRE_S = 300.0
+    _RATTRAPAGE_DELAI_S = 3.0
+
+    def _rattraper_si_deja_restaure(self, guild: discord.Guild, actor_id: int) -> None:
+        """Dégâts livrés APRÈS la restauration (audit log en retard, 429) :
+        04/12/2026, des salons renommés « nuked by » restaient, car le bot avait
+        été banni et restauré avant que Discord livre ses derniers renommages."""
+        cle = (int(guild.id), actor_id)
+        fin = self._restaures_recemment.get(cle)
+        if fin is None or time.monotonic() - fin > self._RATTRAPAGE_FENETRE_S:
+            return
+        if cle in self._rattrapages_prevus:
+            return
+        self._rattrapages_prevus.add(cle)
+
+        async def rattrapage():
+            try:
+                await asyncio.sleep(self._RATTRAPAGE_DELAI_S)
+                self._rattrapages_prevus.discard(cle)
+                await self.restore_burst(
+                    guild, actor_id, "Rattrapage : dégâts arrivés après la restauration",
+                    depuis=int(time.time()) - int(self._RATTRAPAGE_FENETRE_S) - DAMAGE_WINDOW_SECONDS,
+                )
+            except Exception:
+                self._rattrapages_prevus.discard(cle)
+                logger.exception("Rattrapage anti-nuke incomplet guild=%s actor=%s.", guild.id, actor_id)
+
+        tache = asyncio.create_task(rattrapage(), name=f"sentrix-v55-rattrapage-{guild.id}")
+        self._late_tasks.add(tache)
+        tache.add_done_callback(self._late_tasks.discard)
 
     def _schedule_late_record(
         self,
@@ -694,6 +733,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         ):
             return
         snapshot = _channel_update_snapshot(before)
+        snapshot["_t"] = time.time()  # ordre réel, même si l'enregistrement est différé
         _automod, actor = await self._context(
             after.guild, discord.AuditLogAction.channel_update, after.id
         )
@@ -752,6 +792,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         ):
             return
         snapshot = _role_snapshot(before)
+        snapshot["_t"] = time.time()  # ordre réel, même si l'enregistrement est différé
         _automod, actor = await self._context(
             after.guild, discord.AuditLogAction.role_update, after.id
         )
@@ -812,6 +853,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         role_map: dict[int, discord.Role],
     ) -> discord.Role | None:
         old_id = int(snapshot.get("id") or 0)
+        # Déjà recréé par une passe précédente du même incident (Codex, PR 754).
+        if old_id in role_map:
+            return role_map[old_id]
         existing = guild.get_role(old_id)
         if existing is not None:
             role_map[old_id] = existing
@@ -1015,6 +1059,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         role_map: dict[int, discord.Role],
         channel_snapshots: dict[int, dict[str, Any]],
         depuis: int | None = None,
+        etats_initiaux: dict[tuple[str, int], dict[str, Any]] | None = None,
     ) -> dict[str, int]:
         cutoff = depuis if depuis is not None else int(time.time()) - DAMAGE_WINDOW_SECONDS
         rows = await self.bot.db.fetchall(
@@ -1047,6 +1092,26 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 old_id = int(row["target_id"] or payload.get("id") or 0)
                 if old_id:
                     channel_snapshots[old_id] = payload
+
+        # L'état d'AVANT le raid gagne pour chaque salon/rôle modifié, même si
+        # ses modifications arrivent en plusieurs passes (Codex, PR 754) : sinon
+        # un rattrapage « Raid 1 → Raid 2 » remettait « Raid 1 ».
+        if etats_initiaux is not None:
+            # Le plus ANCIEN événement gagne, d'après l'heure de réception notée
+            # dans le snapshot : un enregistrement différé arrive en base après
+            # un plus récent (Codex, PR 754).
+            for row, payload in sorted(parsed, key=lambda item: int(item[0]["id"])):
+                if row["action_type"] in ("channel_update", "role_update") and row["target_id"]:
+                    cle = (row["action_type"], int(row["target_id"]))
+                    retenu = etats_initiaux.get(cle)
+                    if retenu is None or float(payload.get("_t", float("inf"))) < float(
+                        retenu.get("_t", float("inf"))
+                    ):
+                        etats_initiaux[cle] = payload
+            parsed = [
+                (row, etats_initiaux.get((row["action_type"], int(row["target_id"] or 0)), payload))
+                for row, payload in parsed
+            ]
 
         handled_ids: set[int] = set()
 
@@ -1204,8 +1269,16 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         self, guild: discord.Guild, actor_id: int, reason: str, *, depuis: int | None = None
     ) -> dict[str, int]:
         """``depuis`` (epoch) : début d'un incident dont la restauration a été différée."""
-        key = (guild.id, int(actor_id))
-        lock = self._restore_locks[key]
+        # 04/12/2026 : un verrou PAR SERVEUR, plus par auteur. Deux bots de raid
+        # sanctionnés ensemble lançaient deux restaurations en parallèle ; leurs
+        # filets lisaient la même empreinte avant que l'un l'oublie, et chaque
+        # salon manquant était recréé deux fois (« Salons vocaux » en double).
+        # Fenêtre figée AVANT d'attendre le verrou (Codex, PR 754) : une
+        # restauration en file derrière une longue autre gardait sinon une
+        # fenêtre de 180 s recalculée trop tard, et perdait ses dégâts.
+        if depuis is None:
+            depuis = int(time.time()) - DAMAGE_WINDOW_SECONDS
+        lock = self._restore_locks[guild.id]
         async with lock:
             total = {
                 "unbanned": 0,
@@ -1217,9 +1290,23 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 "roles_reverted": 0,
                 "failed": 0,
             }
-            channel_map: dict[int, discord.abc.GuildChannel] = {}
-            role_map: dict[int, discord.Role] = {}
-            channel_snapshots: dict[int, dict[str, Any]] = {}
+            # Correspondances ancien ID → objet recréé, partagées par toutes les
+            # restaurations d'un même incident (auteurs multiples, rattrapages) :
+            # sans elles, le filet empreinte recréait une seconde fois ce qu'une
+            # passe précédente avait déjà restauré (Codex, PR 754).
+            carte = self._cartes_incident.get(guild.id)
+            if carte is None or time.monotonic() - carte[0] > _CARTE_INCIDENT_S:
+                carte = (time.monotonic(), {}, {}, {}, {})
+            debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux = carte
+            # Un objet recréé puis supprimé depuis ne doit plus masquer l'ancien ID
+            # au filet : sinon il ne serait jamais recréé.
+            for ancien, objet in list(channel_map.items()):
+                if guild.get_channel(getattr(objet, "id", 0)) is None:
+                    channel_map.pop(ancien, None)
+                    channel_snapshots.pop(ancien, None)
+            for ancien, objet in list(role_map.items()):
+                if guild.get_role(getattr(objet, "id", 0)) is None:
+                    role_map.pop(ancien, None)
 
             for delay in RESTORE_DRAIN_DELAYS:
                 await asyncio.sleep(delay)
@@ -1230,6 +1317,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     role_map,
                     channel_snapshots,
                     depuis=depuis,
+                    etats_initiaux=etats_initiaux,
                 )
                 for field in total:
                     total[field] += int(current.get(field, 0))
@@ -1255,6 +1343,11 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 logger.warning("Étape non critique ignorée dans restore_burst", exc_info=True)
 
             await self._send_summary(guild, int(actor_id), reason, total)
+            self._restaures_recemment[(int(guild.id), int(actor_id))] = time.monotonic()
+            # Début d'incident conservé : la carte expire vraiment 10 min après.
+            self._cartes_incident[guild.id] = (
+                debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux
+            )
             return total
 
 
