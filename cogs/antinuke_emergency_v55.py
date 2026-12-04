@@ -347,8 +347,33 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         #: n'a pu ni le bannir ni l'expulser (04/12/2026).
         self._restaurations_differees: set[tuple[int, int]] = set()
 
-    def differer_restauration(self, guild_id: int, actor_id: int) -> None:
-        self._restaurations_differees.add((int(guild_id), int(actor_id)))
+    _ATTENTE_DEPART_S = 5.0
+
+    def differer_restauration(self, guild: discord.Guild, actor_id: int) -> None:
+        cle = (int(guild.id), int(actor_id))
+        if cle in self._restaurations_differees:
+            return
+        self._restaurations_differees.add(cle)
+        tache = asyncio.create_task(
+            self._attendre_depart(guild, int(actor_id)), name=f"sentrix-v55-depart-{guild.id}"
+        )
+        self._late_tasks.add(tache)
+        tache.add_done_callback(self._late_tasks.discard)
+
+    async def _attendre_depart(self, guild: discord.Guild, actor_id: int) -> None:
+        """Expulsion manuelle ou départ volontaire : restaurer dès qu'il n'est plus là.
+
+        Sondage du cache local (aucune requête Discord) plutôt qu'un écouteur
+        on_member_remove de plus : le budget d'écouteurs est atteint.
+        shortcut: 1 h d'attente au plus ; au-delà, seul un ban relance la restauration.
+        """
+        for _ in range(720):
+            await asyncio.sleep(self._ATTENTE_DEPART_S)
+            if (int(guild.id), actor_id) not in self._restaurations_differees:
+                return
+            if guild.get_member(actor_id) is None:
+                await self._restaurer_si_differee(guild, actor_id)
+                return
 
     async def _restaurer_si_differee(self, guild: discord.Guild, user_id: int) -> None:
         cle = (int(guild.id), int(user_id))
@@ -726,9 +751,6 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
 
     @commands.Cog.listener()
     async def on_member_ban(self, guild: discord.Guild, user: discord.User):
-        # shortcut: seul le ban relance une restauration différée (c'est ce que
-        # demande la carte en MP) ; un départ volontaire est rattrapé par le filet
-        # empreinte. Pas d'écouteur on_member_remove : budget d'écouteurs atteint.
         await self._restaurer_si_differee(guild, user.id)
         _automod, actor = await self._context(guild, discord.AuditLogAction.ban, user.id)
         if actor is None:

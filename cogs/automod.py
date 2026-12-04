@@ -7061,7 +7061,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 # finissaient en double. On attend qu'il soit banni ou expulsé.
                 # shortcut: l'attente vit en mémoire et se perd au redémarrage ; le filet empreinte V55 prend alors le relais.
                 if not retire and restaurateur is not None and guild.get_member(actor_id) is not None:
-                    restaurateur.differer_restauration(guild.id, actor_id)
+                    restaurateur.differer_restauration(guild, actor_id)
                     logger.warning(
                         "Anti-nuke : restauration différée, auteur encore présent guild=%s actor=%s.",
                         guild.id, actor_id,

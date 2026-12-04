@@ -170,3 +170,25 @@ def test_onboarding_lu_une_fois_pour_vingt_salons():
 
     asyncio.run(scenario())
     assert guild.onboarding.await_count == 1
+
+
+def test_auteur_expulse_a_la_main_restauration_apres_son_depart():
+    guild = _guild()
+    present = {"oui": True}
+    guild.get_member = lambda _id: object() if present["oui"] else None
+    restaurateur = AntiNukeEmergencyV55(SimpleNamespace())
+    restaurateur._ATTENTE_DEPART_S = 0.01
+    restaurateur._context = AsyncMock(return_value=(None, None))
+    restaurateur.restore_burst = AsyncMock()
+
+    async def scenario():
+        restaurateur.differer_restauration(guild, RAIDER)
+        restaurateur.differer_restauration(guild, RAIDER)  # 2e sanction : une seule attente
+        await asyncio.sleep(0.05)
+        restaurateur.restore_burst.assert_not_awaited()
+        present["oui"] = False  # expulsé par le propriétaire
+        await asyncio.sleep(0.05)
+        await restaurateur.on_member_ban(guild, SimpleNamespace(id=RAIDER))  # puis banni : rien de plus
+
+    asyncio.run(scenario())
+    restaurateur.restore_burst.assert_awaited_once()
