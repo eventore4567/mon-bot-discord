@@ -6882,20 +6882,14 @@ class AutoMod(commands.Cog, name="Automod"):
         On rattrape maintenant discord.HTTPException (qui couvre aussi Forbidden) et on
         trace l'échec dans les logs du process, comme le fait déjà helpers.send_log()."""
         try:
-            # 04/12/2026 : avec limit=5 et 15 s, une rafale de 20 salons sortait
-            # la plupart des entrées de la fenêtre : auteur inconnu, action non
-            # comptée (réaction lente) et salon jamais supprimé à la restauration.
-            # Une seule requête rend jusqu'à 100 entrées. Une cible exacte garde
-            # une borne (120 s) : un salon ou un membre peut avoir une ancienne
-            # entrée d'un autre auteur, qu'il ne faut pas accuser.
-            async for entry in guild.audit_logs(limit=50, action=action):
-                age = (discord.utils.utcnow() - entry.created_at).total_seconds()
-                if target_id is None:
-                    if age <= 15:
-                        return entry.user
-                    continue
-                if age <= 120 and audit_entries.cible_id(entry) == target_id:
-                    return entry.user
+            entrees = await self._entrees_audit(guild, action)
+            auteur = self._auteur_dans(entrees, target_id)
+            if auteur is None and target_id is not None and entrees and entrees[-1] is None:
+                # Lecture partagée un peu ancienne : l'entrée de cette cible n'y
+                # était peut-être pas encore. Une seule relecture fraîche.
+                entrees = await self._entrees_audit(guild, action, fraiche=True)
+                auteur = self._auteur_dans(entrees, target_id)
+            return auteur
         except discord.HTTPException as exc:
             logger.warning(
                 "get_audit_actor: échec de lecture de l'audit log ('%s') sur %s (%s) : %s. "
@@ -6903,6 +6897,50 @@ class AutoMod(commands.Cog, name="Automod"):
                 action, guild.name, guild.id, exc,
             )
             return None
+
+    async def _entrees_audit(self, guild, action, fraiche: bool = False) -> list:
+        """Une lecture de l'audit log partagée par tous les écouteurs pendant 1 s.
+
+        04/12/2026 : chaque écouteur (logs, anti-nuke, V55…) lisait l'audit log
+        pour le même événement. Une rafale de 20 salons déclenchait la limite
+        GLOBALE de Discord, qui retardait aussi les bans et les suppressions.
+        Le dernier élément vaut None si la lecture vient du cache partagé.
+        """
+        cache = self.__dict__.setdefault("_audit_partage", {})
+        cle = (guild.id, action)
+        maintenant = time.monotonic()
+        tenu = cache.get(cle)
+        # Relecture fraîche : partagée elle aussi si un autre écouteur vient de la lancer.
+        if tenu and maintenant - tenu[0] < (0.25 if fraiche else 1.0):
+            return list(await asyncio.shield(tenu[1])) + [None]
+        tache = asyncio.ensure_future(self._lire_audit(guild, action))
+        cache[cle] = (maintenant, tache)
+        if len(cache) > 2000:
+            for k in [k for k, v in cache.items() if maintenant - v[0] > 5]:
+                cache.pop(k, None)
+        return list(await asyncio.shield(tache))
+
+    @staticmethod
+    async def _lire_audit(guild, action) -> list:
+        return [entry async for entry in guild.audit_logs(limit=50, action=action)]
+
+    @staticmethod
+    def _auteur_dans(entrees, target_id):
+        # 04/12/2026 : avec limit=5 et 15 s, une rafale de 20 salons sortait
+        # la plupart des entrées de la fenêtre : auteur inconnu, action non
+        # comptée (réaction lente) et salon jamais supprimé à la restauration.
+        # Une cible exacte garde une borne (120 s) : un salon ou un membre peut
+        # avoir une ancienne entrée d'un autre auteur, qu'il ne faut pas accuser.
+        for entry in entrees:
+            if entry is None:
+                continue
+            age = (discord.utils.utcnow() - entry.created_at).total_seconds()
+            if target_id is None:
+                if age <= 15:
+                    return entry.user
+                continue
+            if age <= 120 and audit_entries.cible_id(entry) == target_id:
+                return entry.user
         return None
 
     async def is_antinuke_exempt(self, guild: discord.Guild, actor: discord.abc.User) -> bool:

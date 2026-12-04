@@ -23,6 +23,10 @@ logger = logging.getLogger("bot.verification-v96")
 # Délai avant d'adapter un salon tout juste créé (synchro de catégorie,
 # dérogations posées par l'admin dans la foulée).
 _CREATION_SETTLE_SECONDS = 4.0
+# 04/12/2026 : une lecture de l'Onboarding par salon créé saturait Discord
+# pendant un raid (429, 12 s d'attente, plus de 1 300 refus) et retardait
+# les bans. L'Onboarding change rarement : 5 min de cache par serveur.
+_ONBOARDING_TTL = 300.0
 
 _SETUP_TIMEOUT = 10 * 60
 _DEFAULT_TITLE = "Règlement & vérification"
@@ -778,6 +782,7 @@ class VerificationConfigV96(commands.Cog, name="VerificationConfigV96"):
         """
         import json
 
+        self.__dict__.setdefault("_onboarding_cache", {}).pop(getattr(guild, "id", None), None)
         onboarding = await guild.onboarding()
 
         def prompt_payload(prompt) -> dict:
@@ -807,6 +812,7 @@ class VerificationConfigV96(commands.Cog, name="VerificationConfigV96"):
         # sans repasser par le JSON.
         backup["_prompt_objects"] = list(onboarding.prompts)
         try:
+            self.__dict__.setdefault("_onboarding_cache", {}).pop(getattr(guild, "id", None), None)
             await guild.edit_onboarding(
                 enabled=False, default_channels=[], prompts=[],
                 reason=f"{reason} — Onboarding libéré pour verrouiller ses salons",
@@ -833,6 +839,7 @@ class VerificationConfigV96(commands.Cog, name="VerificationConfigV96"):
                     OnboardingPrompt.from_dict(data=data, state=guild._state, guild=guild)
                     for data in backup.get("prompts", ())
                 ]
+            self.__dict__.setdefault("_onboarding_cache", {}).pop(getattr(guild, "id", None), None)
             await guild.edit_onboarding(
                 prompts=prompts,
                 default_channels=[discord.Object(id=i) for i in backup.get("default_channel_ids", ())],
@@ -856,8 +863,15 @@ class VerificationConfigV96(commands.Cog, name="VerificationConfigV96"):
         onboarding_method = getattr(guild, "onboarding", None)
         if not callable(onboarding_method):
             return set()
+        cache = self.__dict__.setdefault("_onboarding_cache", {})
+        cle = getattr(guild, "id", None)
+        cached = cache.get(cle)
         try:
-            onboarding = await onboarding_method()
+            if cached and time.monotonic() - cached[0] < _ONBOARDING_TTL:
+                onboarding = cached[1]
+            else:
+                onboarding = await onboarding_method()
+                cache[cle] = (time.monotonic(), onboarding)
         except discord.NotFound:
             return set()
         except (discord.Forbidden, discord.HTTPException) as exc:

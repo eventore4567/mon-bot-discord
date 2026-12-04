@@ -193,3 +193,46 @@ def test_ancienne_entree_sur_la_meme_cible_n_accuse_personne():
     guild.audit_logs = audit_logs
     cog = _cog()
     assert asyncio.run(cog.get_audit_actor(guild, discord.AuditLogAction.channel_update, 1002)) is None
+
+
+def test_dix_ecouteurs_pour_un_salon_une_seule_lecture_audit_log():
+    """Chaque lecture en trop rapprochait SentriX de la limite globale Discord."""
+    guild = _guild()
+    appels = []
+
+    def audit_logs(limit, action):
+        appels.append(action)
+
+        async def gen():
+            yield _entree(1002)
+        return gen()
+
+    guild.audit_logs = audit_logs
+    cog = _cog()
+
+    async def scenario():
+        return await asyncio.gather(*[
+            cog.get_audit_actor(guild, discord.AuditLogAction.channel_create, 1002) for _ in range(10)
+        ])
+
+    acteurs = asyncio.run(scenario())
+    assert all(a is not None and a.id == RAIDER for a in acteurs)
+    assert len(appels) == 1
+
+
+def test_onboarding_lu_une_fois_pour_vingt_salons():
+    from sentrix_verification_v96 import VerificationConfigV96
+
+    cog = VerificationConfigV96(SimpleNamespace())
+    guild = SimpleNamespace(
+        id=10,
+        onboarding=AsyncMock(return_value=SimpleNamespace(default_channels=[], prompts=[])),
+        rules_channel=None, public_updates_channel=None,
+    )
+
+    async def scenario():
+        for _ in range(20):
+            await cog._onboarding_protected_ids(guild)
+
+    asyncio.run(scenario())
+    assert guild.onboarding.await_count == 1
