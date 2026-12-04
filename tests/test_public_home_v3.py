@@ -89,7 +89,8 @@ def test_titre_simple_et_lisible():
 
 def test_securite_expliquee_concretement():
     page = _html()
-    for fait in ("Anti-spam", "Anti-nuke", "Logs lisibles", "noms, catégories, positions et permissions"):
+    # 03/12/2026 : « Logs lisibles » (deux mots) devient une phrase complète.
+    for fait in ("Anti-spam", "Anti-nuke", "Des logs qui disent qui a fait quoi", "noms, catégories, positions et permissions"):
         assert fait in page
 
 def test_v3_home_never_boots_private_guild_data():
@@ -146,7 +147,8 @@ def test_identite_phare_accueil_et_dashboard():
     identité, sans les tics génériques. 30/11/2026 : palette « Violet Discord »
     choisie par Jayden (l'ambre était jugé moche)."""
     page = _html()
-    assert 'class="garde"' in page and "Raid détecté" in page and "Retour au calme" in page
+    # 03/12/2026 : le journal n'affiche plus de chiffres inventés ni de titre en deux mots.
+    assert 'class="garde"' in page and "Arrivées en rafale détectées" in page and "Retour au calme" in page
     assert "--nuit:#13111c" in page and "--phare:#6d5ae6" in page
     assert 'class="kicker"' not in page and "text-transform:uppercase" not in page
     assert '<span class="n">01</span>' not in page

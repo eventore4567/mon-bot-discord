@@ -49,7 +49,7 @@ async function renderChannelMessageRules() {
       <h2>Modes disponibles</h2>
       <div class="list compact">
         <div class="row"><div class="row-main"><b>Messages interdits</b><small>Les messages des membres sont supprimés dans ce salon.</small></div></div>
-        <div class="row"><div class="row-main"><b>Images uniquement</b><small>Il faut joindre au moins une vraie image et ne mettre aucun texte. Les autres fichiers sont refusés.</small></div></div>
+        <div class="row"><div class="row-main"><b>Images uniquement</b><small>Il faut joindre au moins une image et ne mettre aucun texte. Les autres fichiers sont refusés.</small></div></div>
       </div>
     </section>
   </div>`;

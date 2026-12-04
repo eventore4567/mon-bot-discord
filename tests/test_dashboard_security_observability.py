@@ -61,7 +61,8 @@ def test_security_dashboard_exposes_full_center_and_per_filter_exceptions():
         "Rôles autorisés à contourner",
         # Depuis b371b7e, les exemptions restent valables en salon strict.
         "Salons à surveillance stricte",
-        "membre ou rôle exempté → salon strict → protection normale",
+        # 03/12/2026 : plus de flèches dans le texte (liste de tics de Jayden).
+        "d’abord membre ou rôle exempté, puis salon strict, puis protection normale",
         "/security/filter-policies",
     ):
         assert marker in UI

@@ -144,8 +144,13 @@ async def test_bot_allowlist_prevents_antibot_kick():
 
 
 @pytest.mark.asyncio
-async def test_bot_administrateur_n_est_jamais_expulse_par_antibot():
+async def test_bot_administrateur_autorise_n_est_pas_expulse_par_antibot():
+    # 04/12/2026 : avant, un bot administrateur n'était JAMAIS expulsé. Un bot de
+    # raid invité avec Administrateur est passé par ce trou. Seul un bot ajouté
+    # à /protection bot-allow garde cette immunité (le cas contraire est couvert
+    # par tests/test_raid_bot_admin_saturn.py).
     cog = _cog(_base_conf(antibot=1, antiaccount=1, antiraid=1, join_gate=1))
+    cog._bot_is_allowlisted = AsyncMock(return_value=True)
     guild = SimpleNamespace(id=1, owner_id=999)
     member = SimpleNamespace(
         id=42,

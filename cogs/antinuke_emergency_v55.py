@@ -37,7 +37,10 @@ _TABLE = "antinuke_v55_damage"
 # l'ancien rollback, tronquait une vraie destruction massive.
 DAMAGE_WINDOW_SECONDS = 180
 MAX_DAMAGE_ROWS = 1500
-PURGE_AFTER_SECONDS = 900
+# Une restauration différée attend l'auteur jusqu'à 1 h (DEFERRAL_MAX_SECONDS) :
+# ses dégâts non traités doivent survivre jusque-là (Codex, PR 753).
+DEFERRAL_MAX_SECONDS = 3600
+PURGE_AFTER_SECONDS = DEFERRAL_MAX_SECONDS + DAMAGE_WINDOW_SECONDS + 120
 
 # Les Audit Logs Discord ne sont pas toujours visibles au même instant que l'événement.
 AUDIT_LOOKBACK_SECONDS = 90
@@ -343,6 +346,54 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         #: tour de veille coûte zéro lecture de base quand rien n'est dû.
         self._derniere_empreinte: dict[int, float] = {}
         self._tache_empreinte: asyncio.Task | None = None
+        #: (serveur, auteur) dont la restauration attend son départ : l'anti-nuke
+        #: n'a pu ni le bannir ni l'expulser (04/12/2026).
+        #: Valeur : début de l'incident (epoch), pour retrouver tous ses dégâts.
+        self._restaurations_differees: dict[tuple[int, int], int] = {}
+
+    _ATTENTE_DEPART_S = 5.0
+
+    def differer_restauration(self, guild: discord.Guild, actor_id: int) -> None:
+        cle = (int(guild.id), int(actor_id))
+        if cle in self._restaurations_differees:
+            return
+        self._restaurations_differees[cle] = int(time.time()) - DAMAGE_WINDOW_SECONDS
+        tache = asyncio.create_task(
+            self._attendre_depart(guild, int(actor_id)), name=f"sentrix-v55-depart-{guild.id}"
+        )
+        self._late_tasks.add(tache)
+        tache.add_done_callback(self._late_tasks.discard)
+
+    async def _attendre_depart(self, guild: discord.Guild, actor_id: int) -> None:
+        """Expulsion manuelle ou départ volontaire : restaurer dès qu'il n'est plus là.
+
+        Sondage du cache local (aucune requête Discord) plutôt qu'un écouteur
+        on_member_remove de plus : le budget d'écouteurs est atteint.
+        Au bout d'1 h, l'attente est abandonnée : les dégâts ne sont plus gardés.
+        """
+        for _ in range(int(DEFERRAL_MAX_SECONDS / self._ATTENTE_DEPART_S)):
+            await asyncio.sleep(self._ATTENTE_DEPART_S)
+            if (int(guild.id), actor_id) not in self._restaurations_differees:
+                return
+            if guild.get_member(actor_id) is None:
+                await self._restaurer_si_differee(guild, actor_id)
+                return
+        if self._restaurations_differees.pop((int(guild.id), actor_id), None) is not None:
+            logger.warning(
+                "Restauration différée abandonnée après 1 h guild=%s actor=%s.", guild.id, actor_id
+            )
+
+    async def _restaurer_si_differee(self, guild: discord.Guild, user_id: int) -> None:
+        cle = (int(guild.id), int(user_id))
+        depuis = self._restaurations_differees.pop(cle, None)
+        if depuis is None:
+            return
+        try:
+            await self.restore_burst(
+                guild, int(user_id), "Restauration après le départ de l'auteur du nuke", depuis=depuis
+            )
+        except Exception:
+            logger.exception("Restauration différée incomplète guild=%s actor=%s.", guild.id, user_id)
 
     async def cog_load(self) -> None:
         if self._tache_empreinte is None:
@@ -577,6 +628,12 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             automod = self.bot.get_cog("Automod")
             if automod is None:
                 return
+            try:
+                conf = await automod.get_automod_cached(guild.id)
+            except Exception:
+                return
+            if not conf or not conf.get("antinuke"):
+                return
             actor = await automod.get_audit_actor(guild, action, target_id)
             if actor is None:
                 return
@@ -613,15 +670,16 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         _automod, actor = await self._context(
             channel.guild, discord.AuditLogAction.channel_create, channel.id
         )
+        payload = {"id": int(channel.id), "name": channel.name, "kind": _channel_kind(channel)}
         if actor is None:
+            # Audit log en retard pendant une rafale : sans ce rattrapage, le
+            # salon du raideur n'était jamais supprimé à la restauration.
+            self._schedule_late_record(
+                channel.guild, discord.AuditLogAction.channel_create, channel.id,
+                "channel_create", payload,
+            )
             return
-        await self._record(
-            channel.guild,
-            actor.id,
-            "channel_create",
-            channel.id,
-            {"id": int(channel.id), "name": channel.name, "kind": _channel_kind(channel)},
-        )
+        await self._record(channel.guild, actor.id, "channel_create", channel.id, payload)
 
     @commands.Cog.listener()
     async def on_guild_channel_update(
@@ -640,6 +698,10 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             after.guild, discord.AuditLogAction.channel_update, after.id
         )
         if actor is None:
+            self._schedule_late_record(
+                after.guild, discord.AuditLogAction.channel_update, after.id,
+                "channel_update", snapshot,
+            )
             return
         await self._record(after.guild, actor.id, "channel_update", after.id, snapshot)
 
@@ -699,6 +761,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
 
     @commands.Cog.listener()
     async def on_member_ban(self, guild: discord.Guild, user: discord.User):
+        await self._restaurer_si_differee(guild, user.id)
         _automod, actor = await self._context(guild, discord.AuditLogAction.ban, user.id)
         if actor is None:
             return
@@ -951,8 +1014,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         channel_map: dict[int, discord.abc.GuildChannel],
         role_map: dict[int, discord.Role],
         channel_snapshots: dict[int, dict[str, Any]],
+        depuis: int | None = None,
     ) -> dict[str, int]:
-        cutoff = int(time.time()) - DAMAGE_WINDOW_SECONDS
+        cutoff = depuis if depuis is not None else int(time.time()) - DAMAGE_WINDOW_SECONDS
         rows = await self.bot.db.fetchall(
             f"SELECT * FROM {_TABLE} "
             "WHERE guild_id = ? AND actor_id = ? AND handled = 0 AND created_at >= ? "
@@ -1136,7 +1200,10 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         except Exception:
             logger.exception("Anti-nuke V55: impossible d'envoyer le résumé de restauration.")
 
-    async def restore_burst(self, guild: discord.Guild, actor_id: int, reason: str) -> dict[str, int]:
+    async def restore_burst(
+        self, guild: discord.Guild, actor_id: int, reason: str, *, depuis: int | None = None
+    ) -> dict[str, int]:
+        """``depuis`` (epoch) : début d'un incident dont la restauration a été différée."""
         key = (guild.id, int(actor_id))
         lock = self._restore_locks[key]
         async with lock:
@@ -1162,6 +1229,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     channel_map,
                     role_map,
                     channel_snapshots,
+                    depuis=depuis,
                 )
                 for field in total:
                     total[field] += int(current.get(field, 0))
@@ -1174,7 +1242,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             for champ, valeur in filet.items():
                 total[champ] = total.get(champ, 0) + valeur
 
-            cutoff = int(time.time()) - DAMAGE_WINDOW_SECONDS
+            cutoff = depuis if depuis is not None else int(time.time()) - DAMAGE_WINDOW_SECONDS
             try:
                 row = await self.bot.db.fetchone(
                     f"SELECT COUNT(*) AS n FROM {_TABLE} "

@@ -4471,6 +4471,37 @@ class AutoMod(commands.Cog, name="Automod"):
         )
         return resultat is not None or self.incidents.get(cle) is not incident
 
+    async def _message_de_bot_raideur(self, message: discord.Message) -> bool:
+        """Un bot du serveur qui mentionne @everyone/@here avec une invitation Discord.
+
+        04/12/2026 : les messages des bots membres ne passaient par aucun filtre ;
+        le bot de raid a inondé les salons de « @everyone @here discord.gg/… ».
+        C'est la signature d'un raid : message supprimé, bot sanctionné aussitôt.
+        """
+        auteur = message.author
+        if getattr(message, "webhook_id", None) or not isinstance(auteur, discord.Member):
+            return False
+        if self.bot.user and auteur.id == self.bot.user.id:
+            return False
+        contenu = message.content or ""
+        # Seule une mention résolue par Discord compte : un « @everyone » en texte brut ne pingue personne.
+        if getattr(message, "mention_everyone", False) is not True:
+            return False
+        if not INVITE_RE.search(contenu):
+            return False
+        conf = await self.get_automod_cached(message.guild.id)
+        if not conf or not conf.get("antinuke"):
+            return False
+        if await self._bot_is_allowlisted(message.guild.id, auteur.id) or await self.is_antinuke_exempt(message.guild, auteur):
+            return False
+        try:
+            log_service.mark_purged((message.id,))
+            await message.delete()
+        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+            pass
+        await self.punish_nuker(message.guild, auteur.id, "Bot qui mentionne @everyone avec une invitation")
+        return True
+
     async def _handle_external_app_message(self, message: discord.Message) -> bool:
         invoker = self._external_app_invoker(message)
         if invoker is None:
@@ -4567,6 +4598,8 @@ class AutoMod(commands.Cog, name="Automod"):
                 except Exception:
                     logger.exception("Garde des webhooks en échec guild=%s", message.guild.id)
             try:
+                if await self._message_de_bot_raideur(message):
+                    return
                 if await self._handle_external_app_message(message):
                     return
                 if await self._handle_command_spam(message):
@@ -6505,7 +6538,12 @@ class AutoMod(commands.Cog, name="Automod"):
         # Immunité globale : aucune protection automatique (anti-bot, comptes
         # récents, join gate ou anti-raid) ne sanctionne un propriétaire ou un
         # compte — humain comme bot — doté d'un accès total au serveur.
-        if member.id == getattr(member.guild, "owner_id", None) or can_bypass_message_filters(member):
+        # 04/12/2026 : sauf un BOT. À l'arrivée, seul un bot peut déjà avoir l'accès
+        # total (son rôle intégré) : c'est exactement le bot de raid invité avec
+        # « Administrateur », qui passait l'anti-bot puis nukait le serveur.
+        if member.id == getattr(member.guild, "owner_id", None) or (
+            not member.bot and can_bypass_message_filters(member)
+        ):
             return
 
         # 07/11/2026 : mode raid. Pendant un raid confirmé, chaque arrivant suspect
@@ -6899,6 +6937,11 @@ class AutoMod(commands.Cog, name="Automod"):
                 member = None
         if not (isinstance(member, discord.Member) and getattr(member.guild_permissions, "administrator", False) is True):
             return False
+        # 04/12/2026 : l'exemption des admins vise les responsables du serveur, pas
+        # un bot qui porte « Administrateur » (raid du 04/12). Un bot n'est épargné
+        # que s'il est dans la liste des bots autorisés.
+        if getattr(member, "bot", False):
+            return await self._bot_is_allowlisted(guild.id, member.id)
         if await self.admins_soumis(guild.id):
             # 05/11/2026 : « les bypass doivent marcher aussi pour les admins » —
             # même avec « Sanctionner aussi les admins », un admin qui porte un
@@ -7001,7 +7044,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 derniers[cle] = maintenant
 
                 # 3 — Sanction.
-                await self._sanctionner_nuker(guild, actor_id, reason)
+                retire = await self._sanctionner_nuker(guild, actor_id, reason)
                 try:
                     self.nuke_tracker.reinitialiser(cle)
                 except Exception:
@@ -7012,6 +7055,18 @@ class AutoMod(commands.Cog, name="Automod"):
                 # le rollback historique ne sert qu'en son absence (les deux
                 # ensemble recréaient chaque salon deux fois, 04/11/2026).
                 restaurateur = self.bot.get_cog("AntiNukeEmergencyV55")
+                # 04/12/2026 : restaurer pendant que l'auteur est encore là (ban
+                # refusé, rôle de SentriX trop bas) relançait une bataille toutes
+                # les 20 s : il re-supprimait, SentriX recréait, et les salons
+                # finissaient en double. On attend qu'il soit banni ou expulsé.
+                # shortcut: l'attente vit en mémoire et se perd au redémarrage ; le filet empreinte V55 prend alors le relais.
+                if not retire and restaurateur is not None and guild.get_member(actor_id) is not None:
+                    restaurateur.differer_restauration(guild, actor_id)
+                    logger.warning(
+                        "Anti-nuke : restauration différée, auteur encore présent guild=%s actor=%s.",
+                        guild.id, actor_id,
+                    )
+                    return None
                 try:
                     if restaurateur is not None:
                         await restaurateur.restore_burst(guild, actor_id, reason)
@@ -7031,9 +7086,13 @@ class AutoMod(commands.Cog, name="Automod"):
             except Exception:
                 logger.exception("Journal d'incident anti-nuke impossible guild=%s.", guild.id)
 
-    async def _sanctionner_nuker(self, guild: discord.Guild, actor_id: int, reason: str):
-        """La sanction elle-même : rôles à risque retirés, ban (même absent), replis."""
+    async def _sanctionner_nuker(self, guild: discord.Guild, actor_id: int, reason: str) -> bool:
+        """La sanction elle-même : rôles à risque retirés, ban (même absent), replis.
+
+        Retourne True si l'auteur n'est plus sur le serveur (banni ou expulsé).
+        """
         member = guild.get_member(actor_id)
+        retire = False
         action_taken = "aucune action possible (permissions insuffisantes)"
         # L'échec se décide sur ce qui s'est passé, pas sur le libellé : un ban
         # par identifiant refusé laissait « aucune action possible » et la carte
@@ -7057,11 +7116,13 @@ class AutoMod(commands.Cog, name="Automod"):
                 await guild.ban(discord.Object(id=actor_id), reason=f"AutoMod anti-nuke : {reason}", delete_message_seconds=3600)
                 action_taken = "banni du serveur"
                 echec = False
+                retire = True
             except discord.HTTPException:
                 try:
                     await member.kick(reason=f"AutoMod anti-nuke : {reason}")
                     action_taken = "expulsé du serveur (le bot n'a pas pu le bannir)"
                     echec = False
+                    retire = True
                 except discord.HTTPException:
                     # 07/11/2026 : plutôt qu'un échec, la solution de repli : SentriX
                     # supprime lui-même ses messages pendant 24 h et prévient le propriétaire.
@@ -7082,6 +7143,7 @@ class AutoMod(commands.Cog, name="Automod"):
                                 delete_message_seconds=3600)
                 action_taken = "banni par identifiant (déjà parti du serveur)"
                 echec = False
+                retire = True
             except (discord.Forbidden, discord.HTTPException):
                 logger.warning("Anti-nuke : ban par identifiant impossible guild=%s actor=%s.", guild.id, actor_id)
         regle = f"Plus de {NUKE_ACTION_THRESHOLD - 1} actions destructrices en peu de temps"
@@ -7095,11 +7157,19 @@ class AutoMod(commands.Cog, name="Automod"):
         vue = carte_securite_mp(
             "Anti-nuke déclenché",
             {
-                "Statut": "Échec — sanction impossible" if echec else "Serveur protégé",
+                "Statut": (
+                    "Serveur protégé" if retire
+                    else "Échec — sanction impossible" if echec
+                    else "Auteur encore sur le serveur"
+                ),
                 "Compte": f"<@{actor_id}> · `{actor_id}`",
                 "Règle": regle,
                 "Motif": reason,
                 "Action": f"Auteur {action_taken}",
+                **({} if retire else {
+                    "À faire": "Placez le rôle de SentriX tout en haut de la liste des rôles, "
+                               "puis bannissez ce compte : SentriX restaurera alors le serveur.",
+                }),
                 "Date": f"<t:{maintenant}:F> · <t:{maintenant}:R>",
             },
             serveur=getattr(guild, "name", ""),
@@ -7111,6 +7181,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 await _mp_vue(owner, vue)
         except (discord.Forbidden, discord.HTTPException, AttributeError):
             pass
+        return retire
 
     async def _handle_security_actor(
         self,

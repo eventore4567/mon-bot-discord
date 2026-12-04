@@ -65,7 +65,7 @@ header.top{border-bottom:1px solid var(--trait)}
 .btn:hover{border-color:var(--brume)}
 .btn.primary:hover{filter:brightness(1.1)}
 .btn:focus-visible,.nav-links a:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--phare);outline-offset:3px}
-.auth-notice{width:min(1120px,calc(100% - 40px));margin:14px auto 0;padding:10px 14px;border:1px solid var(--trait);border-left:3px solid var(--phare);border-radius:8px;background:var(--coque);font-size:14px}
+.auth-notice{width:min(1120px,calc(100% - 40px));margin:14px auto 0;padding:10px 14px;border:1px solid var(--trait);border-radius:8px;background:var(--coque);font-size:14px}
 .hero{display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;padding:84px 0 76px}
 h1,h2,h3{font-family:var(--titre);font-weight:700;letter-spacing:-.025em;line-height:1.05;margin:0}
 h1{font-size:clamp(40px,5vw,64px)}
@@ -78,18 +78,15 @@ h3{font-size:20px;letter-spacing:-.01em}
 /* Journal de garde : ce que SentriX fait pendant un raid, minute par minute. */
 .garde{background:var(--coque);border:1px solid var(--trait);border-radius:16px;overflow:hidden}
 .garde-tete{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--trait);font:650 14px/1 var(--titre)}
-.garde-tete .feu{width:10px;height:10px;border-radius:50%;background:var(--vert);box-shadow:0 0 0 4px rgba(76,195,138,.18)}
 .garde-tete span:last-child{margin-left:auto;color:var(--brume);font:500 13px/1 var(--mono)}
 .garde ol{list-style:none;margin:0;padding:6px 0}
-.garde li{display:grid;grid-template-columns:72px 1fr;gap:14px;padding:12px 18px;border-left:3px solid transparent}
+.garde li{display:grid;grid-template-columns:72px 1fr;gap:14px;padding:12px 18px}
 .garde li+li{border-top:1px solid var(--trait)}
 .garde time{color:var(--brume);font:500 13px/1.5 var(--mono);font-variant-numeric:tabular-nums}
 .garde b{display:block;font-weight:650}
 .garde small{color:var(--brume);font-size:14px}
-.garde li.alerte{border-left-color:var(--rouge)}
-.garde li.action{border-left-color:var(--phare-texte)}
-.garde li.calme{border-left-color:var(--vert)}
-/* Conversation Discord : le vrai rendu de SentriX. */
+.garde li.alerte b{color:var(--rouge)}
+/* Conversation Discord : rendu d'une réponse de SentriX. */
 .chat{background:var(--discord);color:var(--discord-text);border-radius:12px;padding:18px 18px 20px;font-size:15px;line-height:1.45}
 .msg{display:grid;grid-template-columns:40px 1fr;gap:12px}
 .msg+.msg{margin-top:16px}
@@ -98,13 +95,11 @@ h3{font-size:20px;letter-spacing:-.01em}
 .avatar.bot{background:#1a2437;overflow:hidden}
 .avatar.bot img{width:100%;height:100%}
 .who{font-weight:600;color:#f2f3f5}
-.who .tag{display:inline-block;margin-left:6px;padding:0 5px;border-radius:4px;background:#5865f2;color:#fff;font-size:11px;font-weight:700;vertical-align:2px}
 .who time{margin-left:8px;color:var(--discord-muted);font-size:12px;font-weight:400}
 .slash{color:var(--discord-muted);font-size:13px}
 .slash b{color:#c9cdfb;font-weight:600}
 .mention{background:rgba(88,101,242,.3);color:#c9cdfb;border-radius:3px;padding:0 2px}
-.card{margin-top:6px;background:var(--discord2);border-radius:8px;border-left:4px solid var(--rouge);padding:12px 14px}
-.card.blue{border-left-color:#5865f2}
+.card{margin-top:6px;background:var(--discord2);border-radius:8px;padding:12px 14px}
 .card h4{margin:0 0 4px;font:600 16px/1.3 ui-sans-serif,system-ui,sans-serif;color:#f2f3f5}
 .card p{margin:4px 0;color:var(--discord-text)}
 .card small{color:var(--discord-muted)}
@@ -117,13 +112,12 @@ section.block{padding:80px 0;border-top:1px solid var(--trait)}
 .commands div+div{border-top:1px solid var(--trait)}
 .commands code{font-size:15px;color:var(--phare-texte)}
 .commands p{margin:0;color:var(--doux)}
-.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:40px;margin-top:40px}
-.facts>div{border-top:2px solid var(--phare-texte);padding-top:18px}
-.facts p{color:var(--doux);margin:10px 0 0}
+.facts{margin-top:36px;border-bottom:1px solid var(--trait)}
+.facts>div{display:grid;grid-template-columns:minmax(230px,.8fr) 1.2fr;gap:24px;padding:22px 0;border-top:1px solid var(--trait)}
+.facts p{color:var(--doux);margin:0}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:start;margin-top:48px}
 .list{margin:0;padding:0;list-style:none}
-.list li{padding:13px 0 13px 22px;border-bottom:1px solid var(--trait);position:relative}
-.list li::before{content:"";position:absolute;left:2px;top:22px;width:8px;height:8px;border-radius:2px;background:var(--phare-texte)}
+.list li{padding:13px 0;border-bottom:1px solid var(--trait)}
 .list li:first-child{border-top:1px solid var(--trait)}
 details{border-bottom:1px solid var(--trait);padding:18px 0}
 details:first-of-type{border-top:1px solid var(--trait);margin-top:32px}
@@ -133,7 +127,6 @@ summary::after{content:"+";float:right;color:var(--phare-texte);font-weight:400}
 details[open] summary::after{content:"–"}
 details p{color:var(--doux);margin:12px 0 0;max-width:46em}
 .final{padding:88px 0;border-top:1px solid var(--trait)}
-.final .wrap{border:1px solid var(--trait);border-radius:18px;padding:48px;background:var(--coque)}
 .final p{color:var(--doux);margin:14px 0 26px;max-width:36em}
 footer{border-top:1px solid var(--trait);padding:28px 0 40px;color:var(--brume);font-size:14px}
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px 24px;justify-content:space-between}
@@ -141,7 +134,7 @@ footer nav{display:flex;flex-wrap:wrap;gap:8px 20px}
 footer a{text-decoration:none}
 footer a:hover{color:var(--texte)}
 @media(max-width:1180px){.hero{gap:40px}}
-@media(max-width:900px){.hero,.split{grid-template-columns:1fr}.facts{grid-template-columns:1fr;gap:28px}.hero{padding:52px 0}}
+@media(max-width:900px){.hero,.split{grid-template-columns:1fr}.facts>div{grid-template-columns:1fr;gap:8px}.hero{padding:52px 0}}
 @media(max-width:720px){
   .nav-links{display:none;position:absolute;left:0;right:0;top:68px;flex-direction:column;gap:0;background:var(--nuit);border-bottom:1px solid var(--trait);padding:6px 20px 14px;z-index:5}
   .nav-links.open{display:flex}
@@ -151,7 +144,6 @@ footer a:hover{color:var(--texte)}
   .nav .btn{display:none}
   .commands div{grid-template-columns:1fr;gap:6px}
   section.block{padding:60px 0}
-  .final .wrap{padding:28px 22px}
 }
 @media(max-width:430px){.wrap{width:calc(100% - 32px)}.lead{font-size:17px}.actions .btn{flex:1 1 100%}.garde li{grid-template-columns:1fr;gap:2px}}
 @media(max-width:380px){h1{font-size:36px}.chat{padding:14px}}
@@ -180,7 +172,7 @@ footer a:hover{color:var(--texte)}
 <div class="wrap hero">
   <div>
     <h1>Le bot qui garde votre serveur Discord en ordre.</h1>
-    <p class="lead">SentriX modère, bloque les raids et les nukes, gère les tickets, les logs, la musique et l'économie. Tout se règle avec <code>/setup</code> ou depuis le dashboard. C'est gratuit.</p>
+    <p class="lead">SentriX modère, bloque les raids et les nukes, gère les tickets, les logs, la musique et l'économie, gratuitement. Tout se règle avec <code>/setup</code> ou depuis le dashboard.</p>
     <div class="actions">
       <a class="btn primary" href="__INVITE__" target="_blank" rel="noopener">Ajouter à Discord</a>
       <a class="btn" href="/app" data-dashboard-entry>Ouvrir le dashboard</a>
@@ -188,12 +180,12 @@ footer a:hover{color:var(--texte)}
     <p class="proof">Actif sur <strong id="publicGuilds">—</strong> serveurs, pour <strong id="publicMembers">—</strong> membres.</p>
   </div>
   <section class="garde" aria-label="Journal de garde : SentriX pendant un raid">
-    <div class="garde-tete"><span class="feu" aria-hidden="true"></span><span>Journal de garde</span><span>#général</span></div>
+    <div class="garde-tete"><span>Journal de garde</span><span>#général</span></div>
     <ol>
-      <li class="alerte"><time>16:22:04</time><div><b>Raid détecté</b><small>8 comptes arrivés en 10 secondes</small></div></li>
+      <li class="alerte"><time>16:22:04</time><div><b>Arrivées en rafale détectées</b><small>Plusieurs comptes rejoignent en quelques secondes</small></div></li>
       <li class="action"><time>16:22:04</time><div><b>Mode raid activé</b><small>Les nouveaux venus sont exclus automatiquement</small></div></li>
-      <li class="action"><time>16:22:05</time><div><b>12 messages de spam supprimés</b><small>Liens d'invitation et mentions en masse</small></div></li>
-      <li class="action"><time>16:22:06</time><div><b>8 comptes exclus</b><small>Un dossier par compte dans vos logs</small></div></li>
+      <li class="action"><time>16:22:05</time><div><b>Messages de spam supprimés</b><small>Liens d'invitation et mentions en masse</small></div></li>
+      <li class="action"><time>16:22:06</time><div><b>Comptes du raid exclus</b><small>Un dossier par compte dans vos logs</small></div></li>
       <li class="calme"><time>16:32:06</time><div><b>Retour au calme</b><small>Mode raid désactivé après 10 minutes sans arrivée suspecte</small></div></li>
     </ol>
   </section>
@@ -216,11 +208,11 @@ footer a:hover{color:var(--texte)}
 
 <section class="block" id="securite">
   <div class="wrap">
-    <h2>Pensé pour les vraies attaques.</h2>
+    <h2>Ce que fait SentriX quand votre serveur est attaqué.</h2>
     <div class="facts">
       <div><h3>Anti-spam</h3><p>Les rafales sont comptées à l'heure d'envoi : même un compte qui lag est sanctionné, dès la première fois. Majuscules, pings répétés et liens d'invitation aussi.</p></div>
       <div><h3>Anti-nuke</h3><p>Un compte qui supprime des salons ou des rôles en masse est sanctionné, puis tout est recréé : noms, catégories, positions et permissions.</p></div>
-      <div><h3>Logs lisibles</h3><p>Qui, quoi, où, avec la bonne mention. Les messages supprimés, les rôles déplacés, les arrivées et les départs.</p></div>
+      <div><h3>Des logs qui disent qui a fait quoi</h3><p>Qui, quoi, où, avec la bonne mention. Les messages supprimés, les rôles déplacés, les arrivées et les départs.</p></div>
     </div>
     <div class="split">
       <div class="chat" aria-label="Exemple de modération dans Discord">
@@ -232,11 +224,11 @@ footer a:hover{color:var(--texte)}
         </div>
         <div class="msg">
           <div class="avatar bot" aria-hidden="true"><img src="/sentrix-avatar.png?v=55" alt=""></div>
-          <div><div class="who">SentriX<span class="tag">APP</span><time>aujourd'hui à 16:22</time></div>
+          <div><div class="who">SentriX<time>aujourd'hui à 16:22</time></div>
             <div class="card"><h4>Bannissement effectué</h4>
               <p>raider · <span class="mention">@raider</span></p><hr>
               <p><b>Motif</b><br>spam de liens</p>
-              <small>Par tomioka · Dossier #42 · visible par vous seul</small></div></div>
+              <small>Par tomioka, dossier enregistré dans vos logs, visible par vous seul</small></div></div>
         </div>
       </div>
       <ul class="list">
@@ -267,8 +259,8 @@ footer a:hover{color:var(--texte)}
 
 <section class="block" id="faq">
   <div class="wrap">
-    <h2>Questions fréquentes.</h2>
-    <details><summary>C'est vraiment gratuit ?</summary><p>Oui. La modération, la sécurité, les logs, les tickets, la musique et l'économie sont gratuits. La page <a href="/premium">Premium</a> détaille les options en plus.</p></details>
+    <h2>Ce que l'on nous demande souvent.</h2>
+    <details><summary>Est-ce que SentriX est gratuit ?</summary><p>Oui. La modération, la sécurité, les logs, les tickets, la musique et l'économie sont gratuits. La page <a href="/premium">Premium</a> détaille les options en plus.</p></details>
     <details><summary>De quelles permissions SentriX a-t-il besoin ?</summary><p>Celles des modules que vous activez. Pour sanctionner, son rôle doit être placé au-dessus des membres concernés.</p></details>
     <details><summary>Le bot parle-t-il français ?</summary><p>Oui, par défaut. Un administrateur peut passer le serveur en anglais : les messages et l'IA suivent.</p></details>
     <details><summary>Que faites-vous de nos données ?</summary><p>SentriX garde ce qu'il faut pour fonctionner (réglages, sanctions, logs). Tout est expliqué dans la <a href="/privacy">politique de confidentialité</a>.</p></details>

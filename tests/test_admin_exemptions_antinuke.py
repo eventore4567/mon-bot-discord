@@ -104,9 +104,15 @@ def test_un_moderateur_sans_administrateur_reste_surveille():
     assert _exempt(cog, guild, moderateur) is False
 
 
-def test_un_bot_administrateur_n_est_pas_sanctionne_par_defaut():
+def test_un_bot_administrateur_n_est_exempte_que_s_il_est_autorise():
+    # 04/12/2026 : raid réel. Le bot de raid, invité avec « Administrateur »,
+    # profitait de l'exemption des admins. Elle vise les responsables humains :
+    # un bot admin n'est épargné que s'il est dans la liste des bots autorisés.
     robot = _membre(53, administrateur=True, bot=True)
     cog, guild = _contexte(robot)
+    cog._bot_is_allowlisted = AsyncMock(return_value=False)
+    assert _exempt(cog, guild, robot) is False
+    cog._bot_is_allowlisted = AsyncMock(return_value=True)
     assert _exempt(cog, guild, robot) is True
 
 

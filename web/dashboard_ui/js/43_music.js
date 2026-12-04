@@ -79,7 +79,7 @@ async function renderMusicPlayer(data) {
         <button class="btn danger" type="button" id="musicLeave" ${data.connected ? '' : 'disabled'}>Quitter le vocal</button>
       </div>`, 'full')}
 
-    ${card('Lancer une musique', 'YouTube, YouTube Music, Spotify, Deezer, SoundCloud, lien audio ou simple recherche.', `
+    ${card('Lancer une musique', 'YouTube, YouTube Music, Spotify, Deezer, SoundCloud, lien audio ou recherche par titre.', `
       <div class="fields"><div class="field full"><label for="musicQuery">Titre, artiste ou lien</label>
         <input id="musicQuery" type="text" maxlength="1000" placeholder="Ex. Faded Alan Walker ou https://…">
       </div></div>

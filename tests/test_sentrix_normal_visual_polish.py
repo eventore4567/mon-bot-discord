@@ -31,7 +31,8 @@ def test_public_site_preserves_real_actions_and_has_polished_copy():
     html = page()
     # 04/11/2026 : texte simple et concret (refonte éditoriale de l'accueil).
     assert "Le bot qui garde votre serveur Discord en ordre." in html
-    assert "Questions fréquentes." in html
+    # 03/12/2026 : titre reformulé (plus de phrase de deux mots), voir web/public_home_v3.py.
+    assert "Ce que l'on nous demande souvent." in html
     assert 'href="/app" data-dashboard-entry' in html
     assert 'href="__INVITE__"' not in html
     assert 'href="/docs"' in html
@@ -46,7 +47,8 @@ def test_public_site_aligns_cards_and_mobile_typography():
     # (colonne des commandes à 230px, questions dans la police des titres).
     for required in (
         ".commands div{display:grid;grid-template-columns:minmax(230px,.8fr) 1.2fr",
-        ".facts{display:grid;grid-template-columns:repeat(3,1fr)",
+        # 03/12/2026 : plus de rangée de trois blocs, les faits sont des lignes.
+        ".facts>div{display:grid;grid-template-columns:minmax(230px,.8fr) 1.2fr",
         "summary{cursor:pointer;font:650 18px/1.4 var(--titre)",
         "@media(max-width:720px)",
         "@media(max-width:430px)",
