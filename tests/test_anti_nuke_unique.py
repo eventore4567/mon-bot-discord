@@ -43,7 +43,9 @@ def _cog(*, exempte=False, exempte_erreur=False, v55=True, rollback=True, membre
         cog.is_antinuke_exempt = AsyncMock(return_value=exempte)
     cog._sanctionner_nuker = AsyncMock()
     cog.nuke_tracker = MagicMock()
-    guild = SimpleNamespace(id=1, get_member=lambda uid: (SimpleNamespace(id=uid) if membre else None))
+    # webhooks : depuis le 04/12/2026, la sanction supprime aussi les webhooks du raideur.
+    guild = SimpleNamespace(id=1, get_member=lambda uid: (SimpleNamespace(id=uid) if membre else None),
+                            webhooks=AsyncMock(return_value=[]))
     return cog, guild, restaurateur, ancien
 
 

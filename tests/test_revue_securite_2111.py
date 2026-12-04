@@ -244,13 +244,21 @@ async def test_une_seconde_restauration_ne_duplique_pas():
     Chaque ``restore_burst`` recrée ses dictionnaires de correspondance et
     relit la même empreinte, où les anciens IDs sont toujours cités. Sans les
     oublier, le second passage recréait tout une deuxième fois.
+
+    04/12/2026 : on n'oublie plus, on remplace les anciens IDs par les nouveaux
+    (``remplacer_ids``, en fin de ``restore_burst``) : sinon un second raid ne
+    retrouvait plus les salons recréés. Le second passage voit alors les objets
+    recréés présents sous leur nouvel ID.
     """
     db = _DbEmp(_empreinte(roles=[10], salons=[(20, "text")]))
     cog = _cog(db)
+    cog._restore_role.side_effect = lambda g, s, m: SimpleNamespace(id=s["id"] + 1000)
+    cog._restore_deleted_channel.side_effect = lambda g, s, cm, rm: SimpleNamespace(id=s["id"] + 1000)
     premier = await cog._restaurer_depuis_empreinte(_guild(), {}, {}, {})
     assert premier["roles_restored"] == 1 and premier["channels_restored"] == 1
+    await emp.remplacer_ids(db, 1, {10: 1010, 20: 1020})
 
-    second = await cog._restaurer_depuis_empreinte(_guild(), {}, {}, {})
+    second = await cog._restaurer_depuis_empreinte(_guild(roles=[1010], salons=[1020]), {}, {}, {})
     assert second == {"roles_restored": 0, "channels_restored": 0, "failed": 0}
 
 
