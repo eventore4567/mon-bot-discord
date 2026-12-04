@@ -4484,7 +4484,8 @@ class AutoMod(commands.Cog, name="Automod"):
         if self.bot.user and auteur.id == self.bot.user.id:
             return False
         contenu = message.content or ""
-        if not (getattr(message, "mention_everyone", False) or "@everyone" in contenu or "@here" in contenu):
+        # Seule une mention résolue par Discord compte : un « @everyone » en texte brut ne pingue personne.
+        if getattr(message, "mention_everyone", False) is not True:
             return False
         if not INVITE_RE.search(contenu):
             return False
@@ -7058,7 +7059,8 @@ class AutoMod(commands.Cog, name="Automod"):
                 # refusé, rôle de SentriX trop bas) relançait une bataille toutes
                 # les 20 s : il re-supprimait, SentriX recréait, et les salons
                 # finissaient en double. On attend qu'il soit banni ou expulsé.
-                if not retire and restaurateur is not None:
+                # shortcut: l'attente vit en mémoire et se perd au redémarrage ; le filet empreinte V55 prend alors le relais.
+                if not retire and restaurateur is not None and guild.get_member(actor_id) is not None:
                     restaurateur.differer_restauration(guild.id, actor_id)
                     logger.warning(
                         "Anti-nuke : restauration différée, auteur encore présent guild=%s actor=%s.",

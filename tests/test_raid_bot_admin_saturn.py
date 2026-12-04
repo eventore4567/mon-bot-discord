@@ -111,3 +111,34 @@ def test_pas_de_restauration_tant_que_l_auteur_est_present_puis_apres_son_ban():
     asyncio.run(restaurateur.on_member_ban(guild, SimpleNamespace(id=RAIDER)))
     asyncio.run(restaurateur.on_member_remove(SimpleNamespace(guild=guild, id=RAIDER)))
     restaurateur.restore_burst.assert_awaited_once()
+
+
+def test_everyone_en_texte_brut_sans_vraie_mention_n_est_pas_sanctionne():
+    guild = _guild()
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    message = SimpleNamespace(
+        id=5, guild=guild, author=_bot_admin(guild), webhook_id=None, mention_everyone=False,
+        content="`@everyone` https://discord.gg/abc", delete=AsyncMock(),
+    )
+    assert asyncio.run(cog._message_de_bot_raideur(message)) is False
+    cog.punish_nuker.assert_not_awaited()
+
+
+def test_auteur_deja_parti_restauration_immediate():
+    guild = _guild()
+    guild.get_member = Mock(return_value=None)
+    cog = _cog()
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    cog._sanctionner_nuker = AsyncMock(return_value=False)
+    restaurateur = AntiNukeEmergencyV55(SimpleNamespace())
+    restaurateur.restore_burst = AsyncMock()
+    cog.bot.get_cog = lambda nom: restaurateur if nom == "AntiNukeEmergencyV55" else None
+    import cogs.security_v2_runtime as sv2
+
+    ancien, sv2._write_incident = sv2._write_incident, AsyncMock()
+    try:
+        asyncio.run(cog.punish_nuker(guild, RAIDER, "Création massive de salons"))
+    finally:
+        sv2._write_incident = ancien
+    restaurateur.restore_burst.assert_awaited_once()
