@@ -851,6 +851,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         role_map: dict[int, discord.Role],
     ) -> discord.Role | None:
         old_id = int(snapshot.get("id") or 0)
+        # Déjà recréé par une passe précédente du même incident (Codex, PR 754).
+        if old_id in role_map:
+            return role_map[old_id]
         existing = guild.get_role(old_id)
         if existing is not None:
             role_map[old_id] = existing
@@ -1054,6 +1057,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         role_map: dict[int, discord.Role],
         channel_snapshots: dict[int, dict[str, Any]],
         depuis: int | None = None,
+        etats_initiaux: dict[tuple[str, int], dict[str, Any]] | None = None,
     ) -> dict[str, int]:
         cutoff = depuis if depuis is not None else int(time.time()) - DAMAGE_WINDOW_SECONDS
         rows = await self.bot.db.fetchall(
@@ -1086,6 +1090,18 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 old_id = int(row["target_id"] or payload.get("id") or 0)
                 if old_id:
                     channel_snapshots[old_id] = payload
+
+        # L'état d'AVANT le raid gagne pour chaque salon/rôle modifié, même si
+        # ses modifications arrivent en plusieurs passes (Codex, PR 754) : sinon
+        # un rattrapage « Raid 1 → Raid 2 » remettait « Raid 1 ».
+        if etats_initiaux is not None:
+            for row, payload in sorted(parsed, key=lambda item: int(item[0]["id"])):
+                if row["action_type"] in ("channel_update", "role_update") and row["target_id"]:
+                    etats_initiaux.setdefault((row["action_type"], int(row["target_id"])), payload)
+            parsed = [
+                (row, etats_initiaux.get((row["action_type"], int(row["target_id"] or 0)), payload))
+                for row, payload in parsed
+            ]
 
         handled_ids: set[int] = set()
 
@@ -1270,8 +1286,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             # passe précédente avait déjà restauré (Codex, PR 754).
             carte = self._cartes_incident.get(guild.id)
             if carte is None or time.monotonic() - carte[0] > _CARTE_INCIDENT_S:
-                carte = (time.monotonic(), {}, {}, {})
-            debut_incident, channel_map, role_map, channel_snapshots = carte
+                carte = (time.monotonic(), {}, {}, {}, {})
+            debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux = carte
             # Un objet recréé puis supprimé depuis ne doit plus masquer l'ancien ID
             # au filet : sinon il ne serait jamais recréé.
             for ancien, objet in list(channel_map.items()):
@@ -1291,6 +1307,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     role_map,
                     channel_snapshots,
                     depuis=depuis,
+                    etats_initiaux=etats_initiaux,
                 )
                 for field in total:
                     total[field] += int(current.get(field, 0))
@@ -1318,7 +1335,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             await self._send_summary(guild, int(actor_id), reason, total)
             self._restaures_recemment[(int(guild.id), int(actor_id))] = time.monotonic()
             # Début d'incident conservé : la carte expire vraiment 10 min après.
-            self._cartes_incident[guild.id] = (debut_incident, channel_map, role_map, channel_snapshots)
+            self._cartes_incident[guild.id] = (
+                debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux
+            )
             return total
 
 

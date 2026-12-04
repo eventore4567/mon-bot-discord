@@ -398,7 +398,7 @@ def test_fenetre_figee_avant_d_attendre_le_verrou():
     r._restaurer_depuis_empreinte = AsyncMock(return_value={})
     vus = []
 
-    async def rollback(*_a, depuis=None):
+    async def rollback(*_a, depuis=None, **_k):
         vus.append(depuis)
         return {}
 
@@ -465,3 +465,52 @@ def test_identite_non_remise_pour_un_autre_auteur():
 
     asyncio.run(scenario())
     apres.edit.assert_not_awaited()
+
+
+def test_role_deja_recree_n_est_pas_recree_une_seconde_fois():
+    guild = _guild()
+    guild.get_role = lambda _id: None
+    guild.create_role = AsyncMock()
+    r = _restaurateur_vide()
+    deja = SimpleNamespace(id=900)
+    role_map = {77: deja}
+    resultat = asyncio.run(r._restore_role(guild, {"id": 77, "name": "Modo"}, role_map))
+    assert resultat is deja
+    guild.create_role.assert_not_awaited()
+
+
+def test_rattrapage_remet_l_etat_d_avant_le_raid_pas_l_intermediaire():
+    """« Original → Raid 1 » traité en 1re passe, « Raid 1 → Raid 2 » en rattrapage."""
+    import json as _json
+
+    guild = _guild()
+    r = _restaurateur_vide()
+    lignes = {
+        1: [{"id": 1, "action_type": "channel_update", "target_id": 55,
+             "payload_json": _json.dumps({"id": 55, "name": "général"})}],
+        2: [{"id": 2, "action_type": "channel_update", "target_id": 55,
+             "payload_json": _json.dumps({"id": 55, "name": "raid-1"})}],
+    }
+    passe = {"n": 0}
+
+    async def fetchall(sql, params):
+        passe["n"] += 1
+        return lignes.get(passe["n"], [])
+
+    r.bot.db.fetchall = fetchall
+    r.bot.db.execute = AsyncMock()
+    remis = []
+
+    async def restaurer_etat(_g, payload, *_a):
+        remis.append(payload["name"])
+        return True
+
+    r._restore_channel_state = restaurer_etat
+    etats = {}
+
+    async def scenario():
+        await r._rollback_once(guild, RAIDER, {}, {}, {}, etats_initiaux=etats)
+        await r._rollback_once(guild, RAIDER, {}, {}, {}, etats_initiaux=etats)
+
+    asyncio.run(scenario())
+    assert remis == ["général", "général"]
