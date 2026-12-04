@@ -306,3 +306,26 @@ def test_deux_bots_sanctionnes_ensemble_restaurations_l_une_apres_l_autre():
     finally:
         v55.RESTORE_DRAIN_DELAYS = ancien
     assert en_cours["max"] == 1
+
+
+def test_renommage_livre_apres_la_restauration_est_rattrape():
+    """Test réel 04/12/2026 20:31 : bot banni et restauré en 5 s, puis Discord
+    livrait encore ses renommages « nuked by saturn », jamais annulés."""
+    import time as _time
+
+    guild = _guild()
+    restaurateur = AntiNukeEmergencyV55(SimpleNamespace(db=SimpleNamespace(execute=AsyncMock())))
+    restaurateur._RATTRAPAGE_DELAI_S = 0.01
+    restaurateur.restore_burst = AsyncMock()
+
+    async def scenario():
+        # Hors fenêtre : rien.
+        await restaurateur._record(guild, 999, "channel_update", 1, {})
+        restaurateur._restaures_recemment[(guild.id, RAIDER)] = _time.monotonic()
+        for salon in (1, 2, 3):  # trois renommages en retard : un seul rattrapage
+            await restaurateur._record(guild, RAIDER, "channel_update", salon, {})
+        await asyncio.sleep(0.05)
+
+    asyncio.run(scenario())
+    restaurateur.restore_burst.assert_awaited_once()
+    assert restaurateur.restore_burst.await_args.args[1] == RAIDER

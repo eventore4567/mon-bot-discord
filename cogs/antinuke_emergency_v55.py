@@ -350,6 +350,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         #: n'a pu ni le bannir ni l'expulser (04/12/2026).
         #: Valeur : début de l'incident (epoch), pour retrouver tous ses dégâts.
         self._restaurations_differees: dict[tuple[int, int], int] = {}
+        #: Fin de la dernière restauration par (serveur, auteur), et rattrapages en attente.
+        self._restaures_recemment: dict[tuple[int, int], float] = {}
+        self._rattrapages_prevus: set[tuple[int, int]] = set()
 
     _ATTENTE_DEPART_S = 5.0
 
@@ -614,6 +617,39 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             )
         except Exception:
             logger.exception("Anti-nuke V55: impossible d'enregistrer un dégât sur %s.", guild.id)
+            return
+        self._rattraper_si_deja_restaure(guild, int(actor_id))
+
+    _RATTRAPAGE_FENETRE_S = 300.0
+    _RATTRAPAGE_DELAI_S = 3.0
+
+    def _rattraper_si_deja_restaure(self, guild: discord.Guild, actor_id: int) -> None:
+        """Dégâts livrés APRÈS la restauration (audit log en retard, 429) :
+        04/12/2026, des salons renommés « nuked by » restaient, car le bot avait
+        été banni et restauré avant que Discord livre ses derniers renommages."""
+        cle = (int(guild.id), actor_id)
+        fin = self._restaures_recemment.get(cle)
+        if fin is None or time.monotonic() - fin > self._RATTRAPAGE_FENETRE_S:
+            return
+        if cle in self._rattrapages_prevus:
+            return
+        self._rattrapages_prevus.add(cle)
+
+        async def rattrapage():
+            try:
+                await asyncio.sleep(self._RATTRAPAGE_DELAI_S)
+                self._rattrapages_prevus.discard(cle)
+                await self.restore_burst(
+                    guild, actor_id, "Rattrapage : dégâts arrivés après la restauration",
+                    depuis=int(time.time()) - int(self._RATTRAPAGE_FENETRE_S) - DAMAGE_WINDOW_SECONDS,
+                )
+            except Exception:
+                self._rattrapages_prevus.discard(cle)
+                logger.exception("Rattrapage anti-nuke incomplet guild=%s actor=%s.", guild.id, actor_id)
+
+        tache = asyncio.create_task(rattrapage(), name=f"sentrix-v55-rattrapage-{guild.id}")
+        self._late_tasks.add(tache)
+        tache.add_done_callback(self._late_tasks.discard)
 
     def _schedule_late_record(
         self,
@@ -1258,6 +1294,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 logger.warning("Étape non critique ignorée dans restore_burst", exc_info=True)
 
             await self._send_summary(guild, int(actor_id), reason, total)
+            self._restaures_recemment[(int(guild.id), int(actor_id))] = time.monotonic()
             return total
 
 
