@@ -28,13 +28,22 @@ def _cog(actor_id=77, antinuke=1):
         return compteur["n"] >= 3
 
     cog.record_nuke_action = record
-    cog.punish_nuker = AsyncMock()
+
+    # 04/12/2026 : la remise du nom (et de l'icône, de la bannière) se fait
+    # maintenant DANS punish_nuker, juste après la sanction, pour couvrir un
+    # raid déclenché par autre chose qu'un renommage. La fausse sanction fait
+    # donc ce que fait la vraie à cette étape.
+    async def punir(guild, actor_id, reason):
+        await cog._restaurer_identite_serveur(guild, actor_id)
+
+    cog.punish_nuker = AsyncMock(side_effect=punir)
     return cog
 
 
 def _serveur(nom):
+    # get_member : l'auteur est encore sur le serveur (pas encore sanctionné).
     return SimpleNamespace(id=1, name=nom, icon=None, banner=None, splash=None, description=None,
-                           edit=AsyncMock())
+                           edit=AsyncMock(), get_member=lambda _id: object())
 
 
 def test_trois_renommages_rapides_sanctionnent_et_remettent_le_nom_d_origine():

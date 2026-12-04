@@ -6846,19 +6846,46 @@ class AutoMod(commands.Cog, name="Automod"):
         if await self.is_antinuke_exempt(after, actor):
             await self._noter_action_destructrice_admin(after, actor)
             return
-        noms = self.__dict__.setdefault("_noms_serveur_avant_rafale", {})
-        if "name" in modifies and getattr(before, "name", None):
-            noms.setdefault((after.id, actor.id), before.name)
+        # Identité d'AVANT la première modification de cet auteur, remise dès
+        # qu'il est sanctionné (punish_nuker), quelle que soit l'action qui a
+        # déclenché la sanction (04/12/2026 : le nom n'était remis que si le
+        # renommage était lui-même la 3e action ; l'icône jamais).
+        avant = self.__dict__.setdefault("_identite_avant_rafale", {}).setdefault(
+            (after.id, actor.id), {}
+        )
+        for champ in ("name", "icon", "banner"):
+            if champ in modifies:
+                avant.setdefault(champ, getattr(before, champ, None))
+        if after.get_member(actor.id) is None:
+            # Événement arrivé après le ban de l'auteur (rafale) : on remet tout de suite.
+            await self._restaurer_identite_serveur(after, actor.id)
+            return
         if not await self.record_nuke_action(after, actor.id):
             return
         await self.punish_nuker(after, actor.id, "Modifications répétées du serveur (nom, icône, bannière)")
-        # Remet le nom d'AVANT la rafale : c'est la trace la plus visible d'un nuke.
-        nom_origine = noms.pop((after.id, actor.id), None)
-        if nom_origine and nom_origine != after.name:
+
+    async def _restaurer_identite_serveur(self, guild: discord.Guild, actor_id: int) -> None:
+        avant = self.__dict__.get("_identite_avant_rafale", {}).pop((guild.id, actor_id), None)
+        if not avant:
+            return
+        modifs: dict = {}
+        if avant.get("name") and avant["name"] != guild.name:
+            modifs["name"] = avant["name"]
+        for champ in ("icon", "banner"):
+            if champ not in avant:
+                continue
+            ancien = avant[champ]
             try:
-                await after.edit(name=nom_origine, reason="SentriX anti-nuke : nom du serveur restauré")
-            except (discord.Forbidden, discord.HTTPException, TypeError):
-                logger.warning("Anti-nuke : nom du serveur non restauré guild=%s", after.id, exc_info=True)
+                # None = le serveur n'en avait pas : on retire celle du raideur.
+                modifs[champ] = await ancien.read() if ancien is not None else None
+            except (discord.HTTPException, discord.NotFound, ValueError):
+                logger.warning("Anti-nuke : ancienne %s introuvable guild=%s", champ, guild.id)
+        if not modifs:
+            return
+        try:
+            await guild.edit(**modifs, reason="SentriX anti-nuke : identité du serveur restaurée")
+        except (discord.Forbidden, discord.HTTPException, TypeError, ValueError):
+            logger.warning("Anti-nuke : identité du serveur non restaurée guild=%s", guild.id, exc_info=True)
 
     async def record_nuke_action(self, guild: discord.Guild, actor_id: int) -> bool:
         """Retourne True si le seuil d'actions destructrices est dépassé pour cet auteur."""
@@ -7045,6 +7072,7 @@ class AutoMod(commands.Cog, name="Automod"):
 
                 # 3 — Sanction.
                 retire = await self._sanctionner_nuker(guild, actor_id, reason)
+                await self._restaurer_identite_serveur(guild, actor_id)
                 try:
                     self.nuke_tracker.reinitialiser(cle)
                 except Exception:

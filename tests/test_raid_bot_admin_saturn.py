@@ -232,3 +232,75 @@ def test_restauration_differee_reprend_les_degats_depuis_le_debut_de_l_incident(
     assert requetes and requetes[0][2] == attendu
     assert attendu < int(_time.time()) - v55.DAMAGE_WINDOW_SECONDS
     assert v55.PURGE_AFTER_SECONDS > v55.DEFERRAL_MAX_SECONDS
+
+
+def test_raid_par_salons_remet_aussi_le_nom_et_l_icone_du_serveur():
+    """Le raideur renomme le serveur et change l'icône UNE fois, puis la sanction
+    part sur la création de salons : nom et icône doivent quand même revenir."""
+    cog = _cog()
+    cog.record_nuke_action = AsyncMock(return_value=False)
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=RAIDER))
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    ancienne_icone = SimpleNamespace(read=AsyncMock(return_value=b"png"))
+    avant = SimpleNamespace(id=10, name="Serveur de tomioka", icon=ancienne_icone, banner=None,
+                            splash=None, description=None)
+    apres = SimpleNamespace(id=10, name="Saturn Was Here", icon=object(), banner=None,
+                            splash=None, description=None, edit=AsyncMock(),
+                            get_member=lambda _id: object())
+
+    async def scenario():
+        await cog._garde_identite_serveur(avant, apres)
+        apres.edit.assert_not_awaited()  # un seul renommage : pas encore de sanction
+        await cog._restaurer_identite_serveur(apres, RAIDER)  # étape 3 de punish_nuker
+
+    asyncio.run(scenario())
+    apres.edit.assert_awaited_once()
+    assert apres.edit.await_args.kwargs["name"] == "Serveur de tomioka"
+    assert apres.edit.await_args.kwargs["icon"] == b"png"
+
+
+def test_renommage_arrive_apres_le_ban_remis_tout_de_suite():
+    cog = _cog()
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=RAIDER))
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    avant = SimpleNamespace(id=10, name="Serveur de tomioka", icon=None, banner=None,
+                            splash=None, description=None)
+    apres = SimpleNamespace(id=10, name="Saturn Was Here", icon=None, banner=None,
+                            splash=None, description=None, edit=AsyncMock(),
+                            get_member=lambda _id: None)  # déjà banni
+    asyncio.run(cog._garde_identite_serveur(avant, apres))
+    assert apres.edit.await_args.kwargs["name"] == "Serveur de tomioka"
+
+
+def test_deux_bots_sanctionnes_ensemble_restaurations_l_une_apres_l_autre():
+    """Deux restaurations en parallèle recréaient chaque salon manquant deux fois."""
+    guild = _guild()
+    restaurateur = AntiNukeEmergencyV55(SimpleNamespace(db=SimpleNamespace(
+        fetchall=AsyncMock(return_value=[]), fetchone=AsyncMock(return_value=None))))
+    en_cours = {"n": 0, "max": 0}
+
+    async def filet(*_a):
+        en_cours["n"] += 1
+        en_cours["max"] = max(en_cours["max"], en_cours["n"])
+        await asyncio.sleep(0.02)
+        en_cours["n"] -= 1
+        return {}
+
+    restaurateur._restaurer_depuis_empreinte = filet
+    restaurateur._reconcile_restored_channels = AsyncMock()
+    restaurateur._send_summary = AsyncMock()
+    from cogs import antinuke_emergency_v55 as v55
+
+    ancien, v55.RESTORE_DRAIN_DELAYS = v55.RESTORE_DRAIN_DELAYS, (0,)
+
+    async def scenario():
+        await asyncio.gather(
+            restaurateur.restore_burst(guild, 1575, "raid"),
+            restaurateur.restore_burst(guild, 1565, "raid"),
+        )
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        v55.RESTORE_DRAIN_DELAYS = ancien
+    assert en_cours["max"] == 1

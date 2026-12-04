@@ -339,7 +339,7 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
 class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self._restore_locks: dict[tuple[int, int], asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._restore_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._late_tasks: set[asyncio.Task] = set()
         self._last_summary: dict[tuple[int, int], float] = {}
         #: Dernière capture réussie par serveur (time.monotonic), pour que le
@@ -1204,8 +1204,11 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         self, guild: discord.Guild, actor_id: int, reason: str, *, depuis: int | None = None
     ) -> dict[str, int]:
         """``depuis`` (epoch) : début d'un incident dont la restauration a été différée."""
-        key = (guild.id, int(actor_id))
-        lock = self._restore_locks[key]
+        # 04/12/2026 : un verrou PAR SERVEUR, plus par auteur. Deux bots de raid
+        # sanctionnés ensemble lançaient deux restaurations en parallèle ; leurs
+        # filets lisaient la même empreinte avant que l'un l'oublie, et chaque
+        # salon manquant était recréé deux fois (« Salons vocaux » en double).
+        lock = self._restore_locks[guild.id]
         async with lock:
             total = {
                 "unbanned": 0,
