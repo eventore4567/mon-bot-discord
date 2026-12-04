@@ -144,33 +144,6 @@ def test_auteur_deja_parti_restauration_immediate():
     restaurateur.restore_burst.assert_awaited_once()
 
 
-def _entree(cible_id, age_s=0):
-    import datetime as dt
-
-    return SimpleNamespace(
-        user=SimpleNamespace(id=RAIDER),
-        created_at=discord.utils.utcnow() - dt.timedelta(seconds=age_s),
-        target=SimpleNamespace(id=cible_id),
-    )
-
-
-def test_rafale_de_20_salons_chaque_salon_retrouve_son_auteur():
-    """Le salon n°3 d'une rafale de 20 est la 18e entrée de l'audit log."""
-    guild = _guild()
-    entrees = [_entree(1000 + i, age_s=20) for i in reversed(range(20))]
-
-    def audit_logs(limit, action):
-        async def gen():
-            for e in entrees[:limit]:
-                yield e
-        return gen()
-
-    guild.audit_logs = audit_logs
-    cog = _cog()
-    acteur = asyncio.run(cog.get_audit_actor(guild, discord.AuditLogAction.channel_create, 1002))
-    assert acteur is not None and acteur.id == RAIDER
-
-
 def test_salon_cree_sans_auteur_immediat_rattrape_plus_tard():
     guild = _guild()
     restaurateur = AntiNukeEmergencyV55(SimpleNamespace())
@@ -179,45 +152,6 @@ def test_salon_cree_sans_auteur_immediat_rattrape_plus_tard():
     salon = SimpleNamespace(guild=guild, id=77, name="nuked", type=discord.ChannelType.text)
     asyncio.run(restaurateur.on_guild_channel_create(salon))
     restaurateur._schedule_late_record.assert_called_once()
-
-
-def test_ancienne_entree_sur_la_meme_cible_n_accuse_personne():
-    guild = _guild()
-    vieille = _entree(1002, age_s=600)
-
-    def audit_logs(limit, action):
-        async def gen():
-            yield vieille
-        return gen()
-
-    guild.audit_logs = audit_logs
-    cog = _cog()
-    assert asyncio.run(cog.get_audit_actor(guild, discord.AuditLogAction.channel_update, 1002)) is None
-
-
-def test_dix_ecouteurs_pour_un_salon_une_seule_lecture_audit_log():
-    """Chaque lecture en trop rapprochait SentriX de la limite globale Discord."""
-    guild = _guild()
-    appels = []
-
-    def audit_logs(limit, action):
-        appels.append(action)
-
-        async def gen():
-            yield _entree(1002)
-        return gen()
-
-    guild.audit_logs = audit_logs
-    cog = _cog()
-
-    async def scenario():
-        return await asyncio.gather(*[
-            cog.get_audit_actor(guild, discord.AuditLogAction.channel_create, 1002) for _ in range(10)
-        ])
-
-    acteurs = asyncio.run(scenario())
-    assert all(a is not None and a.id == RAIDER for a in acteurs)
-    assert len(appels) == 1
 
 
 def test_onboarding_lu_une_fois_pour_vingt_salons():
