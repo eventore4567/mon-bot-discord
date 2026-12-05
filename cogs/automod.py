@@ -1846,7 +1846,13 @@ class AutoMod(commands.Cog, name="Automod"):
         self.risk_scores[key] = (score, time.monotonic())
         await self.bot.db.log_automod_action(guild.id, int(user_id), f"risk:{signal}", "score", f"{reason} (+{points}, total {score:.0f})")
 
-        if score >= RISK_ALERT_THRESHOLD:
+        # Une carte par compte et par niveau toutes les 10 min : un raid de 200
+        # salons en envoyait 200, qui saturaient la limite globale de Discord et
+        # retardaient le ban (05/12/2026).
+        niveau = (*key, score >= RISK_ACTION_THRESHOLD)
+        alertes = self.__dict__.setdefault("_alertes_risque", {})
+        if score >= RISK_ALERT_THRESHOLD and time.monotonic() - alertes.get(niveau, -1e9) >= 600:
+            alertes[niveau] = time.monotonic()
             extra = {"Signal": signal, "Score": f"{score:.0f}/{RISK_ACTION_THRESHOLD}", "Décroissance": f"{RISK_DECAY_SECONDS // 60} min"}
             e = embeds.log_entry(
                 "🔥 Risk score élevé" if score < RISK_ACTION_THRESHOLD else "🚨 Risk score critique",
@@ -4496,13 +4502,65 @@ class AutoMod(commands.Cog, name="Automod"):
             return False
         if await self._bot_is_allowlisted(message.guild.id, auteur.id) or await self.is_antinuke_exempt(message.guild, auteur):
             return False
+        # 05/12/2026 : une suppression par message et une sanction attendue par
+        # message (jusqu'à 61 s) saturaient Discord pendant 500 pings. Seul le
+        # premier message agit ; les autres sont notés et purgés en groupe
+        # (_purger_messages_raideur) une fois l'auteur sanctionné.
+        suivi = self.__dict__.setdefault("_salons_raid", {})
+        cle = (message.guild.id, auteur.id)
+        debut, salons, _depuis = suivi.get(cle, (0.0, set(), None))
+        if time.monotonic() - debut > 600:
+            # Heure du premier ping : la purge remonte jusque-là, même au-delà de 500 messages (Codex, PR 756).
+            depuis_ping = getattr(message, "created_at", None)
+            depuis_ping = depuis_ping - timedelta(seconds=5) if depuis_ping else None
+            debut, salons = time.monotonic(), set()
+            suivi[cle] = (debut, salons, depuis_ping)
+        deja = bool(salons)
+        salons.add(message.channel.id)
+        verrou = self.__dict__.get("_verrous_nuke", {}).get(cle)
+        if deja and verrou is not None and verrou.locked():
+            return True  # sanction en cours : la purge groupée qui la suit s'en charge
+        # Premier ping, ou ping arrivé après la sanction (ban refusé, retardataire) :
+        # supprimé un par un (revue de sécurité).
         try:
             log_service.mark_purged((message.id,))
             await message.delete()
         except (discord.Forbidden, discord.NotFound, discord.HTTPException):
             pass
-        await self.punish_nuker(message.guild, auteur.id, "Bot qui mentionne @everyone avec une invitation")
+        # Auteur encore là après une sanction ratée : on retente (le délai de 20 s de
+        # punish_nuker évite la rafale), par ex. si le rôle de SentriX a été remonté (Codex, PR 756).
+        if not deja or message.guild.get_member(auteur.id) is not None:
+            await self.punish_nuker(message.guild, auteur.id, "Bot qui mentionne @everyone avec une invitation")
+        if not deja:
+            # Seconde passe pour les pings arrivés pendant la première purge.
+            tache = asyncio.create_task(self._purger_messages_raideur(message.guild, auteur.id, attente=5.0))
+            self.__dict__.setdefault("_taches_purge", set()).add(tache)
+            tache.add_done_callback(self._taches_purge.discard)
         return True
+
+    async def _purger_messages_raideur(self, guild: discord.Guild, actor_id: int, *, attente: float = 0.0) -> None:
+        """Les pings du raideur, supprimés par lots de 100 dans chaque salon où il a écrit.
+
+        Le ban les efface déjà s'il réussit ; pas une expulsion de repli.
+        """
+        if attente:
+            await asyncio.sleep(attente)
+        _debut, salons, depuis = self.__dict__.get("_salons_raid", {}).get(
+            (guild.id, actor_id), (0.0, set(), None)
+        )
+        for channel_id in list(salons):
+            # Fils et posts de forum compris : get_channel les ignore (Codex, PR 756).
+            salon = guild.get_channel_or_thread(channel_id)
+            if salon is None or not hasattr(salon, "purge"):
+                continue
+            try:
+                await salon.purge(
+                    limit=None if depuis else 500, after=depuis,
+                    check=lambda m: getattr(m.author, "id", None) == actor_id,
+                    reason="SentriX anti-nuke : pings du raideur",
+                )
+            except discord.HTTPException:
+                logger.warning("Anti-nuke : pings non purgés salon=%s guild=%s.", channel_id, guild.id)
 
     async def _webhook_de_raid(self, message: discord.Message) -> bool:
         """« @everyone + invitation » posté par un webhook qu'un bot a créé.
@@ -7161,6 +7219,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 # 3 — Sanction.
                 retire = await self._sanctionner_nuker(guild, actor_id, reason)
                 await self._neutraliser_webhooks(guild, actor_id)
+                await self._purger_messages_raideur(guild, actor_id)
                 await self._restaurer_identite_serveur(guild, actor_id)
                 try:
                     self.nuke_tracker.reinitialiser(cle)
@@ -7241,7 +7300,9 @@ class AutoMod(commands.Cog, name="Automod"):
                 echec = False
                 retire = True
                 bannis[cle] = time.monotonic()
-            except discord.HTTPException:
+            except discord.HTTPException as exc:
+                # Ban refusé mais expulsion réussie, vu deux fois : la cause doit apparaître.
+                logger.warning("Anti-nuke : ban refusé guild=%s actor=%s : %s", guild.id, actor_id, exc)
                 try:
                     await member.kick(reason=f"AutoMod anti-nuke : {reason}")
                     action_taken = "expulsé du serveur (le bot n'a pas pu le bannir)"

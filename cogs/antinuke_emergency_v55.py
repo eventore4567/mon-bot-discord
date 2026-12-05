@@ -1291,6 +1291,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         depuis: int,
         channel_map: dict[int, discord.abc.GuildChannel],
         noms_audit: dict[int, str] | None = None,
+        ecrasements: dict[tuple[int, int], dict[str, tuple]] | None = None,
     ) -> dict[str, int]:
         """Après la sanction : salons créés ou renommés par l'auteur, lus dans l'audit log.
 
@@ -1325,6 +1326,32 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     nom = getattr(entry.before, "name", None)
                     if nom:
                         noms.setdefault(cible, str(nom))
+                elif ecrasements is not None and entry.action in (
+                    discord.AuditLogAction.overwrite_create,
+                    discord.AuditLogAction.overwrite_update,
+                    discord.AuditLogAction.overwrite_delete,
+                ):
+                    # Permissions d'un salon : l'état d'avant la PREMIÈRE modification
+                    # de l'auteur (05/12/2026 : 3 salons gardaient celles du raid).
+                    visee = int(getattr(entry.extra, "id", 0) or 0)
+                    if not visee:
+                        continue
+                    # Chaque champ garde sa valeur d'avant sa PREMIÈRE modification,
+                    # tous auteurs de l'incident confondus (Codex, PR 756) : une
+                    # entrée d'audit ne porte que les champs changés.
+                    quand = getattr(entry, "created_at", None) or datetime.max.replace(tzinfo=timezone.utc)
+                    plan = ecrasements.setdefault((cible, visee), {})
+                    if entry.action == discord.AuditLogAction.overwrite_create:
+                        champs = {"absent": True}  # n'existait pas : à retirer
+                    else:
+                        champs = {
+                            c: getattr(entry.before, c)
+                            for c in ("allow", "deny")
+                            if getattr(entry.before, c, None) is not None
+                        }
+                    for champ, valeur in champs.items():
+                        if champ not in plan or quand < plan[champ][0]:
+                            plan[champ] = (quand, valeur)
         except discord.HTTPException:
             logger.warning("Anti-nuke V55 : audit log illisible après sanction sur %s.", guild.id, exc_info=True)
         for cible, nom in noms.items():
@@ -1333,6 +1360,34 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 continue
             try:
                 await salon.edit(name=nom, reason=raison)
+                bilan["channels_reverted"] += 1
+            except discord.HTTPException:
+                bilan["failed"] += 1
+        return bilan
+
+    async def _appliquer_ecrasements(
+        self, guild: discord.Guild, ecrasements: dict[tuple[int, int], dict[str, tuple]]
+    ) -> dict[str, int]:
+        """Remet les permissions de salon relues dans l'audit log, en dernier :
+        rien ne repasse derrière avec un état intermédiaire."""
+        bilan = {"channels_reverted": 0, "failed": 0}
+        raison = "SentriX anti-nuke V55 : permissions du salon d'avant le raid"
+        for (salon_id, visee_id), plan in ecrasements.items():
+            salon = guild.get_channel(salon_id)
+            visee = guild.get_role(visee_id) or guild.get_member(visee_id)
+            if salon is None or visee is None or not plan:
+                continue
+            premier = min(t for t, _v in plan.values())
+            if "absent" in plan and plan["absent"][0] <= premier:
+                ecrasement = None
+            else:
+                # Un champ jamais modifié garde sa valeur actuelle (sinon : vidé à tort).
+                actuel = (None, None) if "allow" in plan and "deny" in plan else salon.overwrites_for(visee).pair()
+                allow = plan["allow"][1] if "allow" in plan else actuel[0]
+                deny = plan["deny"][1] if "deny" in plan else actuel[1]
+                ecrasement = discord.PermissionOverwrite.from_pair(allow, deny)
+            try:
+                await salon.set_permissions(visee, overwrite=ecrasement, reason=raison)
                 bilan["channels_reverted"] += 1
             except discord.HTTPException:
                 bilan["failed"] += 1
@@ -1369,8 +1424,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             # passe précédente avait déjà restauré (Codex, PR 754).
             carte = self._cartes_incident.get(guild.id)
             if carte is None or time.monotonic() - carte[0] > _CARTE_INCIDENT_S:
-                carte = (time.monotonic(), {}, {}, {}, {}, {})
-            debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux, noms_audit = carte
+                carte = (time.monotonic(), {}, {}, {}, {}, {}, {})
+            (debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux, noms_audit,
+             ecrasements) = carte
             # Un objet recréé puis supprimé depuis ne doit plus masquer l'ancien ID
             # au filet : sinon il ne serait jamais recréé.
             for ancien, objet in list(channel_map.items()):
@@ -1381,7 +1437,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 if guild.get_role(getattr(objet, "id", 0)) is None:
                     role_map.pop(ancien, None)
 
-            balayage = await self._balayage_audit(guild, int(actor_id), depuis, channel_map, noms_audit)
+            balayage = await self._balayage_audit(
+                guild, int(actor_id), depuis, channel_map, noms_audit, ecrasements
+            )
             for champ, valeur in balayage.items():
                 total[champ] += valeur
 
@@ -1401,6 +1459,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     total[field] += int(current.get(field, 0))
 
             await self._reconcile_restored_channels(guild, channel_map, role_map, channel_snapshots)
+            for champ, valeur in (await self._appliquer_ecrasements(guild, ecrasements)).items():
+                total[champ] += valeur
 
             filet = await self._restaurer_depuis_empreinte(
                 guild, channel_map, role_map, channel_snapshots
@@ -1439,7 +1499,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             self._restaures_recemment[(int(guild.id), int(actor_id))] = time.monotonic()
             # Début d'incident conservé : la carte expire vraiment 10 min après.
             self._cartes_incident[guild.id] = (
-                debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux, noms_audit
+                debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux, noms_audit,
+                ecrasements,
             )
             return total
 

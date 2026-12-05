@@ -84,6 +84,7 @@ def test_message_de_raid_d_un_bot_supprime_et_sanctionne():
     message = SimpleNamespace(
         id=5, guild=guild, author=raider, webhook_id=None, mention_everyone=True,
         content="@everyone @here https://discord.gg/A5qswUUweE", delete=AsyncMock(),
+        channel=SimpleNamespace(id=3),  # salon noté pour la purge groupée (05/12/2026)
     )
     assert asyncio.run(cog._message_de_bot_raideur(message)) is True
     message.delete.assert_awaited_once()
@@ -779,3 +780,236 @@ def test_nom_retrouve_dans_l_audit_log_gagne_sur_le_rollback():
 
     asyncio.run(scenario())
     assert vus == ["Original"]
+
+
+# ---------------------------------------------------------------- 3e test réel, 05/12/2026 10:51 UTC
+# Limite globale de Discord atteinte : ~2 200 envois de cartes refusés, une
+# suppression par ping, chaque message attendant la sanction (61 s).
+
+
+def test_seul_le_premier_ping_agit_les_autres_sont_purges_en_groupe():
+    guild = _guild()
+    raider = _bot_admin(guild)
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    messages = [
+        SimpleNamespace(id=i, guild=guild, author=raider, webhook_id=None, mention_everyone=True,
+                        content="@everyone https://discord.gg/A5qswUUweE", delete=AsyncMock(),
+                        channel=SimpleNamespace(id=100 + i % 2))
+        for i in range(6)
+    ]
+
+    cog._purger_messages_raideur = AsyncMock()
+
+    async def scenario():
+        assert await cog._message_de_bot_raideur(messages[0]) is True
+        # Sanction en cours (revue de sécurité : hors sanction, chaque ping est supprimé).
+        async with cog.__dict__.setdefault("_verrous_nuke", {}).setdefault((guild.id, RAIDER), asyncio.Lock()):
+            for m in messages[1:]:
+                assert await cog._message_de_bot_raideur(m) is True
+
+    asyncio.run(scenario())
+    assert sum(m.delete.await_count for m in messages) == 1
+    cog.punish_nuker.assert_awaited_once()
+    del cog._purger_messages_raideur
+
+    salons = {i: SimpleNamespace(purge=AsyncMock()) for i in (100, 101)}
+    guild.get_channel_or_thread = salons.get  # fils compris (Codex, PR 756)
+    asyncio.run(cog._purger_messages_raideur(guild, RAIDER))
+    for salon in salons.values():
+        check = salon.purge.await_args.kwargs["check"]
+        assert check(SimpleNamespace(author=SimpleNamespace(id=RAIDER)))
+        assert not check(SimpleNamespace(author=SimpleNamespace(id=5)))
+
+
+def test_une_seule_carte_risque_par_compte_pendant_un_raid():
+    guild = _guild()
+    cog = _cog()
+    cog.get_automod_cached = AsyncMock(return_value={"risk_engine": 1})
+    cog.bot.db.log_automod_action = AsyncMock()
+    cog.log_action = AsyncMock()
+
+    async def scenario():
+        for _ in range(20):  # vingt salons modifiés
+            await cog.add_risk_signal(guild, RAIDER, "channel_permission_update", 45, reason="raid")
+
+    asyncio.run(scenario())
+    # Une carte « élevé », une « critique » : pas vingt.
+    assert cog.log_action.await_count == 2
+
+
+def test_permissions_de_salon_remises_depuis_l_audit_log():
+    """Audit log en 429 pendant la rafale : 3 salons gardaient les permissions du raid."""
+    guild = _guild()
+    role = SimpleNamespace(id=9)
+    salon = SimpleNamespace(id=300, name="général", set_permissions=AsyncMock())
+    guild.get_channel = lambda i: salon if i == 300 else None
+    guild.get_role = lambda i: role if i == 9 else None
+    guild.get_member = lambda i: None
+    avant = discord.Permissions(view_channel=True)
+    guild.audit_logs = lambda **_k: _aiter([
+        SimpleNamespace(action=discord.AuditLogAction.overwrite_update, target=SimpleNamespace(id=300),
+                        extra=role, before=SimpleNamespace(allow=avant, deny=discord.Permissions.none())),
+        SimpleNamespace(action=discord.AuditLogAction.overwrite_update, target=SimpleNamespace(id=300),
+                        extra=role, before=SimpleNamespace(allow=discord.Permissions.none(),
+                                                           deny=discord.Permissions(view_channel=True))),
+    ])
+    r = _restaurateur_vide()
+    plan: dict = {}
+
+    async def scenario():
+        await r._balayage_audit(guild, RAIDER, 0, {}, {}, plan)
+        return await r._appliquer_ecrasements(guild, plan)
+
+    bilan = asyncio.run(scenario())
+    assert bilan["channels_reverted"] == 1
+    ecrasement = salon.set_permissions.await_args.kwargs["overwrite"]
+    assert ecrasement.view_channel is True
+
+
+def test_ping_arrive_apres_la_sanction_est_supprime():
+    """Revue de sécurité : ban refusé ou ping retardataire, il ne doit pas rester."""
+    guild = _guild()
+    raider = _bot_admin(guild)
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    cog._purger_messages_raideur = AsyncMock()
+
+    def ping(i):
+        return SimpleNamespace(id=i, guild=guild, author=raider, webhook_id=None, mention_everyone=True,
+                               content="@everyone https://discord.gg/A5qswUUweE", delete=AsyncMock(),
+                               channel=SimpleNamespace(id=100))
+
+    async def scenario():
+        premier, pendant, apres = ping(1), ping(2), ping(3)
+        await cog._message_de_bot_raideur(premier)
+        verrou = cog.__dict__.setdefault("_verrous_nuke", {}).setdefault((guild.id, RAIDER), asyncio.Lock())
+        async with verrou:  # sanction en cours
+            await cog._message_de_bot_raideur(pendant)
+        await cog._message_de_bot_raideur(apres)  # sanction terminée, auteur encore là
+        await asyncio.sleep(0)
+        return premier, pendant, apres
+
+    premier, pendant, apres = asyncio.run(scenario())
+    assert premier.delete.await_count == 1 and pendant.delete.await_count == 0 and apres.delete.await_count == 1
+    # Auteur toujours présent après la sanction : elle est retentée (Codex, PR 756).
+    assert cog.punish_nuker.await_count == 2
+    assert cog._purger_messages_raideur.await_args.kwargs["attente"] == 5.0
+
+
+# ---------------------------------------------------------------- Codex, PR 756
+
+
+def _entree_ecrasement(action, salon_id, cible, quand, **avant):
+    from datetime import datetime, timezone
+
+    return SimpleNamespace(action=action, target=SimpleNamespace(id=salon_id), extra=cible,
+                           created_at=datetime.fromtimestamp(quand, tz=timezone.utc),
+                           before=SimpleNamespace(**avant))
+
+
+def test_champ_de_permission_non_modifie_garde_sa_valeur():
+    """Seul « allow » a changé : le « deny » (view_channel refusé) ne doit pas être vidé."""
+    guild = _guild()
+    role = SimpleNamespace(id=9)
+    refus = discord.Permissions(view_channel=True)
+    salon = SimpleNamespace(id=300, name="privé", set_permissions=AsyncMock(),
+                            overwrites_for=lambda _c: discord.PermissionOverwrite.from_pair(
+                                discord.Permissions(send_messages=True), refus))
+    guild.get_channel = lambda i: salon if i == 300 else None
+    guild.get_role = lambda i: role if i == 9 else None
+    guild.audit_logs = lambda **_k: _aiter([
+        _entree_ecrasement(discord.AuditLogAction.overwrite_update, 300, role, 10,
+                           allow=discord.Permissions.none()),
+    ])
+    r = _restaurateur_vide()
+    plan: dict = {}
+
+    async def scenario():
+        await r._balayage_audit(guild, RAIDER, 0, {}, {}, plan)
+        await r._appliquer_ecrasements(guild, plan)
+
+    asyncio.run(scenario())
+    ecrasement = salon.set_permissions.await_args.kwargs["overwrite"]
+    assert ecrasement.view_channel is False and ecrasement.send_messages is None
+
+
+def test_deux_raideurs_sur_la_meme_permission_l_etat_d_origine_gagne():
+    """Deux restaurations (A puis B) dans le même incident : B lisait un « avant »
+    qui contenait déjà les dégâts de A et le remettait en dernier."""
+    from cogs import antinuke_emergency_v55 as v55
+
+    guild = _guild()
+    role = SimpleNamespace(id=9)
+    salon = SimpleNamespace(id=300, name="g", set_permissions=AsyncMock())
+    guild.get_channel = lambda i: salon if i == 300 else None
+    guild.get_role = lambda i: role if i == 9 else None
+    propre = discord.Permissions(view_channel=True)
+    abime = discord.Permissions.none()
+    par_auteur = {
+        1: [_entree_ecrasement(discord.AuditLogAction.overwrite_update, 300, role, 10, allow=propre, deny=abime)],
+        2: [_entree_ecrasement(discord.AuditLogAction.overwrite_update, 300, role, 20, allow=abime, deny=abime)],
+    }
+    guild.audit_logs = lambda **k: _aiter(par_auteur[k["user"].id])
+    r = _restaurateur_vide()
+    r._rollback_once = AsyncMock(return_value={})
+    r._restaurer_depuis_empreinte = AsyncMock(return_value={})
+    ancien, v55.RESTORE_DRAIN_DELAYS = v55.RESTORE_DRAIN_DELAYS, (0,)
+
+    async def scenario():
+        await r.restore_burst(guild, 1, "raid")
+        await r.restore_burst(guild, 2, "raid")
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        v55.RESTORE_DRAIN_DELAYS = ancien
+    assert salon.set_permissions.await_args.kwargs["overwrite"].view_channel is True
+
+
+def test_purge_remonte_jusqu_au_premier_ping_et_couvre_les_fils():
+    from datetime import datetime, timezone
+
+    guild = _guild()
+    raider = _bot_admin(guild)
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    fil = SimpleNamespace(purge=AsyncMock())
+    guild.get_channel_or_thread = lambda i: fil if i == 555 else None
+    guild.get_member = Mock(return_value=None)
+    quand = datetime(2026, 12, 5, 10, 51, tzinfo=timezone.utc)
+    message = SimpleNamespace(id=1, guild=guild, author=raider, webhook_id=None, mention_everyone=True,
+                              content="@everyone https://discord.gg/x", delete=AsyncMock(),
+                              channel=SimpleNamespace(id=555), created_at=quand)
+
+    async def scenario():
+        await cog._message_de_bot_raideur(message)
+        await cog._purger_messages_raideur(guild, RAIDER)
+        for tache in list(cog.__dict__.get("_taches_purge", ())):
+            tache.cancel()
+
+    asyncio.run(scenario())
+    kwargs = fil.purge.await_args.kwargs
+    assert kwargs["limit"] is None and kwargs["after"] < quand
+
+
+def test_sanction_ratee_retentee_au_ping_suivant():
+    guild = _guild()
+    raider = _bot_admin(guild)
+    guild.get_member = Mock(return_value=raider)  # toujours là : ban refusé
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    cog._purger_messages_raideur = AsyncMock()
+
+    def ping(i):
+        return SimpleNamespace(id=i, guild=guild, author=raider, webhook_id=None, mention_everyone=True,
+                               content="@everyone https://discord.gg/x", delete=AsyncMock(),
+                               channel=SimpleNamespace(id=100))
+
+    async def scenario():
+        await cog._message_de_bot_raideur(ping(1))
+        await cog._message_de_bot_raideur(ping(2))
+        await asyncio.sleep(0)
+
+    asyncio.run(scenario())
+    assert cog.punish_nuker.await_count == 2
