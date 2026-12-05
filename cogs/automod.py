@@ -7033,6 +7033,20 @@ class AutoMod(commands.Cog, name="Automod"):
         # Seulement pour un auteur qui a lui-même touché à l'identité du serveur.
         if not avant or time.monotonic() - avant["_depuis"] > 600 or actor_id not in avant["_acteurs"]:
             return
+        # 05/12/2026 (6e test) : chaque guild_update — y compris ceux causés par SentriX
+        # lui-même — relançait une remise ; 944 PATCH refusés avec 1 479 s d'attente.
+        # Une seule remise à la fois par serveur, et pause de 2 min après un refus.
+        en_cours = self.__dict__.setdefault("_identite_en_cours", set())
+        pauses = self.__dict__.setdefault("_identite_pause", {})
+        if guild.id in en_cours or time.monotonic() - pauses.get(guild.id, -1e9) < 120:
+            return
+        en_cours.add(guild.id)
+        try:
+            await self._remettre_identite(guild, avant)
+        finally:
+            en_cours.discard(guild.id)
+
+    async def _remettre_identite(self, guild: discord.Guild, avant: dict) -> None:
         modifs: dict = {}
         if avant.get("name") and avant["name"] != guild.name:
             modifs["name"] = avant["name"]
@@ -7040,6 +7054,8 @@ class AutoMod(commands.Cog, name="Automod"):
             if champ not in avant:
                 continue
             ancien = avant[champ]
+            if getattr(guild, champ, None) == ancien:
+                continue  # déjà remise : un nouvel envoi de l'image coûtait un PATCH à chaque fois
             # Copie gardée par la veille V55 : l'ancienne image n'est souvent
             # plus lisible sur le CDN une fois remplacée (04/12/2026).
             restaurateur = self.bot.get_cog("AntiNukeEmergencyV55")
@@ -7052,8 +7068,12 @@ class AutoMod(commands.Cog, name="Automod"):
         if not modifs:
             return
         try:
-            await guild.edit(**modifs, reason="SentriX anti-nuke : identité du serveur restaurée")
-        except (discord.Forbidden, discord.HTTPException, TypeError, ValueError):
+            # Discord limite fortement ce PATCH : sans plafond, discord.py attendait 25 min.
+            await asyncio.wait_for(
+                guild.edit(**modifs, reason="SentriX anti-nuke : identité du serveur restaurée"), timeout=15,
+            )
+        except (asyncio.TimeoutError, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
+            self.__dict__.setdefault("_identite_pause", {})[guild.id] = time.monotonic()
             logger.warning("Anti-nuke : identité du serveur non restaurée guild=%s", guild.id, exc_info=True)
 
     async def record_nuke_action(self, guild: discord.Guild, actor_id: int) -> bool:
@@ -7270,7 +7290,10 @@ class AutoMod(commands.Cog, name="Automod"):
                     tache.add_done_callback(self._taches_purge.discard)
                 await self._neutraliser_webhooks(guild, actor_id)
                 await self._purger_messages_raideur(guild, actor_id)
-                await self._restaurer_identite_serveur(guild, actor_id)
+                # En tâche de fond : ce PATCH très limité bloquait la restauration des salons (6e test).
+                tache = asyncio.create_task(self._restaurer_identite_serveur(guild, actor_id))
+                self.__dict__.setdefault("_taches_purge", set()).add(tache)
+                tache.add_done_callback(self._taches_purge.discard)
                 try:
                     self.nuke_tracker.reinitialiser(cle)
                 except Exception:
