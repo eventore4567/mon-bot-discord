@@ -7042,11 +7042,36 @@ class AutoMod(commands.Cog, name="Automod"):
             return
         en_cours.add(guild.id)
         try:
-            await self._remettre_identite(guild, avant)
+            reussi = await self._remettre_identite(guild, avant)
         finally:
             en_cours.discard(guild.id)
+        if not reussi:
+            self._planifier_reessai_identite(guild, avant)
 
-    async def _remettre_identite(self, guild: discord.Guild, avant: dict) -> None:
+    def _planifier_reessai_identite(self, guild: discord.Guild, avant: dict) -> None:
+        """Après un refus, on réessaie toutes les 2 min pendant 30 min (Codex, PR 760) :
+        une fois l'auteur banni, plus aucun événement ne relancerait la remise."""
+        reessais = self.__dict__.setdefault("_identite_reessais", {})
+        if guild.id in reessais and not reessais[guild.id].done():
+            return
+
+        async def reessayer():
+            en_cours = self.__dict__.setdefault("_identite_en_cours", set())
+            for _ in range(15):  # le 429 de ce PATCH a duré 25 min au 6e test
+                await asyncio.sleep(120)
+                if guild.id in en_cours:
+                    continue
+                en_cours.add(guild.id)
+                try:
+                    if await self._remettre_identite(guild, avant):
+                        return
+                finally:
+                    en_cours.discard(guild.id)
+
+        reessais[guild.id] = asyncio.create_task(reessayer())
+
+    async def _remettre_identite(self, guild: discord.Guild, avant: dict) -> bool:
+        """True si l'identité est en place (remise, ou rien à remettre)."""
         modifs: dict = {}
         if avant.get("name") and avant["name"] != guild.name:
             modifs["name"] = avant["name"]
@@ -7066,7 +7091,7 @@ class AutoMod(commands.Cog, name="Automod"):
             except (discord.HTTPException, discord.NotFound, ValueError):
                 logger.warning("Anti-nuke : ancienne %s introuvable guild=%s", champ, guild.id)
         if not modifs:
-            return
+            return True
         try:
             # Discord limite fortement ce PATCH : sans plafond, discord.py attendait 25 min.
             await asyncio.wait_for(
@@ -7075,6 +7100,8 @@ class AutoMod(commands.Cog, name="Automod"):
         except (asyncio.TimeoutError, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
             self.__dict__.setdefault("_identite_pause", {})[guild.id] = time.monotonic()
             logger.warning("Anti-nuke : identité du serveur non restaurée guild=%s", guild.id, exc_info=True)
+            return False
+        return True
 
     async def record_nuke_action(self, guild: discord.Guild, actor_id: int) -> bool:
         """Retourne True si le seuil d'actions destructrices est dépassé pour cet auteur."""

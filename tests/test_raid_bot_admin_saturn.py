@@ -1384,3 +1384,34 @@ def test_incident_sans_carte_en_double():
     guild = SimpleNamespace(id=10, get_member=lambda _i: None)
     assert asyncio.run(sv2._write_incident(bot, guild, RAIDER, "raid")) == 3
     automod.log_action.assert_not_awaited()
+
+
+def test_identite_refusee_reessayee_plus_tard():
+    # Codex PR 760 : une fois l'auteur banni, rien ne relançait la remise refusée.
+    import cogs.automod as am
+
+    guild = SimpleNamespace(id=10, name="Saturn Was Here", icon=None, banner=None)
+    appels = []
+
+    async def edit(**_k):
+        appels.append(1)
+        if len(appels) == 1:
+            raise discord.HTTPException(SimpleNamespace(status=429, reason="x"), "x")
+
+    guild.edit = edit
+    cog = _cog_identite(guild)
+    vrai_sleep = asyncio.sleep
+
+    async def sleep_rapide(_s):
+        await vrai_sleep(0)
+
+    async def scenario():
+        am.asyncio.sleep = sleep_rapide
+        try:
+            await cog._restaurer_identite_serveur(guild, RAIDER)
+            await cog._identite_reessais[guild.id]
+        finally:
+            am.asyncio.sleep = vrai_sleep
+
+    asyncio.run(scenario())
+    assert len(appels) == 2
