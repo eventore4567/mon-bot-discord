@@ -1279,3 +1279,13 @@ def test_filet_du_debut_ne_recree_pas_les_roles():
     finally:
         es.lire, es.disparus = lire, disparus
     r._restore_role.assert_not_awaited()
+
+
+def test_succes_ancien_efface_si_le_nouveau_nettoyage_echoue():
+    # Codex PR 759 : un succès d'avant ne doit pas masquer un échec plus récent.
+    guild = _guild()
+    guild.webhooks = AsyncMock(side_effect=discord.HTTPException(SimpleNamespace(status=503, reason="x"), "x"))
+    cog = _cog()
+    cog._webhooks_neutralises = {(guild.id, RAIDER)}
+    asyncio.run(cog._neutraliser_webhooks(guild, RAIDER))
+    assert (guild.id, RAIDER) not in cog._webhooks_neutralises

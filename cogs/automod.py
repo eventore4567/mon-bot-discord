@@ -4628,6 +4628,8 @@ class AutoMod(commands.Cog, name="Automod"):
 
         Le ban ne les arrête pas : ils appartiennent au serveur, pas au bot.
         """
+        # Un succès d'une tentative précédente ne couvre pas les webhooks créés depuis (Codex, PR 759).
+        self.__dict__.setdefault("_webhooks_neutralises", set()).discard((int(guild.id), int(actor_id)))
         try:
             webhooks = await guild.webhooks()
         except discord.HTTPException:
