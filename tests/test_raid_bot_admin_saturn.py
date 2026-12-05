@@ -84,6 +84,7 @@ def test_message_de_raid_d_un_bot_supprime_et_sanctionne():
     message = SimpleNamespace(
         id=5, guild=guild, author=raider, webhook_id=None, mention_everyone=True,
         content="@everyone @here https://discord.gg/A5qswUUweE", delete=AsyncMock(),
+        channel=SimpleNamespace(id=3),  # salon noté pour la purge groupée (05/12/2026)
     )
     assert asyncio.run(cog._message_de_bot_raideur(message)) is True
     message.delete.assert_awaited_once()
@@ -779,3 +780,82 @@ def test_nom_retrouve_dans_l_audit_log_gagne_sur_le_rollback():
 
     asyncio.run(scenario())
     assert vus == ["Original"]
+
+
+# ---------------------------------------------------------------- 3e test réel, 05/12/2026 10:51 UTC
+# Limite globale de Discord atteinte : ~2 200 envois de cartes refusés, une
+# suppression par ping, chaque message attendant la sanction (61 s).
+
+
+def test_seul_le_premier_ping_agit_les_autres_sont_purges_en_groupe():
+    guild = _guild()
+    raider = _bot_admin(guild)
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    messages = [
+        SimpleNamespace(id=i, guild=guild, author=raider, webhook_id=None, mention_everyone=True,
+                        content="@everyone https://discord.gg/A5qswUUweE", delete=AsyncMock(),
+                        channel=SimpleNamespace(id=100 + i % 2))
+        for i in range(6)
+    ]
+
+    async def scenario():
+        for m in messages:
+            assert await cog._message_de_bot_raideur(m) is True
+
+    asyncio.run(scenario())
+    assert sum(m.delete.await_count for m in messages) == 1
+    cog.punish_nuker.assert_awaited_once()
+
+    salons = {i: SimpleNamespace(purge=AsyncMock()) for i in (100, 101)}
+    guild.get_channel = salons.get
+    asyncio.run(cog._purger_messages_raideur(guild, RAIDER))
+    for salon in salons.values():
+        check = salon.purge.await_args.kwargs["check"]
+        assert check(SimpleNamespace(author=SimpleNamespace(id=RAIDER)))
+        assert not check(SimpleNamespace(author=SimpleNamespace(id=5)))
+
+
+def test_une_seule_carte_risque_par_compte_pendant_un_raid():
+    guild = _guild()
+    cog = _cog()
+    cog.get_automod_cached = AsyncMock(return_value={"risk_engine": 1})
+    cog.bot.db.log_automod_action = AsyncMock()
+    cog.log_action = AsyncMock()
+
+    async def scenario():
+        for _ in range(20):  # vingt salons modifiés
+            await cog.add_risk_signal(guild, RAIDER, "channel_permission_update", 45, reason="raid")
+
+    asyncio.run(scenario())
+    # Une carte « élevé », une « critique » : pas vingt.
+    assert cog.log_action.await_count == 2
+
+
+def test_permissions_de_salon_remises_depuis_l_audit_log():
+    """Audit log en 429 pendant la rafale : 3 salons gardaient les permissions du raid."""
+    guild = _guild()
+    role = SimpleNamespace(id=9)
+    salon = SimpleNamespace(id=300, name="général", set_permissions=AsyncMock())
+    guild.get_channel = lambda i: salon if i == 300 else None
+    guild.get_role = lambda i: role if i == 9 else None
+    guild.get_member = lambda i: None
+    avant = discord.Permissions(view_channel=True)
+    guild.audit_logs = lambda **_k: _aiter([
+        SimpleNamespace(action=discord.AuditLogAction.overwrite_update, target=SimpleNamespace(id=300),
+                        extra=role, before=SimpleNamespace(allow=avant, deny=discord.Permissions.none())),
+        SimpleNamespace(action=discord.AuditLogAction.overwrite_update, target=SimpleNamespace(id=300),
+                        extra=role, before=SimpleNamespace(allow=discord.Permissions.none(),
+                                                           deny=discord.Permissions(view_channel=True))),
+    ])
+    r = _restaurateur_vide()
+    plan: dict = {}
+
+    async def scenario():
+        await r._balayage_audit(guild, RAIDER, 0, {}, {}, plan)
+        return await r._appliquer_ecrasements(guild, plan)
+
+    bilan = asyncio.run(scenario())
+    assert bilan["channels_reverted"] == 1
+    ecrasement = salon.set_permissions.await_args.kwargs["overwrite"]
+    assert ecrasement.view_channel is True

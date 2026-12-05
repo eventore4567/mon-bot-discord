@@ -1291,6 +1291,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         depuis: int,
         channel_map: dict[int, discord.abc.GuildChannel],
         noms_audit: dict[int, str] | None = None,
+        ecrasements: dict[tuple[int, int], tuple] | None = None,
     ) -> dict[str, int]:
         """Après la sanction : salons créés ou renommés par l'auteur, lus dans l'audit log.
 
@@ -1325,6 +1326,21 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     nom = getattr(entry.before, "name", None)
                     if nom:
                         noms.setdefault(cible, str(nom))
+                elif ecrasements is not None and entry.action in (
+                    discord.AuditLogAction.overwrite_create,
+                    discord.AuditLogAction.overwrite_update,
+                    discord.AuditLogAction.overwrite_delete,
+                ):
+                    # Permissions d'un salon : l'état d'avant la PREMIÈRE modification
+                    # de l'auteur (05/12/2026 : 3 salons gardaient celles du raid).
+                    visee = int(getattr(entry.extra, "id", 0) or 0)
+                    if not visee:
+                        continue
+                    if entry.action == discord.AuditLogAction.overwrite_create:
+                        etat = None  # n'existait pas : à retirer
+                    else:
+                        etat = (getattr(entry.before, "allow", None), getattr(entry.before, "deny", None))
+                    ecrasements.setdefault((cible, visee), etat)
         except discord.HTTPException:
             logger.warning("Anti-nuke V55 : audit log illisible après sanction sur %s.", guild.id, exc_info=True)
         for cible, nom in noms.items():
@@ -1333,6 +1349,32 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 continue
             try:
                 await salon.edit(name=nom, reason=raison)
+                bilan["channels_reverted"] += 1
+            except discord.HTTPException:
+                bilan["failed"] += 1
+        return bilan
+
+    async def _appliquer_ecrasements(
+        self, guild: discord.Guild, ecrasements: dict[tuple[int, int], tuple | None]
+    ) -> dict[str, int]:
+        """Remet les permissions de salon relues dans l'audit log, en dernier :
+        rien ne repasse derrière avec un état intermédiaire."""
+        bilan = {"channels_reverted": 0, "failed": 0}
+        raison = "SentriX anti-nuke V55 : permissions du salon d'avant le raid"
+        for (salon_id, visee_id), etat in ecrasements.items():
+            salon = guild.get_channel(salon_id)
+            visee = guild.get_role(visee_id) or guild.get_member(visee_id)
+            if salon is None or visee is None:
+                continue
+            if etat is None:
+                ecrasement = None
+            else:
+                allow, deny = etat
+                ecrasement = discord.PermissionOverwrite.from_pair(
+                    allow or discord.Permissions.none(), deny or discord.Permissions.none()
+                )
+            try:
+                await salon.set_permissions(visee, overwrite=ecrasement, reason=raison)
                 bilan["channels_reverted"] += 1
             except discord.HTTPException:
                 bilan["failed"] += 1
@@ -1381,7 +1423,10 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 if guild.get_role(getattr(objet, "id", 0)) is None:
                     role_map.pop(ancien, None)
 
-            balayage = await self._balayage_audit(guild, int(actor_id), depuis, channel_map, noms_audit)
+            ecrasements: dict[tuple[int, int], tuple | None] = {}
+            balayage = await self._balayage_audit(
+                guild, int(actor_id), depuis, channel_map, noms_audit, ecrasements
+            )
             for champ, valeur in balayage.items():
                 total[champ] += valeur
 
@@ -1401,6 +1446,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     total[field] += int(current.get(field, 0))
 
             await self._reconcile_restored_channels(guild, channel_map, role_map, channel_snapshots)
+            for champ, valeur in (await self._appliquer_ecrasements(guild, ecrasements)).items():
+                total[champ] += valeur
 
             filet = await self._restaurer_depuis_empreinte(
                 guild, channel_map, role_map, channel_snapshots

@@ -1846,7 +1846,13 @@ class AutoMod(commands.Cog, name="Automod"):
         self.risk_scores[key] = (score, time.monotonic())
         await self.bot.db.log_automod_action(guild.id, int(user_id), f"risk:{signal}", "score", f"{reason} (+{points}, total {score:.0f})")
 
-        if score >= RISK_ALERT_THRESHOLD:
+        # Une carte par compte et par niveau toutes les 10 min : un raid de 200
+        # salons en envoyait 200, qui saturaient la limite globale de Discord et
+        # retardaient le ban (05/12/2026).
+        niveau = (*key, score >= RISK_ACTION_THRESHOLD)
+        alertes = self.__dict__.setdefault("_alertes_risque", {})
+        if score >= RISK_ALERT_THRESHOLD and time.monotonic() - alertes.get(niveau, -1e9) >= 600:
+            alertes[niveau] = time.monotonic()
             extra = {"Signal": signal, "Score": f"{score:.0f}/{RISK_ACTION_THRESHOLD}", "Décroissance": f"{RISK_DECAY_SECONDS // 60} min"}
             e = embeds.log_entry(
                 "🔥 Risk score élevé" if score < RISK_ACTION_THRESHOLD else "🚨 Risk score critique",
@@ -4496,6 +4502,20 @@ class AutoMod(commands.Cog, name="Automod"):
             return False
         if await self._bot_is_allowlisted(message.guild.id, auteur.id) or await self.is_antinuke_exempt(message.guild, auteur):
             return False
+        # 05/12/2026 : une suppression par message et une sanction attendue par
+        # message (jusqu'à 61 s) saturaient Discord pendant 500 pings. Seul le
+        # premier message agit ; les autres sont notés et purgés en groupe
+        # (_purger_messages_raideur) une fois l'auteur sanctionné.
+        suivi = self.__dict__.setdefault("_salons_raid", {})
+        cle = (message.guild.id, auteur.id)
+        debut, salons = suivi.get(cle, (0.0, set()))
+        if time.monotonic() - debut > 600:
+            debut, salons = time.monotonic(), set()
+            suivi[cle] = (debut, salons)
+        deja = bool(salons)
+        salons.add(message.channel.id)
+        if deja:
+            return True
         try:
             log_service.mark_purged((message.id,))
             await message.delete()
@@ -4503,6 +4523,24 @@ class AutoMod(commands.Cog, name="Automod"):
             pass
         await self.punish_nuker(message.guild, auteur.id, "Bot qui mentionne @everyone avec une invitation")
         return True
+
+    async def _purger_messages_raideur(self, guild: discord.Guild, actor_id: int) -> None:
+        """Les pings du raideur, supprimés par lots de 100 dans chaque salon où il a écrit.
+
+        Le ban les efface déjà s'il réussit ; pas une expulsion de repli.
+        """
+        _debut, salons = self.__dict__.get("_salons_raid", {}).get((guild.id, actor_id), (0.0, set()))
+        for channel_id in list(salons):
+            salon = guild.get_channel(channel_id)
+            if salon is None or not hasattr(salon, "purge"):
+                continue
+            try:
+                await salon.purge(
+                    limit=500, check=lambda m: getattr(m.author, "id", None) == actor_id,
+                    reason="SentriX anti-nuke : pings du raideur",
+                )
+            except discord.HTTPException:
+                logger.warning("Anti-nuke : pings non purgés salon=%s guild=%s.", channel_id, guild.id)
 
     async def _webhook_de_raid(self, message: discord.Message) -> bool:
         """« @everyone + invitation » posté par un webhook qu'un bot a créé.
@@ -7161,6 +7199,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 # 3 — Sanction.
                 retire = await self._sanctionner_nuker(guild, actor_id, reason)
                 await self._neutraliser_webhooks(guild, actor_id)
+                await self._purger_messages_raideur(guild, actor_id)
                 await self._restaurer_identite_serveur(guild, actor_id)
                 try:
                     self.nuke_tracker.reinitialiser(cle)
@@ -7241,7 +7280,9 @@ class AutoMod(commands.Cog, name="Automod"):
                 echec = False
                 retire = True
                 bannis[cle] = time.monotonic()
-            except discord.HTTPException:
+            except discord.HTTPException as exc:
+                # Ban refusé mais expulsion réussie, vu deux fois : la cause doit apparaître.
+                logger.warning("Anti-nuke : ban refusé guild=%s actor=%s : %s", guild.id, actor_id, exc)
                 try:
                     await member.kick(reason=f"AutoMod anti-nuke : {reason}")
                     action_taken = "expulsé du serveur (le bot n'a pas pu le bannir)"
