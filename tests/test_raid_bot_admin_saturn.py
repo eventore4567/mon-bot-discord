@@ -799,13 +799,19 @@ def test_seul_le_premier_ping_agit_les_autres_sont_purges_en_groupe():
         for i in range(6)
     ]
 
+    cog._purger_messages_raideur = AsyncMock()
+
     async def scenario():
-        for m in messages:
-            assert await cog._message_de_bot_raideur(m) is True
+        assert await cog._message_de_bot_raideur(messages[0]) is True
+        # Sanction en cours (revue de sécurité : hors sanction, chaque ping est supprimé).
+        async with cog.__dict__.setdefault("_verrous_nuke", {}).setdefault((guild.id, RAIDER), asyncio.Lock()):
+            for m in messages[1:]:
+                assert await cog._message_de_bot_raideur(m) is True
 
     asyncio.run(scenario())
     assert sum(m.delete.await_count for m in messages) == 1
     cog.punish_nuker.assert_awaited_once()
+    del cog._purger_messages_raideur
 
     salons = {i: SimpleNamespace(purge=AsyncMock()) for i in (100, 101)}
     guild.get_channel = salons.get
@@ -859,3 +865,32 @@ def test_permissions_de_salon_remises_depuis_l_audit_log():
     assert bilan["channels_reverted"] == 1
     ecrasement = salon.set_permissions.await_args.kwargs["overwrite"]
     assert ecrasement.view_channel is True
+
+
+def test_ping_arrive_apres_la_sanction_est_supprime():
+    """Revue de sécurité : ban refusé ou ping retardataire, il ne doit pas rester."""
+    guild = _guild()
+    raider = _bot_admin(guild)
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    cog._purger_messages_raideur = AsyncMock()
+
+    def ping(i):
+        return SimpleNamespace(id=i, guild=guild, author=raider, webhook_id=None, mention_everyone=True,
+                               content="@everyone https://discord.gg/A5qswUUweE", delete=AsyncMock(),
+                               channel=SimpleNamespace(id=100))
+
+    async def scenario():
+        premier, pendant, apres = ping(1), ping(2), ping(3)
+        await cog._message_de_bot_raideur(premier)
+        verrou = cog.__dict__.setdefault("_verrous_nuke", {}).setdefault((guild.id, RAIDER), asyncio.Lock())
+        async with verrou:  # sanction en cours
+            await cog._message_de_bot_raideur(pendant)
+        await cog._message_de_bot_raideur(apres)  # sanction terminée, auteur encore là
+        await asyncio.sleep(0)
+        return premier, pendant, apres
+
+    premier, pendant, apres = asyncio.run(scenario())
+    assert premier.delete.await_count == 1 and pendant.delete.await_count == 0 and apres.delete.await_count == 1
+    cog.punish_nuker.assert_awaited_once()
+    assert cog._purger_messages_raideur.await_args.kwargs["attente"] == 5.0

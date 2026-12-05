@@ -4514,21 +4514,31 @@ class AutoMod(commands.Cog, name="Automod"):
             suivi[cle] = (debut, salons)
         deja = bool(salons)
         salons.add(message.channel.id)
-        if deja:
-            return True
+        verrou = self.__dict__.get("_verrous_nuke", {}).get(cle)
+        if deja and verrou is not None and verrou.locked():
+            return True  # sanction en cours : la purge groupée qui la suit s'en charge
+        # Premier ping, ou ping arrivé après la sanction (ban refusé, retardataire) :
+        # supprimé un par un (revue de sécurité).
         try:
             log_service.mark_purged((message.id,))
             await message.delete()
         except (discord.Forbidden, discord.NotFound, discord.HTTPException):
             pass
-        await self.punish_nuker(message.guild, auteur.id, "Bot qui mentionne @everyone avec une invitation")
+        if not deja:
+            await self.punish_nuker(message.guild, auteur.id, "Bot qui mentionne @everyone avec une invitation")
+            # Seconde passe pour les pings arrivés pendant la première purge.
+            tache = asyncio.create_task(self._purger_messages_raideur(message.guild, auteur.id, attente=5.0))
+            self.__dict__.setdefault("_taches_purge", set()).add(tache)
+            tache.add_done_callback(self._taches_purge.discard)
         return True
 
-    async def _purger_messages_raideur(self, guild: discord.Guild, actor_id: int) -> None:
+    async def _purger_messages_raideur(self, guild: discord.Guild, actor_id: int, *, attente: float = 0.0) -> None:
         """Les pings du raideur, supprimés par lots de 100 dans chaque salon où il a écrit.
 
         Le ban les efface déjà s'il réussit ; pas une expulsion de repli.
         """
+        if attente:
+            await asyncio.sleep(attente)
         _debut, salons = self.__dict__.get("_salons_raid", {}).get((guild.id, actor_id), (0.0, set()))
         for channel_id in list(salons):
             salon = guild.get_channel(channel_id)
