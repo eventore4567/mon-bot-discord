@@ -1415,3 +1415,25 @@ def test_identite_refusee_reessayee_plus_tard():
 
     asyncio.run(scenario())
     assert len(appels) == 2
+
+
+def test_changement_par_le_proprietaire_annule_la_remise_en_attente():
+    # Revue de sécurité : une remise retentée ne doit jamais écraser un choix du propriétaire.
+    cog = _cog()
+    cog.get_automod_cached = AsyncMock(return_value={"antinuke": 1})
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=OWNER))
+    cog.is_antinuke_exempt = AsyncMock(return_value=True)
+    cog._noter_action_destructrice_admin = AsyncMock()
+    avant = SimpleNamespace(id=10, name="Ancien", icon=None, banner=None, splash=None, description=None)
+    apres = SimpleNamespace(id=10, name="Nouveau choisi", icon=None, banner=None, splash=None, description=None)
+    cog._identite_avant_rafale = {10: {"_depuis": 0, "_acteurs": {RAIDER}, "name": "Ancien"}}
+
+    async def scenario():
+        reessai = asyncio.create_task(asyncio.sleep(3600))
+        cog._identite_reessais = {10: reessai}
+        await cog._garde_identite_serveur(avant, apres)
+        await asyncio.sleep(0)
+        return reessai.cancelled()
+
+    assert asyncio.run(scenario())
+    assert 10 not in cog._identite_avant_rafale

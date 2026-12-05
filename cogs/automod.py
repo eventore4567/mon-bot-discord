@@ -7002,6 +7002,12 @@ class AutoMod(commands.Cog, name="Automod"):
             return
         actor = await self.get_audit_actor(after, discord.AuditLogAction.guild_update)
         if await self.is_antinuke_exempt(after, actor):
+            # Le propriétaire ou un admin autorisé a choisi une nouvelle identité : aucune
+            # remise en attente ne doit l'écraser (revue de sécurité).
+            reessai = self.__dict__.get("_identite_reessais", {}).pop(after.id, None)
+            if reessai is not None:
+                reessai.cancel()
+            self.__dict__.get("_identite_avant_rafale", {}).pop(after.id, None)
             await self._noter_action_destructrice_admin(after, actor)
             return
         # Identité d'AVANT la première modification de cet auteur, remise dès
@@ -7059,6 +7065,9 @@ class AutoMod(commands.Cog, name="Automod"):
             en_cours = self.__dict__.setdefault("_identite_en_cours", set())
             for _ in range(15):  # le 429 de ce PATCH a duré 25 min au 6e test
                 await asyncio.sleep(120)
+                # Référence remplacée (nouveau raid) : cette remise n'a plus lieu d'être (revue de sécurité).
+                if self.__dict__.get("_identite_avant_rafale", {}).get(guild.id) is not avant:
+                    return
                 if guild.id in en_cours:
                     continue
                 en_cours.add(guild.id)
