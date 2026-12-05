@@ -1448,6 +1448,15 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             for champ, valeur in balayage.items():
                 total[champ] += valeur
 
+            # 05/12/2026 (5e test) : un audit log en 429 privait les passes des
+            # suppressions de salons ; seul le filet final les recréait, 2 min après
+            # les permissions. L'empreinte ne dépend pas de l'audit log : salons d'abord.
+            # Sans doublon : chaque passe consulte channel_map avant de recréer.
+            for champ, valeur in (await self._restaurer_depuis_empreinte(
+                guild, channel_map, role_map, channel_snapshots
+            )).items():
+                total[champ] = total.get(champ, 0) + valeur
+
             for delay in RESTORE_DRAIN_DELAYS:
                 await asyncio.sleep(delay)
                 current = await self._rollback_once(

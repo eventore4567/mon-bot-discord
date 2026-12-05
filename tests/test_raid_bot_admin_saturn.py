@@ -462,7 +462,9 @@ def test_objet_recree_puis_supprime_n_est_plus_masque_au_filet():
         asyncio.run(scenario())
     finally:
         v55.RESTORE_DRAIN_DELAYS = ancien
-    assert vus[1] == {}  # le filet peut recréer l'ancien salon
+    # Depuis le 5e test, le filet passe au début ET à la fin de chaque restauration :
+    # vus[2] est le premier passage de la seconde restauration.
+    assert vus[2] == {}  # le filet peut recréer l'ancien salon
 
 
 def test_identite_non_remise_pour_un_autre_auteur():
@@ -1191,3 +1193,44 @@ def test_proprietaire_ou_exempte_jamais_derank():
     cog.is_antinuke_exempt = AsyncMock(return_value=True)
     asyncio.run(cog._deranker_inviteur(guild2, RAIDER, "raid"))
     exempte.remove_roles.assert_not_awaited()
+
+
+def test_webhook_supprime_ses_messages_purges():
+    # 5e test : 7 à 9 pings de webhook restaient par salon après sa suppression.
+    cog = _cog()
+    salon = SimpleNamespace(id=5, purge=AsyncMock(return_value=[1, 2, 3]))
+    asyncio.run(cog._purger_webhook(salon, 99, attente=0))
+    check = salon.purge.await_args.kwargs["check"]
+    assert check(SimpleNamespace(webhook_id=99)) and not check(SimpleNamespace(webhook_id=98))
+
+
+def test_salons_recrees_avant_les_passes_de_permissions():
+    # 5e test : audit log en 429, les 2 salons supprimés ne revenaient qu'à la fin.
+    guild = _guild()
+    guild.get_channel = Mock(return_value=None)
+    guild.get_role = Mock(return_value=None)
+    r = _restaurateur_vide()
+    ordre = []
+
+    async def filet(*_a):
+        ordre.append("filet")
+        return {}
+
+    async def passe(*_a, **_k):
+        ordre.append("passe")
+        return {}
+
+    r._restaurer_depuis_empreinte = filet
+    r._rollback_once = passe
+    r._balayage_audit = AsyncMock(return_value={})
+    r._reconcile_restored_channels = AsyncMock()
+    r._appliquer_ecrasements = AsyncMock(return_value={})
+    r._send_summary = AsyncMock()
+    r.bot.db = SimpleNamespace(fetchone=AsyncMock(return_value=None))
+    import cogs.antinuke_emergency_v55 as v55
+    ancien_delais, v55.RESTORE_DRAIN_DELAYS = v55.RESTORE_DRAIN_DELAYS, (0,)
+    try:
+        asyncio.run(r.restore_burst(guild, RAIDER, "raid"))
+    finally:
+        v55.RESTORE_DRAIN_DELAYS = ancien_delais
+    assert ordre[0] == "filet"

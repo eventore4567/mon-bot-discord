@@ -4595,6 +4595,11 @@ class AutoMod(commands.Cog, name="Automod"):
                 await webhook.delete(reason="SentriX anti-nuke : webhook qui pingue @everyone avec une invitation")
                 # Marqué seulement une fois supprimé : un échec passager doit être retenté (Codex, PR 755).
                 traites.add(message.webhook_id)
+                # 05/12/2026 (5e test) : 7 à 9 pings restaient par salon. Une fois le webhook
+                # supprimé, plus rien ne le retrouve (ni _neutraliser_webhooks, ni la purge par auteur).
+                tache = asyncio.create_task(self._purger_webhook(getattr(message, "channel", None), message.webhook_id))
+                self.__dict__.setdefault("_taches_purge", set()).add(tache)
+                tache.add_done_callback(self._taches_purge.discard)
             except discord.HTTPException:
                 logger.warning("Anti-nuke : webhook %s non supprimé guild=%s.", message.webhook_id, message.guild.id)
         try:
@@ -4603,6 +4608,20 @@ class AutoMod(commands.Cog, name="Automod"):
         except discord.HTTPException:
             pass
         return True
+
+    async def _purger_webhook(self, salon, webhook_id: int, attente: float = 5.0) -> None:
+        """Les messages d'un webhook de raid supprimé, effacés par lots de 100 dans son salon."""
+        await asyncio.sleep(attente)
+        if not hasattr(salon, "purge"):
+            return
+        try:
+            supprimes = await salon.purge(
+                limit=500, check=lambda m: getattr(m, "webhook_id", None) == webhook_id,
+                reason="SentriX anti-nuke : spam d'un webhook de raid",
+            )
+            logger.info("Anti-nuke : %s message(s) du webhook %s purgés salon=%s.", len(supprimes), webhook_id, salon.id)
+        except discord.HTTPException:
+            logger.warning("Anti-nuke : spam du webhook %s non purgé salon=%s.", webhook_id, getattr(salon, "id", None))
 
     async def _neutraliser_webhooks(self, guild: discord.Guild, actor_id: int) -> None:
         """Supprime les webhooks créés par le raideur et le spam qu'ils ont posté.
@@ -7190,6 +7209,13 @@ class AutoMod(commands.Cog, name="Automod"):
         if is_bot_owner_id(actor_id):
             logger.warning("Anti-nuke ignoré pour le propriétaire vérifié de SentriX sur %s.", guild.id)
             return None
+        # 05/12/2026 (5e test) : une fois le raideur banni, les restaurations de SentriX
+        # lui restaient attribuées par l'audit log ; toutes les 20 s une nouvelle passe
+        # complète et une nouvelle carte d'incident (72 cartes en 4 min).
+        if guild.get_member(actor_id) is None and time.monotonic() - self.__dict__.get(
+            "_nukers_bannis", {}
+        ).get((int(guild.id), actor_id), -1e9) < 600:
+            return None
         cible = guild.get_member(actor_id) or discord.Object(id=actor_id)
         try:
             if await self.is_antinuke_exempt(guild, cible):
@@ -7203,13 +7229,6 @@ class AutoMod(commands.Cog, name="Automod"):
             )
             return None
 
-        # 05/12/2026 (5e test) : une fois le raideur banni, les restaurations de SentriX
-        # lui restaient attribuées par l'audit log ; toutes les 20 s une nouvelle passe
-        # complète et une nouvelle carte (72 cartes en 4 min).
-        if guild.get_member(actor_id) is None and time.monotonic() - self.__dict__.get(
-            "_nukers_bannis", {}
-        ).get((int(guild.id), actor_id), -1e9) < 600:
-            return None
         etait_bot = bool(getattr(cible, "bot", False))
 
         sanction_tentee = False
@@ -7230,7 +7249,10 @@ class AutoMod(commands.Cog, name="Automod"):
                 # 3 — Sanction.
                 retire = await self._sanctionner_nuker(guild, actor_id, reason)
                 if etait_bot:
-                    await self._deranker_inviteur(guild, actor_id, reason)
+                    # En tâche de fond : une lecture d'audit log en pleine rafale de 429 retardait la restauration.
+                    tache = asyncio.create_task(self._deranker_inviteur(guild, actor_id, reason))
+                    self.__dict__.setdefault("_taches_purge", set()).add(tache)
+                    tache.add_done_callback(self._taches_purge.discard)
                 await self._neutraliser_webhooks(guild, actor_id)
                 await self._purger_messages_raideur(guild, actor_id)
                 await self._restaurer_identite_serveur(guild, actor_id)
