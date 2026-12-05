@@ -4633,6 +4633,7 @@ class AutoMod(commands.Cog, name="Automod"):
         except discord.HTTPException:
             logger.warning("Anti-nuke : webhooks illisibles guild=%s.", guild.id)
             return
+        complet = True
         par_salon: dict[int, set[int]] = {}
         for webhook in webhooks:
             if getattr(getattr(webhook, "user", None), "id", None) != actor_id:
@@ -4641,7 +4642,10 @@ class AutoMod(commands.Cog, name="Automod"):
                 await webhook.delete(reason=f"SentriX anti-nuke : webhook du raideur {actor_id}")
                 par_salon.setdefault(webhook.channel_id, set()).add(webhook.id)
             except discord.HTTPException:
+                complet = False
                 logger.warning("Anti-nuke : webhook %s non supprimé guild=%s.", webhook.id, guild.id)
+        if complet:
+            self.__dict__.setdefault("_webhooks_neutralises", set()).add((int(guild.id), int(actor_id)))
         for channel_id, ids in par_salon.items():
             salon = guild.get_channel(channel_id)
             if salon is None or not hasattr(salon, "purge"):
@@ -7212,9 +7216,18 @@ class AutoMod(commands.Cog, name="Automod"):
         # 05/12/2026 (5e test) : une fois le raideur banni, les restaurations de SentriX
         # lui restaient attribuées par l'audit log ; toutes les 20 s une nouvelle passe
         # complète et une nouvelle carte d'incident (72 cartes en 4 min).
+        cle_banni = (int(guild.id), actor_id)
         if guild.get_member(actor_id) is None and time.monotonic() - self.__dict__.get(
             "_nukers_bannis", {}
-        ).get((int(guild.id), actor_id), -1e9) < 600:
+        ).get(cle_banni, -1e9) < 600:
+            # Ses webhooks restent actifs après le ban : un nettoyage raté se retente,
+            # sans nouvelle sanction ni carte (Codex, PR 759).
+            derniers = self.__dict__.setdefault("_derniere_sanction_nuke", {})
+            if cle_banni not in self.__dict__.setdefault("_webhooks_neutralises", set()) and (
+                time.monotonic() - derniers.get(cle_banni, -1e9) >= NUKE_PUNISH_COOLDOWN_SECONDS
+            ):
+                derniers[cle_banni] = time.monotonic()
+                await self._neutraliser_webhooks(guild, actor_id)
             return None
         cible = guild.get_member(actor_id) or discord.Object(id=actor_id)
         try:
@@ -7307,7 +7320,17 @@ class AutoMod(commands.Cog, name="Automod"):
         """
         from utils.owner_access import is_bot_owner_id
 
-        inviteur = await self.get_audit_actor(guild, discord.AuditLogAction.bot_add, bot_id)
+        # Recherche ciblée : get_audit_actor ne remonte que 90 s, or le bot peut être là
+        # depuis longtemps avant d'attaquer (Codex, PR 759).
+        inviteur = None
+        try:
+            async for entree in guild.audit_logs(limit=50, action=discord.AuditLogAction.bot_add):
+                if getattr(entree.target, "id", None) == bot_id:
+                    inviteur = entree.user
+                    break
+        except discord.HTTPException:
+            logger.warning("Anti-nuke : inviteur du bot %s introuvable guild=%s.", bot_id, guild.id)
+            return
         membre = guild.get_member(getattr(inviteur, "id", 0) or 0)
         if (
             membre is None or membre.bot or membre.id == getattr(guild, "owner_id", None)

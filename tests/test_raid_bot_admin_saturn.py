@@ -296,7 +296,7 @@ def test_deux_bots_sanctionnes_ensemble_restaurations_l_une_apres_l_autre():
         fetchall=AsyncMock(return_value=[]), fetchone=AsyncMock(return_value=None))))
     en_cours = {"n": 0, "max": 0}
 
-    async def filet(*_a):
+    async def filet(*_a, **_k):
         en_cours["n"] += 1
         en_cours["max"] = max(en_cours["max"], en_cours["n"])
         await asyncio.sleep(0.02)
@@ -383,7 +383,7 @@ def test_rattrapage_reutilise_les_objets_deja_recrees():
     r = _restaurateur_vide()
     cartes = []
 
-    async def filet(_g, channel_map, *_a):
+    async def filet(_g, channel_map, *_a, **_k):
         cartes.append(channel_map)
         channel_map.setdefault(1, "salon recréé")
         return {}
@@ -446,7 +446,7 @@ def test_objet_recree_puis_supprime_n_est_plus_masque_au_filet():
     r = _restaurateur_vide()
     vus = []
 
-    async def filet(_g, channel_map, *_a):
+    async def filet(_g, channel_map, *_a, **_k):
         vus.append(dict(channel_map))
         channel_map.setdefault(1, SimpleNamespace(id=500))
         return {}
@@ -1170,8 +1170,12 @@ def _inviteur(guild, *, ident=77, roles=None):
 def test_inviteur_du_bot_de_raid_derank():
     guild = _guild()
     membre = _inviteur(guild)
+    # Bot ajouté bien avant l'attaque : une autre entrée bot_add, plus récente, passe d'abord (Codex, PR 759).
+    guild.audit_logs = lambda **_k: _aiter([
+        SimpleNamespace(target=SimpleNamespace(id=12345), user=SimpleNamespace(id=OWNER)),
+        SimpleNamespace(target=SimpleNamespace(id=RAIDER), user=SimpleNamespace(id=77)),
+    ])
     cog = _cog()
-    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=77))
     cog.is_antinuke_exempt = AsyncMock(return_value=False)
     cog._journal_securite = AsyncMock()
     asyncio.run(cog._deranker_inviteur(guild, RAIDER, "raid"))
@@ -1181,15 +1185,15 @@ def test_inviteur_du_bot_de_raid_derank():
 def test_proprietaire_ou_exempte_jamais_derank():
     guild = _guild()
     proprio = _inviteur(guild, ident=OWNER)
+    guild.audit_logs = lambda **_k: _aiter([SimpleNamespace(target=SimpleNamespace(id=RAIDER), user=SimpleNamespace(id=OWNER))])
     cog = _cog()
-    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=OWNER))
     cog.is_antinuke_exempt = AsyncMock(return_value=False)
     cog._journal_securite = AsyncMock()
     asyncio.run(cog._deranker_inviteur(guild, RAIDER, "raid"))
     proprio.remove_roles.assert_not_awaited()
     guild2 = _guild()
     exempte = _inviteur(guild2)
-    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=77))
+    guild2.audit_logs = lambda **_k: _aiter([SimpleNamespace(target=SimpleNamespace(id=RAIDER), user=SimpleNamespace(id=77))])
     cog.is_antinuke_exempt = AsyncMock(return_value=True)
     asyncio.run(cog._deranker_inviteur(guild2, RAIDER, "raid"))
     exempte.remove_roles.assert_not_awaited()
@@ -1212,7 +1216,7 @@ def test_salons_recrees_avant_les_passes_de_permissions():
     r = _restaurateur_vide()
     ordre = []
 
-    async def filet(*_a):
+    async def filet(*_a, **_k):
         ordre.append("filet")
         return {}
 
@@ -1234,3 +1238,44 @@ def test_salons_recrees_avant_les_passes_de_permissions():
     finally:
         v55.RESTORE_DRAIN_DELAYS = ancien_delais
     assert ordre[0] == "filet"
+
+
+def test_webhooks_non_supprimes_retentes_apres_le_ban_sans_carte():
+    # Codex PR 759 : le ban ne coupe pas les webhooks ; un nettoyage raté doit se retenter.
+    import cogs.security_v2_runtime as sv2
+
+    guild = _guild()
+    guild.get_member = Mock(return_value=None)
+    cog = _cog()
+    cog._nukers_bannis = {(guild.id, RAIDER): __import__("time").monotonic()}
+    cog._neutraliser_webhooks = AsyncMock()
+    cog._sanctionner_nuker = AsyncMock()
+    journal = AsyncMock()
+    ancien, sv2._write_incident = sv2._write_incident, journal
+    try:
+        asyncio.run(cog.punish_nuker(guild, RAIDER, "raid"))
+        cog._webhooks_neutralises = {(guild.id, RAIDER)}
+        cog._derniere_sanction_nuke = {}
+        asyncio.run(cog.punish_nuker(guild, RAIDER, "raid"))
+    finally:
+        sv2._write_incident = ancien
+    cog._neutraliser_webhooks.assert_awaited_once()
+    cog._sanctionner_nuker.assert_not_awaited()
+    journal.assert_not_awaited()
+
+
+def test_filet_du_debut_ne_recree_pas_les_roles():
+    # Codex PR 759 : un rôle recréé depuis l'empreinte masquerait son instantané de suppression.
+    import utils.empreinte_serveur as es
+
+    guild = _guild()
+    r = _restaurateur_vide()
+    r._restore_role = AsyncMock()
+    lire, disparus = es.lire, es.disparus
+    es.lire = AsyncMock(return_value={"x": 1})
+    es.disparus = lambda *_a: {"roles": [{"id": 9}], "categories": [], "salons": []}
+    try:
+        asyncio.run(r._restaurer_depuis_empreinte(guild, {}, {}, {}, roles_aussi=False))
+    finally:
+        es.lire, es.disparus = lire, disparus
+    r._restore_role.assert_not_awaited()
