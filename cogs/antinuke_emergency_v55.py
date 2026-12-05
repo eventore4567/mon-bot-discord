@@ -1073,6 +1073,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         channel_snapshots: dict[int, dict[str, Any]],
         depuis: int | None = None,
         etats_initiaux: dict[tuple[str, int], dict[str, Any]] | None = None,
+        noms_audit: dict[int, str] | None = None,
     ) -> dict[str, int]:
         cutoff = depuis if depuis is not None else int(time.time()) - DAMAGE_WINDOW_SECONDS
         rows = await self.bot.db.fetchall(
@@ -1214,6 +1215,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 else:
                     result["failed"] += 1
             elif row["action_type"] == "channel_update":
+                nom_audit = (noms_audit or {}).get(int(row["target_id"] or 0))
+                if nom_audit:
+                    payload = {**payload, "name": nom_audit}
                 if await self._restore_channel_state(guild, payload, channel_map, role_map):
                     result["channels_reverted"] += 1
                     handled_ids.add(int(row["id"]))
@@ -1286,6 +1290,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         actor_id: int,
         depuis: int,
         channel_map: dict[int, discord.abc.GuildChannel],
+        noms_audit: dict[int, str] | None = None,
     ) -> dict[str, int]:
         """Après la sanction : salons créés ou renommés par l'auteur, lus dans l'audit log.
 
@@ -1297,7 +1302,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         bilan = {"channels_deleted": 0, "channels_reverted": 0, "failed": 0}
         recrees = {int(getattr(objet, "id", 0)) for objet in channel_map.values()}
         apres = datetime.fromtimestamp(depuis - 5, tz=timezone.utc)
-        noms: dict[int, str] = {}
+        # Noms d'origine gardés pour tout l'incident : les passes de rollback
+        # suivantes ne doivent pas remettre un nom intermédiaire (Codex, PR 755).
+        noms = noms_audit if noms_audit is not None else {}
         raison = f"SentriX anti-nuke V55 : action du nuker {actor_id}"
         try:
             # Avec ``after``, du plus ancien au plus récent : le premier renommage porte le nom d'origine.
@@ -1362,8 +1369,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             # passe précédente avait déjà restauré (Codex, PR 754).
             carte = self._cartes_incident.get(guild.id)
             if carte is None or time.monotonic() - carte[0] > _CARTE_INCIDENT_S:
-                carte = (time.monotonic(), {}, {}, {}, {})
-            debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux = carte
+                carte = (time.monotonic(), {}, {}, {}, {}, {})
+            debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux, noms_audit = carte
             # Un objet recréé puis supprimé depuis ne doit plus masquer l'ancien ID
             # au filet : sinon il ne serait jamais recréé.
             for ancien, objet in list(channel_map.items()):
@@ -1374,7 +1381,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 if guild.get_role(getattr(objet, "id", 0)) is None:
                     role_map.pop(ancien, None)
 
-            balayage = await self._balayage_audit(guild, int(actor_id), depuis, channel_map)
+            balayage = await self._balayage_audit(guild, int(actor_id), depuis, channel_map, noms_audit)
             for champ, valeur in balayage.items():
                 total[champ] += valeur
 
@@ -1388,6 +1395,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     channel_snapshots,
                     depuis=depuis,
                     etats_initiaux=etats_initiaux,
+                    noms_audit=noms_audit,
                 )
                 for field in total:
                     total[field] += int(current.get(field, 0))
@@ -1431,7 +1439,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             self._restaures_recemment[(int(guild.id), int(actor_id))] = time.monotonic()
             # Début d'incident conservé : la carte expire vraiment 10 min après.
             self._cartes_incident[guild.id] = (
-                debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux
+                debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux, noms_audit
             )
             return total
 

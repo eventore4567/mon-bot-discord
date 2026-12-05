@@ -729,3 +729,53 @@ def test_second_raid_retrouve_les_salons_recrees_dans_l_empreinte():
     asyncio.run(empreinte_serveur.remplacer_ids(db, 10, {1: 11, 2: 12, 5: 15}))
     salon = json.loads(stock["contenu_json"])["salons"][0]
     assert (salon["id"], salon["category_id"], salon["overwrites"][0]["id"]) == (11, 12, 15)
+
+
+def test_suppression_de_webhook_ratee_est_retentee():
+    """Codex PR 755 : un échec passager marquait le webhook comme traité pour toujours."""
+    guild = _guild()
+    cog = _cog()
+    webhook = SimpleNamespace(user=SimpleNamespace(id=RAIDER, bot=True),
+                              delete=AsyncMock(side_effect=[discord.HTTPException(Mock(status=500), "x"), None]))
+    cog.bot.fetch_webhook = AsyncMock(return_value=webhook)
+
+    async def scenario():
+        for _ in range(2):
+            await cog._message_de_bot_raideur(_message_webhook(guild))
+
+    asyncio.run(scenario())
+    assert webhook.delete.await_count == 2
+
+
+def test_nom_retrouve_dans_l_audit_log_gagne_sur_le_rollback():
+    """Codex PR 755 : « Original → Raid 1 » perdu (429), « Raid 1 → Raid 2 » enregistré.
+    Le balayage remettait « Original », puis le rollback remettait « Raid 1 »."""
+    import json
+
+    guild = _guild()
+    salon = SimpleNamespace(id=200, name="Raid 2", edit=AsyncMock())
+    guild.get_channel = lambda i: salon if i == 200 else None
+    guild.audit_logs = lambda **_k: _aiter([
+        SimpleNamespace(action=discord.AuditLogAction.channel_update, target=SimpleNamespace(id=200),
+                        before=SimpleNamespace(name="Original")),
+    ])
+    ligne = {"id": 1, "action_type": "channel_update", "target_id": 200,
+             "payload_json": json.dumps({"id": 200, "name": "Raid 1", "_t": 5})}
+    r = _restaurateur_vide()
+    r.bot.db.fetchall = AsyncMock(return_value=[ligne])
+    r.bot.db.execute = AsyncMock()
+    vus = []
+
+    async def restaurer_etat(_g, payload, *_a):
+        vus.append(payload["name"])
+        return True
+
+    r._restore_channel_state = restaurer_etat
+    noms: dict = {}
+
+    async def scenario():
+        await r._balayage_audit(guild, RAIDER, 0, {}, noms)
+        await r._rollback_once(guild, RAIDER, {}, {}, {}, depuis=0, etats_initiaux={}, noms_audit=noms)
+
+    asyncio.run(scenario())
+    assert vus == ["Original"]

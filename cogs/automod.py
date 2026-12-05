@@ -4533,9 +4533,10 @@ class AutoMod(commands.Cog, name="Automod"):
                 return False
             if await self._bot_is_allowlisted(message.guild.id, createur.id):
                 return False
-            traites.add(message.webhook_id)
             try:
                 await webhook.delete(reason="SentriX anti-nuke : webhook qui pingue @everyone avec une invitation")
+                # Marqué seulement une fois supprimé : un échec passager doit être retenté (Codex, PR 755).
+                traites.add(message.webhook_id)
             except discord.HTTPException:
                 logger.warning("Anti-nuke : webhook %s non supprimé guild=%s.", message.webhook_id, message.guild.id)
         try:
