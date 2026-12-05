@@ -1023,17 +1023,24 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             if snapshot.get("user_limit") is not None:
                 kwargs["user_limit"] = int(snapshot["user_limit"])
 
+        # 05/12/2026 : chaque passe renvoyait position et catégorie de chaque salon.
+        # Discord traite ça par la route « positions », très limitée : 815 refus à
+        # 7 s d'attente, la restauration durait des minutes. On n'envoie que ce
+        # qui diffère réellement de l'état actuel.
+        cible_categorie = kwargs.get("category")
+        if "category" not in kwargs or getattr(channel, "category_id", None) == getattr(cible_categorie, "id", None):
+            kwargs.pop("category", None)
+            kwargs.pop("position", None)
+        for champ in ("name", "overwrites", "topic", "nsfw", "slowmode_delay", "bitrate", "user_limit"):
+            if champ in kwargs and getattr(channel, champ, object()) == kwargs[champ]:
+                kwargs.pop(champ)
+        if set(kwargs) <= {"reason"}:
+            return True
         try:
             await channel.edit(**kwargs)
             return True
         except (discord.Forbidden, discord.HTTPException, TypeError, ValueError):
-            safe = {
-                "overwrites": kwargs["overwrites"],
-                "position": kwargs["position"],
-                "reason": reason,
-            }
-            if "category" in kwargs:
-                safe["category"] = kwargs["category"]
+            safe = {cle: kwargs[cle] for cle in ("overwrites", "position", "category", "reason") if cle in kwargs}
             try:
                 await channel.edit(**safe)
                 return True

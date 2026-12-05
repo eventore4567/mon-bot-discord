@@ -6700,7 +6700,12 @@ class AutoMod(commands.Cog, name="Automod"):
                 except Exception:
                     logger.exception("Mode raid : arrivée non traitée guild=%s", member.guild.id)
 
-        if conf["antibot"] and member.bot:
+        # 05/12/2026 : l'anti-bot est coupé par défaut ; un bot de raid arrive avec
+        # « Administrateur » et a pingé 80 s plus tard. L'anti-nuke suffit à le refuser.
+        if member.bot and (
+            conf["antibot"]
+            or (conf.get("antinuke") and getattr(member.guild_permissions, "administrator", False))
+        ):
             if await self._bot_is_allowlisted(member.guild.id, member.id):
                 await self.add_risk_signal(member.guild, member.id, "bot_allowlisted_join", 5, reason="Bot allowlisté ajouté au serveur", target=member)
                 return
@@ -7203,6 +7208,7 @@ class AutoMod(commands.Cog, name="Automod"):
             )
             return None
 
+        sanction_tentee = False
         try:
             # 2 — Une seule réponse par attaque : une rafale déclenche ce chemin
             # depuis plusieurs écouteurs à la fois.
@@ -7215,6 +7221,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 if maintenant - derniers.get(cle, -1e9) < NUKE_PUNISH_COOLDOWN_SECONDS:
                     return None
                 derniers[cle] = maintenant
+                sanction_tentee = True
 
                 # 3 — Sanction.
                 retire = await self._sanctionner_nuker(guild, actor_id, reason)
@@ -7254,13 +7261,16 @@ class AutoMod(commands.Cog, name="Automod"):
                     # Une restauration partielle n'annule jamais la sanction.
                     logger.exception("Restauration anti-nuke incomplète guild=%s actor=%s.", guild.id, actor_id)
         finally:
-            # 5 — Journal d'incident de la sécurité V2, même si la sanction a échoué.
-            try:
-                from cogs import security_v2_runtime
+            # 5 — Journal d'incident de la sécurité V2, même si la sanction a échoué,
+            # mais seulement si elle a été tentée : un appel écarté par le délai de
+            # 20 s écrivait une carte par ping du raid (05/12/2026, 3 min de cartes).
+            if sanction_tentee:
+                try:
+                    from cogs import security_v2_runtime
 
-                await security_v2_runtime._write_incident(self.bot, guild, actor_id, reason)
-            except Exception:
-                logger.exception("Journal d'incident anti-nuke impossible guild=%s.", guild.id)
+                    await security_v2_runtime._write_incident(self.bot, guild, actor_id, reason)
+                except Exception:
+                    logger.exception("Journal d'incident anti-nuke impossible guild=%s.", guild.id)
 
     async def _sanctionner_nuker(self, guild: discord.Guild, actor_id: int, reason: str) -> bool:
         """La sanction elle-même : rôles à risque retirés, ban (même absent), replis.
