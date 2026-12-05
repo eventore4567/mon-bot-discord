@@ -7203,6 +7203,15 @@ class AutoMod(commands.Cog, name="Automod"):
             )
             return None
 
+        # 05/12/2026 (5e test) : une fois le raideur banni, les restaurations de SentriX
+        # lui restaient attribuées par l'audit log ; toutes les 20 s une nouvelle passe
+        # complète et une nouvelle carte (72 cartes en 4 min).
+        if guild.get_member(actor_id) is None and time.monotonic() - self.__dict__.get(
+            "_nukers_bannis", {}
+        ).get((int(guild.id), actor_id), -1e9) < 600:
+            return None
+        etait_bot = bool(getattr(cible, "bot", False))
+
         sanction_tentee = False
         try:
             # 2 — Une seule réponse par attaque : une rafale déclenche ce chemin
@@ -7220,6 +7229,8 @@ class AutoMod(commands.Cog, name="Automod"):
 
                 # 3 — Sanction.
                 retire = await self._sanctionner_nuker(guild, actor_id, reason)
+                if etait_bot:
+                    await self._deranker_inviteur(guild, actor_id, reason)
                 await self._neutraliser_webhooks(guild, actor_id)
                 await self._purger_messages_raideur(guild, actor_id)
                 await self._restaurer_identite_serveur(guild, actor_id)
@@ -7267,6 +7278,39 @@ class AutoMod(commands.Cog, name="Automod"):
                 except Exception:
                     logger.exception("Journal d'incident anti-nuke impossible guild=%s.", guild.id)
 
+    async def _deranker_inviteur(self, guild: discord.Guild, bot_id: int, reason: str) -> None:
+        """Retire les rôles à risque de celui qui a ajouté le bot de raid (compte compromis ou complice).
+
+        Jamais le propriétaire, un bot ou un compte exempté de l'anti-nuke.
+        """
+        from utils.owner_access import is_bot_owner_id
+
+        inviteur = await self.get_audit_actor(guild, discord.AuditLogAction.bot_add, bot_id)
+        membre = guild.get_member(getattr(inviteur, "id", 0) or 0)
+        if (
+            membre is None or membre.bot or membre.id == getattr(guild, "owner_id", None)
+            or is_bot_owner_id(membre.id) or await self.is_antinuke_exempt(guild, membre)
+        ):
+            return
+        roles = [
+            r for r in membre.roles
+            if r != guild.default_role and not getattr(r, "managed", False)
+            and any(getattr(r.permissions, p, False) for p in DANGEROUS_PERMS)
+        ]
+        if not roles:
+            return
+        try:
+            await membre.remove_roles(*roles, reason=f"AutoMod anti-nuke : a ajouté le bot de raid {bot_id}")
+            echec = False
+        except discord.HTTPException:
+            echec = True
+        await self._journal_securite(
+            guild, titre="Anti-nuke : inviteur du bot", auteur=membre, protection="Anti-nuke",
+            regle="A ajouté un bot qui a attaqué le serveur", motif=reason,
+            action="Rôles à risque non retirés (rôle de SentriX trop bas)" if echec else "Rôles à risque retirés",
+            echec=echec,
+        )
+
     async def _sanctionner_nuker(self, guild: discord.Guild, actor_id: int, reason: str) -> bool:
         """La sanction elle-même : rôles à risque retirés, ban (même absent), replis.
 
@@ -7288,7 +7332,9 @@ class AutoMod(commands.Cog, name="Automod"):
         if member:
             dangerous_roles = [
                 r for r in member.roles
-                if r != guild.default_role and any(getattr(r.permissions, p, False) for p in DANGEROUS_PERMS)
+                # Rôle intégré d'un bot : Discord refuse toujours de le retirer, la requête retardait le ban.
+                if r != guild.default_role and not getattr(r, "managed", False)
+                and any(getattr(r.permissions, p, False) for p in DANGEROUS_PERMS)
             ]
             try:
                 if dangerous_roles:

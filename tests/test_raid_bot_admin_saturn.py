@@ -1110,3 +1110,84 @@ def test_position_differente_restauree_sans_categorie():
         asyncio.run(r._restore_channel_state(guild, snapshot, {}, {}))
     kwargs = salon.edit.await_args.kwargs
     assert kwargs["position"] == 5 and "category" not in kwargs and "name" not in kwargs
+
+
+# ---------------------------------------------------------------- 5e test réel, 05/12/2026 16:04 UTC
+# Banni à 16:04:17, le raideur restait l'auteur des restaurations de SentriX dans
+# l'audit log : nouvelle passe complète et nouvelle carte toutes les 20 s.
+
+
+def test_raideur_deja_banni_aucune_nouvelle_passe_ni_carte():
+    import cogs.security_v2_runtime as sv2
+
+    guild = _guild()
+    guild.get_member = Mock(return_value=None)
+    cog = _cog()
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    cog._nukers_bannis = {(guild.id, RAIDER): __import__("time").monotonic()}
+    cog._sanctionner_nuker = AsyncMock(return_value=True)
+    journal = AsyncMock()
+    ancien, sv2._write_incident = sv2._write_incident, journal
+    try:
+        asyncio.run(cog.punish_nuker(guild, RAIDER, "Modification massive des permissions de salons"))
+    finally:
+        sv2._write_incident = ancien
+    cog._sanctionner_nuker.assert_not_awaited()
+    journal.assert_not_awaited()
+
+
+def test_role_integre_du_bot_pas_retire_avant_le_ban():
+    guild = _guild()
+    raider = _bot_admin(guild)
+    integre = SimpleNamespace(managed=True, permissions=SimpleNamespace(administrator=True))
+    raider.roles = [integre]
+    raider.remove_roles = AsyncMock()
+    guild.get_member = Mock(return_value=raider)
+    guild.default_role = object()
+    guild.ban = AsyncMock()
+    cog = _cog()
+    cog._journal_securite = AsyncMock()
+    try:
+        asyncio.run(cog._sanctionner_nuker(guild, RAIDER, "raid"))
+    except Exception:
+        pass  # le MP de fin n'est pas simulé ici
+    raider.remove_roles.assert_not_awaited()
+    guild.ban.assert_awaited()
+
+
+def _inviteur(guild, *, ident=77, roles=None):
+    membre = SimpleNamespace(id=ident, bot=False, remove_roles=AsyncMock(),
+                             roles=roles if roles is not None else [
+                                 SimpleNamespace(managed=False, permissions=SimpleNamespace(administrator=True))
+                             ])
+    guild.get_member = Mock(side_effect=lambda i: membre if i == ident else None)
+    guild.default_role = object()
+    return membre
+
+
+def test_inviteur_du_bot_de_raid_derank():
+    guild = _guild()
+    membre = _inviteur(guild)
+    cog = _cog()
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=77))
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    cog._journal_securite = AsyncMock()
+    asyncio.run(cog._deranker_inviteur(guild, RAIDER, "raid"))
+    membre.remove_roles.assert_awaited_once()
+
+
+def test_proprietaire_ou_exempte_jamais_derank():
+    guild = _guild()
+    proprio = _inviteur(guild, ident=OWNER)
+    cog = _cog()
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=OWNER))
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    cog._journal_securite = AsyncMock()
+    asyncio.run(cog._deranker_inviteur(guild, RAIDER, "raid"))
+    proprio.remove_roles.assert_not_awaited()
+    guild2 = _guild()
+    exempte = _inviteur(guild2)
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=77))
+    cog.is_antinuke_exempt = AsyncMock(return_value=True)
+    asyncio.run(cog._deranker_inviteur(guild2, RAIDER, "raid"))
+    exempte.remove_roles.assert_not_awaited()
