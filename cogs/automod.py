@@ -4595,6 +4595,11 @@ class AutoMod(commands.Cog, name="Automod"):
                 await webhook.delete(reason="SentriX anti-nuke : webhook qui pingue @everyone avec une invitation")
                 # Marqué seulement une fois supprimé : un échec passager doit être retenté (Codex, PR 755).
                 traites.add(message.webhook_id)
+                # 05/12/2026 (5e test) : 7 à 9 pings restaient par salon. Une fois le webhook
+                # supprimé, plus rien ne le retrouve (ni _neutraliser_webhooks, ni la purge par auteur).
+                tache = asyncio.create_task(self._purger_webhook(getattr(message, "channel", None), message.webhook_id))
+                self.__dict__.setdefault("_taches_purge", set()).add(tache)
+                tache.add_done_callback(self._taches_purge.discard)
             except discord.HTTPException:
                 logger.warning("Anti-nuke : webhook %s non supprimé guild=%s.", message.webhook_id, message.guild.id)
         try:
@@ -4604,16 +4609,33 @@ class AutoMod(commands.Cog, name="Automod"):
             pass
         return True
 
+    async def _purger_webhook(self, salon, webhook_id: int, attente: float = 5.0) -> None:
+        """Les messages d'un webhook de raid supprimé, effacés par lots de 100 dans son salon."""
+        await asyncio.sleep(attente)
+        if not hasattr(salon, "purge"):
+            return
+        try:
+            supprimes = await salon.purge(
+                limit=500, check=lambda m: getattr(m, "webhook_id", None) == webhook_id,
+                reason="SentriX anti-nuke : spam d'un webhook de raid",
+            )
+            logger.info("Anti-nuke : %s message(s) du webhook %s purgés salon=%s.", len(supprimes), webhook_id, salon.id)
+        except discord.HTTPException:
+            logger.warning("Anti-nuke : spam du webhook %s non purgé salon=%s.", webhook_id, getattr(salon, "id", None))
+
     async def _neutraliser_webhooks(self, guild: discord.Guild, actor_id: int) -> None:
         """Supprime les webhooks créés par le raideur et le spam qu'ils ont posté.
 
         Le ban ne les arrête pas : ils appartiennent au serveur, pas au bot.
         """
+        # Un succès d'une tentative précédente ne couvre pas les webhooks créés depuis (Codex, PR 759).
+        self.__dict__.setdefault("_webhooks_neutralises", set()).discard((int(guild.id), int(actor_id)))
         try:
             webhooks = await guild.webhooks()
         except discord.HTTPException:
             logger.warning("Anti-nuke : webhooks illisibles guild=%s.", guild.id)
             return
+        complet = True
         par_salon: dict[int, set[int]] = {}
         for webhook in webhooks:
             if getattr(getattr(webhook, "user", None), "id", None) != actor_id:
@@ -4622,7 +4644,10 @@ class AutoMod(commands.Cog, name="Automod"):
                 await webhook.delete(reason=f"SentriX anti-nuke : webhook du raideur {actor_id}")
                 par_salon.setdefault(webhook.channel_id, set()).add(webhook.id)
             except discord.HTTPException:
+                complet = False
                 logger.warning("Anti-nuke : webhook %s non supprimé guild=%s.", webhook.id, guild.id)
+        if complet:
+            self.__dict__.setdefault("_webhooks_neutralises", set()).add((int(guild.id), int(actor_id)))
         for channel_id, ids in par_salon.items():
             salon = guild.get_channel(channel_id)
             if salon is None or not hasattr(salon, "purge"):
@@ -7190,6 +7215,22 @@ class AutoMod(commands.Cog, name="Automod"):
         if is_bot_owner_id(actor_id):
             logger.warning("Anti-nuke ignoré pour le propriétaire vérifié de SentriX sur %s.", guild.id)
             return None
+        # 05/12/2026 (5e test) : une fois le raideur banni, les restaurations de SentriX
+        # lui restaient attribuées par l'audit log ; toutes les 20 s une nouvelle passe
+        # complète et une nouvelle carte d'incident (72 cartes en 4 min).
+        cle_banni = (int(guild.id), actor_id)
+        if guild.get_member(actor_id) is None and time.monotonic() - self.__dict__.get(
+            "_nukers_bannis", {}
+        ).get(cle_banni, -1e9) < 600:
+            # Ses webhooks restent actifs après le ban : un nettoyage raté se retente,
+            # sans nouvelle sanction ni carte (Codex, PR 759).
+            derniers = self.__dict__.setdefault("_derniere_sanction_nuke", {})
+            if cle_banni not in self.__dict__.setdefault("_webhooks_neutralises", set()) and (
+                time.monotonic() - derniers.get(cle_banni, -1e9) >= NUKE_PUNISH_COOLDOWN_SECONDS
+            ):
+                derniers[cle_banni] = time.monotonic()
+                await self._neutraliser_webhooks(guild, actor_id)
+            return None
         cible = guild.get_member(actor_id) or discord.Object(id=actor_id)
         try:
             if await self.is_antinuke_exempt(guild, cible):
@@ -7202,6 +7243,8 @@ class AutoMod(commands.Cog, name="Automod"):
                 guild.id, actor_id,
             )
             return None
+
+        etait_bot = bool(getattr(cible, "bot", False))
 
         sanction_tentee = False
         try:
@@ -7220,6 +7263,11 @@ class AutoMod(commands.Cog, name="Automod"):
 
                 # 3 — Sanction.
                 retire = await self._sanctionner_nuker(guild, actor_id, reason)
+                if etait_bot:
+                    # En tâche de fond : une lecture d'audit log en pleine rafale de 429 retardait la restauration.
+                    tache = asyncio.create_task(self._deranker_inviteur(guild, actor_id, reason))
+                    self.__dict__.setdefault("_taches_purge", set()).add(tache)
+                    tache.add_done_callback(self._taches_purge.discard)
                 await self._neutraliser_webhooks(guild, actor_id)
                 await self._purger_messages_raideur(guild, actor_id)
                 await self._restaurer_identite_serveur(guild, actor_id)
@@ -7267,6 +7315,49 @@ class AutoMod(commands.Cog, name="Automod"):
                 except Exception:
                     logger.exception("Journal d'incident anti-nuke impossible guild=%s.", guild.id)
 
+    async def _deranker_inviteur(self, guild: discord.Guild, bot_id: int, reason: str) -> None:
+        """Retire les rôles à risque de celui qui a ajouté le bot de raid (compte compromis ou complice).
+
+        Jamais le propriétaire, un bot ou un compte exempté de l'anti-nuke.
+        """
+        from utils.owner_access import is_bot_owner_id
+
+        # Recherche ciblée : get_audit_actor ne remonte que 90 s, or le bot peut être là
+        # depuis longtemps avant d'attaquer (Codex, PR 759).
+        inviteur = None
+        try:
+            async for entree in guild.audit_logs(limit=50, action=discord.AuditLogAction.bot_add):
+                if getattr(entree.target, "id", None) == bot_id:
+                    inviteur = entree.user
+                    break
+        except discord.HTTPException:
+            logger.warning("Anti-nuke : inviteur du bot %s introuvable guild=%s.", bot_id, guild.id)
+            return
+        membre = guild.get_member(getattr(inviteur, "id", 0) or 0)
+        if (
+            membre is None or membre.bot or membre.id == getattr(guild, "owner_id", None)
+            or is_bot_owner_id(membre.id) or await self.is_antinuke_exempt(guild, membre)
+        ):
+            return
+        roles = [
+            r for r in membre.roles
+            if r != guild.default_role and not getattr(r, "managed", False)
+            and any(getattr(r.permissions, p, False) for p in DANGEROUS_PERMS)
+        ]
+        if not roles:
+            return
+        try:
+            await membre.remove_roles(*roles, reason=f"AutoMod anti-nuke : a ajouté le bot de raid {bot_id}")
+            echec = False
+        except discord.HTTPException:
+            echec = True
+        await self._journal_securite(
+            guild, titre="Anti-nuke : inviteur du bot", auteur=membre, protection="Anti-nuke",
+            regle="A ajouté un bot qui a attaqué le serveur", motif=reason,
+            action="Rôles à risque non retirés (rôle de SentriX trop bas)" if echec else "Rôles à risque retirés",
+            echec=echec,
+        )
+
     async def _sanctionner_nuker(self, guild: discord.Guild, actor_id: int, reason: str) -> bool:
         """La sanction elle-même : rôles à risque retirés, ban (même absent), replis.
 
@@ -7288,7 +7379,9 @@ class AutoMod(commands.Cog, name="Automod"):
         if member:
             dangerous_roles = [
                 r for r in member.roles
-                if r != guild.default_role and any(getattr(r.permissions, p, False) for p in DANGEROUS_PERMS)
+                # Rôle intégré d'un bot : Discord refuse toujours de le retirer, la requête retardait le ban.
+                if r != guild.default_role and not getattr(r, "managed", False)
+                and any(getattr(r.permissions, p, False) for p in DANGEROUS_PERMS)
             ]
             try:
                 if dangerous_roles:

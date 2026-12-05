@@ -502,6 +502,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         channel_map: dict[int, discord.abc.GuildChannel],
         role_map: dict[int, discord.Role],
         channel_snapshots: dict[int, dict[str, Any]],
+        *,
+        roles_aussi: bool = True,
     ) -> dict[str, int]:
         """Filet de sécurité : recrée ce que l'empreinte connaît et que le serveur n'a plus.
 
@@ -542,7 +544,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         # Déjà recréé par une passe événementielle : la correspondance existe,
         # recréer une deuxième fois ferait un doublon avec des permissions
         # divergentes.
-        roles = [s for s in absents["roles"] if int(s.get("id") or 0) not in role_map]
+        roles = [s for s in absents["roles"] if roles_aussi and int(s.get("id") or 0) not in role_map]
         salons = [
             s
             for cle in ("categories", "salons")
@@ -1447,6 +1449,18 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             )
             for champ, valeur in balayage.items():
                 total[champ] += valeur
+
+            # 05/12/2026 (5e test) : un audit log en 429 privait les passes des
+            # suppressions de salons ; seul le filet final les recréait, 2 min après
+            # les permissions. L'empreinte ne dépend pas de l'audit log : salons d'abord.
+            # Sans doublon : chaque passe consulte channel_map avant de recréer, et la
+            # réconciliation finale réapplique l'instantané de suppression, plus récent.
+            # Salons seulement : un rôle recréé depuis l'empreinte masquerait son
+            # instantané de suppression, que rien ne réappliquerait (Codex, PR 759).
+            for champ, valeur in (await self._restaurer_depuis_empreinte(
+                guild, channel_map, role_map, channel_snapshots, roles_aussi=False
+            )).items():
+                total[champ] = total.get(champ, 0) + valeur
 
             for delay in RESTORE_DRAIN_DELAYS:
                 await asyncio.sleep(delay)
