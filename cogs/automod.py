@@ -6706,7 +6706,9 @@ class AutoMod(commands.Cog, name="Automod"):
             conf["antibot"]
             or (conf.get("antinuke") and getattr(member.guild_permissions, "administrator", False))
         ):
-            if await self._bot_is_allowlisted(member.guild.id, member.id):
+            if await self._bot_is_allowlisted(member.guild.id, member.id) or (
+                not conf["antibot"] and await self.is_antinuke_exempt(member.guild, member)
+            ):
                 await self.add_risk_signal(member.guild, member.id, "bot_allowlisted_join", 5, reason="Bot allowlisté ajouté au serveur", target=member)
                 return
             ajoute_par = await self.get_audit_actor(member.guild, discord.AuditLogAction.bot_add, member.id)

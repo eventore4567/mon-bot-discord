@@ -1027,11 +1027,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         # Discord traite ça par la route « positions », très limitée : 815 refus à
         # 7 s d'attente, la restauration durait des minutes. On n'envoie que ce
         # qui diffère réellement de l'état actuel.
-        cible_categorie = kwargs.get("category")
-        if "category" not in kwargs or getattr(channel, "category_id", None) == getattr(cible_categorie, "id", None):
-            kwargs.pop("category", None)
-            kwargs.pop("position", None)
-        for champ in ("name", "overwrites", "topic", "nsfw", "slowmode_delay", "bitrate", "user_limit"):
+        if "category" in kwargs and getattr(channel, "category_id", None) == getattr(kwargs["category"], "id", None):
+            kwargs.pop("category")
+        for champ in ("name", "position", "overwrites", "topic", "nsfw", "slowmode_delay", "bitrate", "user_limit"):
             if champ in kwargs and getattr(channel, champ, object()) == kwargs[champ]:
                 kwargs.pop(champ)
         if set(kwargs) <= {"reason"}:
