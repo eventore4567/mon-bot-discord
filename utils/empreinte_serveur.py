@@ -259,6 +259,44 @@ async def oublier(db, guild_id: int, *, roles: Iterable[int] = (), salons: Itera
     return retires
 
 
+async def remplacer_ids(db, guild_id: int, correspondances: dict[int, int]) -> int:
+    """Remplace dans l'empreinte les anciens IDs par ceux des objets recréés.
+
+    04/12/2026 : un second raid dans les dix minutes supprimait les salons
+    recréés, que l'empreinte ne connaissait pas encore : le filet ne les
+    recréait plus. Catégories et permissions suivent le nouvel ID.
+    """
+    corr = {int(a): int(b) for a, b in correspondances.items() if int(a) != int(b)}
+    if not corr:
+        return 0
+    empreinte = await lire(db, guild_id)
+    if empreinte is None:
+        return 0
+    changes = 0
+    for instantane in list(empreinte.get("roles") or []) + list(empreinte.get("salons") or []):
+        ancien = int(instantane.get("id") or 0)
+        if ancien in corr:
+            instantane["id"] = corr[ancien]
+            changes += 1
+        parent = int(instantane.get("category_id") or 0)
+        if parent in corr:
+            instantane["category_id"] = corr[parent]
+        for ecrasement in instantane.get("overwrites") or []:
+            cible = int(ecrasement.get("id") or 0)
+            if ecrasement.get("type") == "role" and cible in corr:
+                ecrasement["id"] = corr[cible]
+    if not changes:
+        return 0
+    contenu = {"roles": empreinte.get("roles") or [], "salons": empreinte.get("salons") or []}
+    await db.execute(
+        f"INSERT INTO {TABLE}(guild_id, pris_le, contenu_json) VALUES(?, ?, ?) "
+        "ON CONFLICT(guild_id) DO UPDATE SET pris_le = excluded.pris_le, "
+        "contenu_json = excluded.contenu_json",
+        (int(guild_id), int(empreinte["pris_le"]), json.dumps(contenu, ensure_ascii=False)),
+    )
+    return changes
+
+
 def total(absents: dict[str, Iterable[dict[str, Any]]]) -> int:
     return sum(len(list(absents.get(cle) or [])) for cle in ORDRE)
 

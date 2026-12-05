@@ -28,7 +28,20 @@ def _guild():
     guild.owner_id = OWNER
     guild.owner = None
     guild.name = "Serveur"
+    # Depuis le 2e test réel (04/12/2026), la sanction lit les webhooks du serveur
+    # et la restauration relit l'audit log de l'auteur : un serveur sans rien.
+    guild.webhooks = AsyncMock(return_value=[])
+    guild.audit_logs = lambda **_k: _aiter([])
     return guild
+
+
+async def _aiter_gen(items):
+    for item in items:
+        yield item
+
+
+def _aiter(items):
+    return _aiter_gen(items)
 
 
 def _bot_admin(guild):
@@ -42,7 +55,8 @@ def _bot_admin(guild):
 
 
 def _cog():
-    bot = SimpleNamespace(user=SimpleNamespace(id=SENTRIX), db=SimpleNamespace(fetchone=AsyncMock(return_value=None)))
+    bot = SimpleNamespace(user=SimpleNamespace(id=SENTRIX), db=SimpleNamespace(fetchone=AsyncMock(return_value=None)),
+                          get_cog=lambda _nom: None)
     cog = AutoMod(bot)
     cog.get_automod_cached = AsyncMock(return_value={"antibot": 1, "antinuke": 1, "antiraid": 0})
     cog._bot_is_allowlisted = AsyncMock(return_value=False)
@@ -542,3 +556,226 @@ def test_renommage_d_origine_enregistre_en_retard_reste_la_reference():
     r._restore_channel_state = restaurer_etat
     asyncio.run(r._rollback_once(guild, RAIDER, {}, {}, {}, etats_initiaux={}))
     assert set(remis) == {"général"}
+
+
+# ---------------------------------------------------------------- 2e test réel, 04/12/2026 23:50
+# 20 MP au propriétaire, spam par webhooks après le ban, salons du raid
+# restés (audit log en 429), icône jamais remise, second raid non restauré.
+
+
+def _mp_compteur(monkeypatch):
+    from cogs import automod as module
+
+    envoyes = []
+
+    async def faux_mp(_dest, vue):
+        envoyes.append(vue)
+
+    monkeypatch.setattr(module, "_mp_vue", faux_mp)
+    monkeypatch.setattr(module, "carte_securite_mp", lambda *a, **k: object())
+    return envoyes
+
+
+def test_auteur_deja_banni_ni_second_ban_ni_second_mp(monkeypatch):
+    envoyes = _mp_compteur(monkeypatch)
+    guild = _guild()
+    guild.get_member = Mock(return_value=None)
+    guild.owner = object()
+    guild.ban = AsyncMock()
+    cog = _cog()
+    cog._journal_securite = AsyncMock()
+
+    async def scenario():
+        for _ in range(5):  # événements tardifs du même raideur
+            assert await cog._sanctionner_nuker(guild, RAIDER, "raid") is True
+
+    asyncio.run(scenario())
+    guild.ban.assert_awaited_once()
+    assert len(envoyes) == 1
+
+
+def test_meme_echec_repete_un_seul_mp(monkeypatch):
+    envoyes = _mp_compteur(monkeypatch)
+    guild = _guild()
+    guild.get_member = Mock(return_value=None)
+    guild.owner = object()
+    guild.ban = AsyncMock(side_effect=discord.HTTPException(Mock(status=403), "refus"))
+    cog = _cog()
+    cog._journal_securite = AsyncMock()
+
+    async def scenario():
+        for _ in range(4):
+            await cog._sanctionner_nuker(guild, RAIDER, "raid")
+
+    asyncio.run(scenario())
+    assert len(envoyes) == 1
+
+
+def _message_webhook(guild, webhook_id=77):
+    return SimpleNamespace(
+        id=9, guild=guild, author=SimpleNamespace(id=webhook_id, bot=True), webhook_id=webhook_id,
+        mention_everyone=True, content="@everyone https://discord.gg/A5qswUUweE", delete=AsyncMock(),
+    )
+
+
+def test_spam_par_webhook_d_un_bot_webhook_supprime_sans_ban():
+    """Le webhook est supprimé une fois, ses messages aussi ; son créateur n'est
+    pas banni pour ça (une adresse de webhook fuitée ferait bannir un bot légitime)."""
+    guild = _guild()
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    webhook = SimpleNamespace(user=SimpleNamespace(id=RAIDER, bot=True), delete=AsyncMock())
+    cog.bot.fetch_webhook = AsyncMock(return_value=webhook)
+    messages = [_message_webhook(guild) for _ in range(3)]
+
+    async def scenario():
+        for m in messages:
+            assert await cog._message_de_bot_raideur(m) is True
+
+    asyncio.run(scenario())
+    cog.bot.fetch_webhook.assert_awaited_once()
+    webhook.delete.assert_awaited_once()
+    assert all(m.delete.await_count == 1 for m in messages)
+    cog.punish_nuker.assert_not_awaited()
+
+
+def test_webhook_cree_par_un_humain_n_est_pas_sanctionne():
+    guild = _guild()
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    cog.bot.fetch_webhook = AsyncMock(return_value=SimpleNamespace(user=SimpleNamespace(id=5, bot=False)))
+    assert asyncio.run(cog._message_de_bot_raideur(_message_webhook(guild))) is False
+    cog.punish_nuker.assert_not_awaited()
+
+
+def test_webhooks_du_raideur_supprimes_et_leur_spam_purge():
+    guild = _guild()
+    du_raideur = SimpleNamespace(id=50, channel_id=7, user=SimpleNamespace(id=RAIDER), delete=AsyncMock())
+    legitime = SimpleNamespace(id=51, channel_id=7, user=SimpleNamespace(id=5), delete=AsyncMock())
+    guild.webhooks = AsyncMock(return_value=[du_raideur, legitime])
+    salon = SimpleNamespace(purge=AsyncMock())
+    guild.get_channel = Mock(return_value=salon)
+    asyncio.run(_cog()._neutraliser_webhooks(guild, RAIDER))
+    du_raideur.delete.assert_awaited_once()
+    legitime.delete.assert_not_awaited()
+    check = salon.purge.await_args.kwargs["check"]
+    assert check(SimpleNamespace(webhook_id=50)) and not check(SimpleNamespace(webhook_id=51))
+
+
+def test_bot_sanctionne_des_sa_deuxieme_action():
+    guild = _guild()
+    guild.get_member = Mock(return_value=SimpleNamespace(bot=True))
+    cog = _cog()
+
+    async def scenario():
+        return [await cog.record_nuke_action(guild, RAIDER) for _ in range(2)]
+
+    assert asyncio.run(scenario()) == [False, True]
+
+
+def test_icone_remise_depuis_la_copie_quand_le_cdn_refuse():
+    cog = _cog()
+    restaurateur = AntiNukeEmergencyV55(SimpleNamespace())
+    restaurateur._images[10] = {"ancienne": b"png"}
+    cog.bot.get_cog = lambda nom: restaurateur if nom == "AntiNukeEmergencyV55" else None
+    ancienne = SimpleNamespace(key="ancienne", read=AsyncMock(side_effect=discord.NotFound(Mock(status=404), "")))
+    cog._identite_avant_rafale = {10: {"_depuis": __import__("time").monotonic(), "_acteurs": {RAIDER},
+                                       "icon": ancienne}}
+    guild = SimpleNamespace(id=10, name="Serveur", edit=AsyncMock())
+    asyncio.run(cog._restaurer_identite_serveur(guild, RAIDER))
+    assert guild.edit.await_args.kwargs["icon"] == b"png"
+
+
+def test_balayage_audit_supprime_les_salons_du_raid_et_remet_les_noms():
+    """Audit log en 429 pendant la rafale : relu une fois après la sanction."""
+    guild = _guild()
+    cree = SimpleNamespace(id=100, delete=AsyncMock())
+    renomme = SimpleNamespace(id=200, name="saturn owns you", edit=AsyncMock())
+    guild.get_channel = lambda i: {100: cree, 200: renomme}.get(i)
+    entrees = [
+        SimpleNamespace(action=discord.AuditLogAction.channel_create, target=SimpleNamespace(id=100), before=None),
+        SimpleNamespace(action=discord.AuditLogAction.channel_update, target=SimpleNamespace(id=200),
+                        before=SimpleNamespace(name="général")),
+        SimpleNamespace(action=discord.AuditLogAction.channel_update, target=SimpleNamespace(id=200),
+                        before=SimpleNamespace(name="nuked by saturn")),
+    ]
+    guild.audit_logs = lambda **_k: _aiter(entrees)
+    r = _restaurateur_vide()
+    bilan = asyncio.run(r._balayage_audit(guild, RAIDER, 0, {}))
+    cree.delete.assert_awaited_once()
+    assert renomme.edit.await_args.kwargs["name"] == "général"
+    assert bilan["channels_deleted"] == 1 and bilan["channels_reverted"] == 1
+
+
+def test_second_raid_retrouve_les_salons_recrees_dans_l_empreinte():
+    import json
+
+    from utils import empreinte_serveur
+
+    stock = {"pris_le": 1, "contenu_json": json.dumps({
+        "roles": [{"id": 5, "name": "Membre"}],
+        "salons": [{"id": 1, "name": "général", "category_id": 2,
+                    "overwrites": [{"id": 5, "type": "role", "allow": 0, "deny": 0}]},
+                   {"id": 2, "name": "Salons", "kind": "category"}],
+    })}
+
+    async def fetchone(*_a):
+        return dict(stock)
+
+    async def execute(_sql, params):
+        stock["contenu_json"] = params[2]
+
+    db = SimpleNamespace(fetchone=fetchone, execute=execute)
+    asyncio.run(empreinte_serveur.remplacer_ids(db, 10, {1: 11, 2: 12, 5: 15}))
+    salon = json.loads(stock["contenu_json"])["salons"][0]
+    assert (salon["id"], salon["category_id"], salon["overwrites"][0]["id"]) == (11, 12, 15)
+
+
+def test_suppression_de_webhook_ratee_est_retentee():
+    """Codex PR 755 : un échec passager marquait le webhook comme traité pour toujours."""
+    guild = _guild()
+    cog = _cog()
+    webhook = SimpleNamespace(user=SimpleNamespace(id=RAIDER, bot=True),
+                              delete=AsyncMock(side_effect=[discord.HTTPException(Mock(status=500), "x"), None]))
+    cog.bot.fetch_webhook = AsyncMock(return_value=webhook)
+
+    async def scenario():
+        for _ in range(2):
+            await cog._message_de_bot_raideur(_message_webhook(guild))
+
+    asyncio.run(scenario())
+    assert webhook.delete.await_count == 2
+
+
+def test_nom_retrouve_dans_l_audit_log_gagne_sur_le_rollback():
+    """Codex PR 755 : « Original → Raid 1 » perdu (429), « Raid 1 → Raid 2 » enregistré.
+    Le balayage remettait « Original », puis le rollback remettait « Raid 1 »."""
+    import json
+
+    guild = _guild()
+    salon = SimpleNamespace(id=200, name="Raid 2", edit=AsyncMock())
+    guild.get_channel = lambda i: salon if i == 200 else None
+    guild.audit_logs = lambda **_k: _aiter([
+        SimpleNamespace(action=discord.AuditLogAction.channel_update, target=SimpleNamespace(id=200),
+                        before=SimpleNamespace(name="Original")),
+    ])
+    ligne = {"id": 1, "action_type": "channel_update", "target_id": 200,
+             "payload_json": json.dumps({"id": 200, "name": "Raid 1", "_t": 5})}
+    r = _restaurateur_vide()
+    r.bot.db.fetchall = AsyncMock(return_value=[ligne])
+    r.bot.db.execute = AsyncMock()
+    vus = []
+
+    async def restaurer_etat(_g, payload, *_a):
+        vus.append(payload["name"])
+        return True
+
+    r._restore_channel_state = restaurer_etat
+    noms: dict = {}
+
+    async def scenario():
+        await r._balayage_audit(guild, RAIDER, 0, {}, noms)
+        await r._rollback_once(guild, RAIDER, {}, {}, {}, depuis=0, etats_initiaux={}, noms_audit=noms)
+
+    asyncio.run(scenario())
+    assert vus == ["Original"]

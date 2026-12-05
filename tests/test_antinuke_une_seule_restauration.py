@@ -51,7 +51,9 @@ def _scenario(avec_v55: bool):
     original = security_v2_runtime._write_incident
     security_v2_runtime._write_incident = AsyncMock()
     try:
-        asyncio.run(cog.punish_nuker(SimpleNamespace(id=1, get_member=lambda uid: None), 42, "nuke"))
+        # webhooks : depuis le 04/12/2026, la sanction supprime aussi les webhooks du raideur.
+        guild = SimpleNamespace(id=1, get_member=lambda uid: None, webhooks=AsyncMock(return_value=[]))
+        asyncio.run(cog.punish_nuker(guild, 42, "nuke"))
     finally:
         security_v2_runtime._write_incident = original
     return appels

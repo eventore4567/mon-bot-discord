@@ -18,6 +18,7 @@ import json
 import logging
 import time
 from collections import defaultdict
+from datetime import datetime, timezone
 from types import MethodType
 from typing import Any
 
@@ -356,6 +357,25 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         self._restaures_recemment: dict[tuple[int, int], float] = {}
         self._rattrapages_prevus: set[tuple[int, int]] = set()
         self._cartes_incident: dict[int, tuple] = {}
+        #: Icône/bannière du serveur gardées en mémoire (clé d'asset → octets) :
+        #: une fois remplacée par le raideur, l'ancienne n'est plus lisible.
+        self._images: dict[int, dict[str, bytes]] = {}
+
+    def image_gardee(self, guild_id: int, asset: Any) -> bytes | None:
+        return self._images.get(int(guild_id), {}).get(getattr(asset, "key", None))
+
+    async def _garder_images(self, guild: discord.Guild) -> None:
+        gardees = self._images.setdefault(guild.id, {})
+        for asset in (getattr(guild, "icon", None), getattr(guild, "banner", None)):
+            cle = getattr(asset, "key", None)
+            if not cle or cle in gardees:
+                continue
+            try:
+                gardees[cle] = await asset.read()
+            except (discord.HTTPException, ValueError):
+                continue
+            while len(gardees) > 4:  # les plus anciennes partent
+                gardees.pop(next(iter(gardees)))
 
     _ATTENTE_DEPART_S = 5.0
 
@@ -428,6 +448,10 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         except Exception:
             logger.exception("Empreinte : capture impossible sur %s.", guild.id)
             return None
+        try:
+            await self._garder_images(guild)
+        except Exception:
+            logger.warning("Empreinte : icône non gardée sur %s.", guild.id, exc_info=True)
         # Marqueur posé même quand la capture a été refusée (trop récente, ou
         # serveur vu vide) : sinon le tour suivant repasserait tout de suite.
         self._derniere_empreinte[guild.id] = time.monotonic()
@@ -501,8 +525,10 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
           restrictions d'accès. On la refait donc après, maintenant que les
           correspondances sont complètes ;
         * deux auteurs sanctionnés pendant le même nuke, deux restaurations : la
-          seconde relisait les mêmes anciens IDs. Ce que le filet recrée est
-          retiré de l'empreinte (``oublier``).
+          seconde relisait les mêmes anciens IDs. En fin de restauration,
+          ``restore_burst`` remplace dans l'empreinte les anciens IDs par les
+          nouveaux (``remplacer_ids``) : plus de doublon, et un second raid
+          retrouve les salons recréés.
         """
         bilan = {"roles_restored": 0, "channels_restored": 0, "failed": 0}
         try:
@@ -529,12 +555,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             "Anti-nuke V55 : filet empreinte sur %s, %s rôle(s) et %s salon(s) manquants.",
             guild.id, len(roles), len(salons),
         )
-        roles_faits: list[int] = []
-        salons_faits: list[int] = []
         for instantane in roles:
             if await self._restore_role(guild, instantane, role_map) is not None:
                 bilan["roles_restored"] += 1
-                roles_faits.append(int(instantane.get("id") or 0))
             else:
                 bilan["failed"] += 1
         for instantane in salons:
@@ -543,7 +566,6 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 guild, instantane, channel_map, role_map
             ) is not None:
                 bilan["channels_restored"] += 1
-                salons_faits.append(ancien)
                 # Pour que la réconciliation ci-dessous sache quoi réappliquer.
                 channel_snapshots.setdefault(ancien, instantane)
             else:
@@ -554,15 +576,6 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             # recréé plus tôt sans sa catégorie ou sans son rôle.
             await self._reconcile_restored_channels(
                 guild, channel_map, role_map, channel_snapshots
-            )
-        try:
-            await empreinte_serveur.oublier(
-                self.bot.db, guild.id, roles=roles_faits, salons=salons_faits
-            )
-        except Exception:
-            logger.warning(
-                "Empreinte : IDs recréés non retirés sur %s, une seconde "
-                "restauration pourrait dupliquer.", guild.id, exc_info=True,
             )
         return bilan
 
@@ -1060,6 +1073,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         channel_snapshots: dict[int, dict[str, Any]],
         depuis: int | None = None,
         etats_initiaux: dict[tuple[str, int], dict[str, Any]] | None = None,
+        noms_audit: dict[int, str] | None = None,
     ) -> dict[str, int]:
         cutoff = depuis if depuis is not None else int(time.time()) - DAMAGE_WINDOW_SECONDS
         rows = await self.bot.db.fetchall(
@@ -1163,19 +1177,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 except (discord.Forbidden, discord.HTTPException):
                     result["failed"] += 1
 
-        role_deletes = [(row, payload) for row, payload in parsed if row["action_type"] == "role_delete"]
-        role_deletes.sort(key=lambda item: int(item[1].get("position") or 0))
-        for row, payload in role_deletes:
-            if bool(payload.get("managed")):
-                handled_ids.add(int(row["id"]))
-                continue
-            restored = await self._restore_role(guild, payload, role_map)
-            if restored is not None:
-                result["roles_restored"] += 1
-                handled_ids.add(int(row["id"]))
-            else:
-                result["failed"] += 1
-
+        # Salons d'abord (04/12/2026 : on voyait les permissions revenir avant les salons) ;
+        # la réconciliation remet ensuite les permissions des rôles recréés.
         channel_deletes = [(row, payload) for row, payload in parsed if row["action_type"] == "channel_delete"]
         channel_deletes.sort(
             key=lambda item: (
@@ -1191,6 +1194,19 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             else:
                 result["failed"] += 1
 
+        role_deletes = [(row, payload) for row, payload in parsed if row["action_type"] == "role_delete"]
+        role_deletes.sort(key=lambda item: int(item[1].get("position") or 0))
+        for row, payload in role_deletes:
+            if bool(payload.get("managed")):
+                handled_ids.add(int(row["id"]))
+                continue
+            restored = await self._restore_role(guild, payload, role_map)
+            if restored is not None:
+                result["roles_restored"] += 1
+                handled_ids.add(int(row["id"]))
+            else:
+                result["failed"] += 1
+
         for row, payload in reversed(parsed):
             if row["action_type"] == "role_update":
                 if await self._restore_role_state(guild, payload, role_map):
@@ -1199,6 +1215,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 else:
                     result["failed"] += 1
             elif row["action_type"] == "channel_update":
+                nom_audit = (noms_audit or {}).get(int(row["target_id"] or 0))
+                if nom_audit:
+                    payload = {**payload, "name": nom_audit}
                 if await self._restore_channel_state(guild, payload, channel_map, role_map):
                     result["channels_reverted"] += 1
                     handled_ids.add(int(row["id"]))
@@ -1265,6 +1284,60 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         except Exception:
             logger.exception("Anti-nuke V55: impossible d'envoyer le résumé de restauration.")
 
+    async def _balayage_audit(
+        self,
+        guild: discord.Guild,
+        actor_id: int,
+        depuis: int,
+        channel_map: dict[int, discord.abc.GuildChannel],
+        noms_audit: dict[int, str] | None = None,
+    ) -> dict[str, int]:
+        """Après la sanction : salons créés ou renommés par l'auteur, lus dans l'audit log.
+
+        04/12/2026 : pendant la rafale, Discord répond 429 aux lectures de
+        l'audit log ; ces actions n'étaient jamais attribuées et les salons
+        « saturn on top » restaient. Une fois l'auteur sanctionné, une seule
+        lecture filtrée sur lui suffit.
+        """
+        bilan = {"channels_deleted": 0, "channels_reverted": 0, "failed": 0}
+        recrees = {int(getattr(objet, "id", 0)) for objet in channel_map.values()}
+        apres = datetime.fromtimestamp(depuis - 5, tz=timezone.utc)
+        # Noms d'origine gardés pour tout l'incident : les passes de rollback
+        # suivantes ne doivent pas remettre un nom intermédiaire (Codex, PR 755).
+        noms = noms_audit if noms_audit is not None else {}
+        raison = f"SentriX anti-nuke V55 : action du nuker {actor_id}"
+        try:
+            # Avec ``after``, du plus ancien au plus récent : le premier renommage porte le nom d'origine.
+            async for entry in guild.audit_logs(limit=300, user=discord.Object(id=actor_id), after=apres):
+                cible = int(getattr(entry.target, "id", 0) or 0)
+                if not cible or cible in recrees:
+                    continue
+                if entry.action == discord.AuditLogAction.channel_create:
+                    salon = guild.get_channel(cible)
+                    if salon is None:
+                        continue
+                    try:
+                        await salon.delete(reason=raison)
+                        bilan["channels_deleted"] += 1
+                    except discord.HTTPException:
+                        bilan["failed"] += 1
+                elif entry.action == discord.AuditLogAction.channel_update:
+                    nom = getattr(entry.before, "name", None)
+                    if nom:
+                        noms.setdefault(cible, str(nom))
+        except discord.HTTPException:
+            logger.warning("Anti-nuke V55 : audit log illisible après sanction sur %s.", guild.id, exc_info=True)
+        for cible, nom in noms.items():
+            salon = guild.get_channel(cible)
+            if salon is None or salon.name == nom:
+                continue
+            try:
+                await salon.edit(name=nom, reason=raison)
+                bilan["channels_reverted"] += 1
+            except discord.HTTPException:
+                bilan["failed"] += 1
+        return bilan
+
     async def restore_burst(
         self, guild: discord.Guild, actor_id: int, reason: str, *, depuis: int | None = None
     ) -> dict[str, int]:
@@ -1296,8 +1369,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             # passe précédente avait déjà restauré (Codex, PR 754).
             carte = self._cartes_incident.get(guild.id)
             if carte is None or time.monotonic() - carte[0] > _CARTE_INCIDENT_S:
-                carte = (time.monotonic(), {}, {}, {}, {})
-            debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux = carte
+                carte = (time.monotonic(), {}, {}, {}, {}, {})
+            debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux, noms_audit = carte
             # Un objet recréé puis supprimé depuis ne doit plus masquer l'ancien ID
             # au filet : sinon il ne serait jamais recréé.
             for ancien, objet in list(channel_map.items()):
@@ -1307,6 +1380,10 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             for ancien, objet in list(role_map.items()):
                 if guild.get_role(getattr(objet, "id", 0)) is None:
                     role_map.pop(ancien, None)
+
+            balayage = await self._balayage_audit(guild, int(actor_id), depuis, channel_map, noms_audit)
+            for champ, valeur in balayage.items():
+                total[champ] += valeur
 
             for delay in RESTORE_DRAIN_DELAYS:
                 await asyncio.sleep(delay)
@@ -1318,6 +1395,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     channel_snapshots,
                     depuis=depuis,
                     etats_initiaux=etats_initiaux,
+                    noms_audit=noms_audit,
                 )
                 for field in total:
                     total[field] += int(current.get(field, 0))
@@ -1342,11 +1420,26 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             except Exception:
                 logger.warning("Étape non critique ignorée dans restore_burst", exc_info=True)
 
+            try:
+                await empreinte_serveur.remplacer_ids(
+                    self.bot.db,
+                    guild.id,
+                    {
+                        ancien: int(objet.id)
+                        for carte_ids in (channel_map, role_map)
+                        for ancien, objet in carte_ids.items()
+                    },
+                )
+            except Exception:
+                logger.warning(
+                    "Empreinte : IDs recréés non reportés sur %s, un second raid "
+                    "pourrait ne pas les restaurer.", guild.id, exc_info=True,
+                )
             await self._send_summary(guild, int(actor_id), reason, total)
             self._restaures_recemment[(int(guild.id), int(actor_id))] = time.monotonic()
             # Début d'incident conservé : la carte expire vraiment 10 min après.
             self._cartes_incident[guild.id] = (
-                debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux
+                debut_incident, channel_map, role_map, channel_snapshots, etats_initiaux, noms_audit
             )
             return total
 

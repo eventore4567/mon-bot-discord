@@ -4479,7 +4479,9 @@ class AutoMod(commands.Cog, name="Automod"):
         C'est la signature d'un raid : message supprimé, bot sanctionné aussitôt.
         """
         auteur = message.author
-        if getattr(message, "webhook_id", None) or not isinstance(auteur, discord.Member):
+        if getattr(message, "webhook_id", None):
+            return await self._webhook_de_raid(message)
+        if not isinstance(auteur, discord.Member):
             return False
         if self.bot.user and auteur.id == self.bot.user.id:
             return False
@@ -4501,6 +4503,79 @@ class AutoMod(commands.Cog, name="Automod"):
             pass
         await self.punish_nuker(message.guild, auteur.id, "Bot qui mentionne @everyone avec une invitation")
         return True
+
+    async def _webhook_de_raid(self, message: discord.Message) -> bool:
+        """« @everyone + invitation » posté par un webhook qu'un bot a créé.
+
+        04/12/2026 (2e test) : le bot de raid postait par ses webhooks ; banni, il
+        continuait de pinguer pendant 15 min. Le webhook et le message sont
+        supprimés. Le créateur n'est PAS sanctionné pour ça : l'adresse d'un
+        webhook peut avoir fuité, et n'importe qui ferait alors bannir un bot
+        légitime (revue de sécurité). Le raideur est banni par ses propres
+        messages et ses actions sur les salons.
+        """
+        if getattr(message, "mention_everyone", False) is not True or not INVITE_RE.search(message.content or ""):
+            return False
+        traites = self.__dict__.setdefault("_webhooks_raid_traites", set())
+        if message.webhook_id not in traites:
+            conf = await self.get_automod_cached(message.guild.id)
+            if not conf or not conf.get("antinuke"):
+                return False
+            try:
+                webhook = await self.bot.fetch_webhook(message.webhook_id)
+            except discord.HTTPException:
+                return False
+            createur = getattr(webhook, "user", None)
+            # Un webhook créé par un humain (annonces, partenariats) n'est pas touché ici.
+            if createur is None or not getattr(createur, "bot", False):
+                return False
+            if self.bot.user and createur.id == self.bot.user.id:
+                return False
+            if await self._bot_is_allowlisted(message.guild.id, createur.id):
+                return False
+            try:
+                await webhook.delete(reason="SentriX anti-nuke : webhook qui pingue @everyone avec une invitation")
+                # Marqué seulement une fois supprimé : un échec passager doit être retenté (Codex, PR 755).
+                traites.add(message.webhook_id)
+            except discord.HTTPException:
+                logger.warning("Anti-nuke : webhook %s non supprimé guild=%s.", message.webhook_id, message.guild.id)
+        try:
+            log_service.mark_purged((message.id,))
+            await message.delete()
+        except discord.HTTPException:
+            pass
+        return True
+
+    async def _neutraliser_webhooks(self, guild: discord.Guild, actor_id: int) -> None:
+        """Supprime les webhooks créés par le raideur et le spam qu'ils ont posté.
+
+        Le ban ne les arrête pas : ils appartiennent au serveur, pas au bot.
+        """
+        try:
+            webhooks = await guild.webhooks()
+        except discord.HTTPException:
+            logger.warning("Anti-nuke : webhooks illisibles guild=%s.", guild.id)
+            return
+        par_salon: dict[int, set[int]] = {}
+        for webhook in webhooks:
+            if getattr(getattr(webhook, "user", None), "id", None) != actor_id:
+                continue
+            try:
+                await webhook.delete(reason=f"SentriX anti-nuke : webhook du raideur {actor_id}")
+                par_salon.setdefault(webhook.channel_id, set()).add(webhook.id)
+            except discord.HTTPException:
+                logger.warning("Anti-nuke : webhook %s non supprimé guild=%s.", webhook.id, guild.id)
+        for channel_id, ids in par_salon.items():
+            salon = guild.get_channel(channel_id)
+            if salon is None or not hasattr(salon, "purge"):
+                continue
+            try:
+                await salon.purge(
+                    limit=500, check=lambda m, ids=ids: getattr(m, "webhook_id", None) in ids,
+                    reason="SentriX anti-nuke : spam du raideur",
+                )
+            except discord.HTTPException:
+                logger.warning("Anti-nuke : spam non purgé salon=%s guild=%s.", channel_id, guild.id)
 
     async def _handle_external_app_message(self, message: discord.Message) -> bool:
         invoker = self._external_app_invoker(message)
@@ -6882,9 +6957,13 @@ class AutoMod(commands.Cog, name="Automod"):
             if champ not in avant:
                 continue
             ancien = avant[champ]
+            # Copie gardée par la veille V55 : l'ancienne image n'est souvent
+            # plus lisible sur le CDN une fois remplacée (04/12/2026).
+            restaurateur = self.bot.get_cog("AntiNukeEmergencyV55")
+            copie = restaurateur.image_gardee(guild.id, ancien) if restaurateur and ancien is not None else None
             try:
                 # None = le serveur n'en avait pas : on retire celle du raideur.
-                modifs[champ] = await ancien.read() if ancien is not None else None
+                modifs[champ] = copie or (await ancien.read() if ancien is not None else None)
             except (discord.HTTPException, discord.NotFound, ValueError):
                 logger.warning("Anti-nuke : ancienne %s introuvable guild=%s", champ, guild.id)
         if not modifs:
@@ -6899,9 +6978,11 @@ class AutoMod(commands.Cog, name="Automod"):
         # 07/11/2026 : pendant un raid (mode raid actif), l'anti-nuke se déclenche plus tôt.
         from cogs import raid_mode
 
-        return self.nuke_tracker.ajouter((guild.id, actor_id)) >= raid_mode.seuil_nuke(
-            guild.id, NUKE_ACTION_THRESHOLD
-        )
+        seuil = NUKE_ACTION_THRESHOLD
+        # Un bot non autorisé est sanctionné dès sa 2e action destructrice (04/12/2026).
+        if getattr(guild.get_member(actor_id), "bot", False) is True:
+            seuil = 2
+        return self.nuke_tracker.ajouter((guild.id, actor_id)) >= raid_mode.seuil_nuke(guild.id, seuil)
 
     async def get_audit_actor(self, guild: discord.Guild, action: discord.AuditLogAction, target_id: int = None):
         """Retrouve l'auteur d'une action récente via les logs d'audit (nécessite la permission adéquate).
@@ -7079,6 +7160,7 @@ class AutoMod(commands.Cog, name="Automod"):
 
                 # 3 — Sanction.
                 retire = await self._sanctionner_nuker(guild, actor_id, reason)
+                await self._neutraliser_webhooks(guild, actor_id)
                 await self._restaurer_identite_serveur(guild, actor_id)
                 try:
                     self.nuke_tracker.reinitialiser(cle)
@@ -7127,6 +7209,12 @@ class AutoMod(commands.Cog, name="Automod"):
         Retourne True si l'auteur n'est plus sur le serveur (banni ou expulsé).
         """
         member = guild.get_member(actor_id)
+        cle = (int(guild.id), int(actor_id))
+        bannis = self.__dict__.setdefault("_nukers_bannis", {})
+        # Déjà banni par SentriX pendant cet incident : ses événements tardifs
+        # relançaient un ban et un MP toutes les 20 s (20 MP au propriétaire).
+        if member is None and time.monotonic() - bannis.get(cle, -1e9) < 600:
+            return True
         retire = False
         action_taken = "aucune action possible (permissions insuffisantes)"
         # L'échec se décide sur ce qui s'est passé, pas sur le libellé : un ban
@@ -7152,6 +7240,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 action_taken = "banni du serveur"
                 echec = False
                 retire = True
+                bannis[cle] = time.monotonic()
             except discord.HTTPException:
                 try:
                     await member.kick(reason=f"AutoMod anti-nuke : {reason}")
@@ -7179,6 +7268,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 action_taken = "banni par identifiant (déjà parti du serveur)"
                 echec = False
                 retire = True
+                bannis[cle] = time.monotonic()
             except (discord.Forbidden, discord.HTTPException):
                 logger.warning("Anti-nuke : ban par identifiant impossible guild=%s actor=%s.", guild.id, actor_id)
         regle = f"Plus de {NUKE_ACTION_THRESHOLD - 1} actions destructrices en peu de temps"
@@ -7210,6 +7300,12 @@ class AutoMod(commands.Cog, name="Automod"):
             serveur=getattr(guild, "name", ""),
             echec=echec,
         )
+        # Un MP par auteur et par issue pendant 10 min, même si la sanction se répète.
+        mps = self.__dict__.setdefault("_mp_nuke_envoyes", {})
+        cle_mp = (*cle, retire, echec)
+        if time.monotonic() - mps.get(cle_mp, -1e9) < 600:
+            return retire
+        mps[cle_mp] = time.monotonic()
         try:
             owner = guild.owner or await guild.fetch_member(guild.owner_id)
             if owner:
