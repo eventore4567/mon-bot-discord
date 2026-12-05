@@ -4508,10 +4508,13 @@ class AutoMod(commands.Cog, name="Automod"):
         # (_purger_messages_raideur) une fois l'auteur sanctionné.
         suivi = self.__dict__.setdefault("_salons_raid", {})
         cle = (message.guild.id, auteur.id)
-        debut, salons = suivi.get(cle, (0.0, set()))
+        debut, salons, _depuis = suivi.get(cle, (0.0, set(), None))
         if time.monotonic() - debut > 600:
+            # Heure du premier ping : la purge remonte jusque-là, même au-delà de 500 messages (Codex, PR 756).
+            depuis_ping = getattr(message, "created_at", None)
+            depuis_ping = depuis_ping - timedelta(seconds=5) if depuis_ping else None
             debut, salons = time.monotonic(), set()
-            suivi[cle] = (debut, salons)
+            suivi[cle] = (debut, salons, depuis_ping)
         deja = bool(salons)
         salons.add(message.channel.id)
         verrou = self.__dict__.get("_verrous_nuke", {}).get(cle)
@@ -4524,8 +4527,11 @@ class AutoMod(commands.Cog, name="Automod"):
             await message.delete()
         except (discord.Forbidden, discord.NotFound, discord.HTTPException):
             pass
-        if not deja:
+        # Auteur encore là après une sanction ratée : on retente (le délai de 20 s de
+        # punish_nuker évite la rafale), par ex. si le rôle de SentriX a été remonté (Codex, PR 756).
+        if not deja or message.guild.get_member(auteur.id) is not None:
             await self.punish_nuker(message.guild, auteur.id, "Bot qui mentionne @everyone avec une invitation")
+        if not deja:
             # Seconde passe pour les pings arrivés pendant la première purge.
             tache = asyncio.create_task(self._purger_messages_raideur(message.guild, auteur.id, attente=5.0))
             self.__dict__.setdefault("_taches_purge", set()).add(tache)
@@ -4539,14 +4545,18 @@ class AutoMod(commands.Cog, name="Automod"):
         """
         if attente:
             await asyncio.sleep(attente)
-        _debut, salons = self.__dict__.get("_salons_raid", {}).get((guild.id, actor_id), (0.0, set()))
+        _debut, salons, depuis = self.__dict__.get("_salons_raid", {}).get(
+            (guild.id, actor_id), (0.0, set(), None)
+        )
         for channel_id in list(salons):
-            salon = guild.get_channel(channel_id)
+            # Fils et posts de forum compris : get_channel les ignore (Codex, PR 756).
+            salon = guild.get_channel_or_thread(channel_id)
             if salon is None or not hasattr(salon, "purge"):
                 continue
             try:
                 await salon.purge(
-                    limit=500, check=lambda m: getattr(m.author, "id", None) == actor_id,
+                    limit=None if depuis else 500, after=depuis,
+                    check=lambda m: getattr(m.author, "id", None) == actor_id,
                     reason="SentriX anti-nuke : pings du raideur",
                 )
             except discord.HTTPException:
