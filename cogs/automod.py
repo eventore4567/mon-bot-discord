@@ -7003,11 +7003,14 @@ class AutoMod(commands.Cog, name="Automod"):
         actor = await self.get_audit_actor(after, discord.AuditLogAction.guild_update)
         if await self.is_antinuke_exempt(after, actor):
             # Le propriétaire ou un admin autorisé a choisi une nouvelle identité : aucune
-            # remise en attente ne doit l'écraser (revue de sécurité).
-            reessai = self.__dict__.get("_identite_reessais", {}).pop(after.id, None)
-            if reessai is not None:
-                reessai.cancel()
-            self.__dict__.get("_identite_avant_rafale", {}).pop(after.id, None)
+            # remise en attente ne doit l'écraser (revue de sécurité). Jamais pour un auteur
+            # inconnu (exempté par prudence) ni pour SentriX lui-même, qui remet l'identité.
+            identifie = actor is not None and not (self.bot.user and actor.id == self.bot.user.id)
+            if identifie:
+                reessai = self.__dict__.get("_identite_reessais", {}).pop(after.id, None)
+                if reessai is not None:
+                    reessai.cancel()
+                self.__dict__.get("_identite_avant_rafale", {}).pop(after.id, None)
             await self._noter_action_destructrice_admin(after, actor)
             return
         # Identité d'AVANT la première modification de cet auteur, remise dès

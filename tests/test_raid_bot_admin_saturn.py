@@ -1437,3 +1437,28 @@ def test_changement_par_le_proprietaire_annule_la_remise_en_attente():
 
     assert asyncio.run(scenario())
     assert 10 not in cog._identite_avant_rafale
+
+
+def test_remise_par_sentrix_ou_auteur_inconnu_n_annule_rien():
+    # Revue de sécurité : SentriX remet le nom lui-même ; un auteur inconnu est exempté par prudence.
+    for auteur in (SimpleNamespace(id=SENTRIX), None):
+        cog = _cog()
+        cog.get_automod_cached = AsyncMock(return_value={"antinuke": 1})
+        cog.get_audit_actor = AsyncMock(return_value=auteur)
+        cog.is_antinuke_exempt = AsyncMock(return_value=True)
+        cog._noter_action_destructrice_admin = AsyncMock()
+        avant = SimpleNamespace(id=10, name="Saturn", icon=None, banner=None, splash=None, description=None)
+        apres = SimpleNamespace(id=10, name="Ancien", icon=None, banner=None, splash=None, description=None)
+        cog._identite_avant_rafale = {10: {"_depuis": 0, "_acteurs": {RAIDER}, "name": "Ancien"}}
+
+        async def scenario():
+            reessai = asyncio.create_task(asyncio.sleep(3600))
+            cog._identite_reessais = {10: reessai}
+            await cog._garde_identite_serveur(avant, apres)
+            await asyncio.sleep(0)
+            annule = reessai.cancelled()
+            reessai.cancel()
+            return annule
+
+        assert not asyncio.run(scenario())
+        assert 10 in cog._identite_avant_rafale
