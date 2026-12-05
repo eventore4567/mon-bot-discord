@@ -1076,31 +1076,22 @@ def test_sanction_ecartee_par_le_delai_n_ecrit_pas_de_carte():
     assert journal.await_count == 1
 
 
-def test_bot_admin_expulse_a_l_arrivee_meme_anti_bot_coupe():
-    # 05/12/2026 : anti-bot coupé (défaut), le bot de raid est resté 80 s puis a pingé.
+def test_bot_admin_entre_librement_si_anti_bot_coupe():
+    # 05/12/2026 : l'expulsion à l'arrivée sans autorisation a été retirée à la
+    # demande du propriétaire ; seul l'anti-nuke sanctionne, à la première attaque.
     cog = _cog()
     cog.get_automod_cached = AsyncMock(return_value={"antibot": 0, "antinuke": 1, "antiraid": 0})
     cog._bot_is_allowlisted = AsyncMock(return_value=False)
-    cog.get_audit_actor = AsyncMock(return_value=None)
-    cog.add_risk_signal = AsyncMock()
-    cog._journal_arrivee = AsyncMock()
-    guild = _guild()
     membre = SimpleNamespace(
-        id=RAIDER, bot=True, guild=guild, kick=AsyncMock(),
+        id=RAIDER, bot=True, guild=_guild(), kick=AsyncMock(),
         guild_permissions=SimpleNamespace(administrator=True),
-    )
-    asyncio.run(cog.on_member_join(membre))
-    membre.kick.assert_awaited_once()
-    humain_sans_admin = SimpleNamespace(
-        id=RAIDER + 1, bot=True, guild=guild, kick=AsyncMock(),
-        guild_permissions=SimpleNamespace(administrator=False),
         created_at=__import__("discord").utils.utcnow(), avatar=None, default_avatar=None,
     )
     try:
-        asyncio.run(cog.on_member_join(humain_sans_admin))
+        asyncio.run(cog.on_member_join(membre))
     except Exception:
         pass  # la suite de on_member_join n'est pas simulée ici
-    humain_sans_admin.kick.assert_not_awaited()
+    membre.kick.assert_not_awaited()
 
 
 def test_position_differente_restauree_sans_categorie():
@@ -1119,18 +1110,3 @@ def test_position_differente_restauree_sans_categorie():
         asyncio.run(r._restore_channel_state(guild, snapshot, {}, {}))
     kwargs = salon.edit.await_args.kwargs
     assert kwargs["position"] == 5 and "category" not in kwargs and "name" not in kwargs
-
-
-def test_bot_admin_exempte_anti_nuke_garde_a_l_arrivee():
-    # Codex PR 757 : un bot de la liste blanche anti-nuke ne doit pas être expulsé.
-    cog = _cog()
-    cog.get_automod_cached = AsyncMock(return_value={"antibot": 0, "antinuke": 1, "antiraid": 0})
-    cog._bot_is_allowlisted = AsyncMock(return_value=False)
-    cog.is_antinuke_exempt = AsyncMock(return_value=True)
-    cog.add_risk_signal = AsyncMock()
-    membre = SimpleNamespace(
-        id=RAIDER, bot=True, guild=_guild(), kick=AsyncMock(),
-        guild_permissions=SimpleNamespace(administrator=True),
-    )
-    asyncio.run(cog.on_member_join(membre))
-    membre.kick.assert_not_awaited()

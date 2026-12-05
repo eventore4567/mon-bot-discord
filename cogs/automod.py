@@ -6700,15 +6700,8 @@ class AutoMod(commands.Cog, name="Automod"):
                 except Exception:
                     logger.exception("Mode raid : arrivée non traitée guild=%s", member.guild.id)
 
-        # 05/12/2026 : l'anti-bot est coupé par défaut ; un bot de raid arrive avec
-        # « Administrateur » et a pingé 80 s plus tard. L'anti-nuke suffit à le refuser.
-        if member.bot and (
-            conf["antibot"]
-            or (conf.get("antinuke") and getattr(member.guild_permissions, "administrator", False))
-        ):
-            if await self._bot_is_allowlisted(member.guild.id, member.id) or (
-                not conf["antibot"] and await self.is_antinuke_exempt(member.guild, member)
-            ):
+        if conf["antibot"] and member.bot:
+            if await self._bot_is_allowlisted(member.guild.id, member.id):
                 await self.add_risk_signal(member.guild, member.id, "bot_allowlisted_join", 5, reason="Bot allowlisté ajouté au serveur", target=member)
                 return
             ajoute_par = await self.get_audit_actor(member.guild, discord.AuditLogAction.bot_add, member.id)
