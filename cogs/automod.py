@@ -7047,22 +7047,40 @@ class AutoMod(commands.Cog, name="Automod"):
         # Une seule remise à la fois par serveur, et pause de 2 min après un refus.
         en_cours = self.__dict__.setdefault("_identite_en_cours", set())
         pauses = self.__dict__.setdefault("_identite_pause", {})
-        if guild.id in en_cours or time.monotonic() - pauses.get(guild.id, -1e9) < 120:
+        if guild.id in en_cours:
+            # Remise déjà en vol : la demande est notée et rejouée juste après, une icône
+            # changée pendant ce PATCH restait sinon en place (Codex, PR 760).
+            self.__dict__.setdefault("_identite_redemandee", set()).add(guild.id)
             return
+        if time.monotonic() - pauses.get(guild.id, -1e9) < 120:
+            return
+        if not await self._remettre_identite_regroupee(guild, avant):
+            self._planifier_reessai_identite(guild, avant)
+
+    async def _remettre_identite_regroupee(self, guild: discord.Guild, avant: dict) -> bool:
+        """Une remise à la fois ; rejouée tant que des demandes arrivent pendant le PATCH."""
+        en_cours = self.__dict__.setdefault("_identite_en_cours", set())
+        redemandees = self.__dict__.setdefault("_identite_redemandee", set())
         en_cours.add(guild.id)
         try:
-            reussi = await self._remettre_identite(guild, avant)
+            while True:
+                redemandees.discard(guild.id)
+                reussi = await self._remettre_identite(guild, avant)
+                if not reussi or guild.id not in redemandees:
+                    return reussi
         finally:
             en_cours.discard(guild.id)
-        if not reussi:
-            self._planifier_reessai_identite(guild, avant)
 
     def _planifier_reessai_identite(self, guild: discord.Guild, avant: dict) -> None:
         """Après un refus, on réessaie toutes les 2 min pendant 30 min (Codex, PR 760) :
         une fois l'auteur banni, plus aucun événement ne relancerait la remise."""
         reessais = self.__dict__.setdefault("_identite_reessais", {})
-        if guild.id in reessais and not reessais[guild.id].done():
-            return
+        precedent = reessais.get(guild.id)
+        if precedent is not None and not precedent.done():
+            if getattr(precedent, "_sentrix_reference", None) is avant:
+                return
+            # Tentative d'un raid précédent : elle s'arrêterait sans rien remettre (Codex, PR 760).
+            precedent.cancel()
 
         async def reessayer():
             en_cours = self.__dict__.setdefault("_identite_en_cours", set())
@@ -7072,15 +7090,14 @@ class AutoMod(commands.Cog, name="Automod"):
                 if self.__dict__.get("_identite_avant_rafale", {}).get(guild.id) is not avant:
                     return
                 if guild.id in en_cours:
+                    self.__dict__.setdefault("_identite_redemandee", set()).add(guild.id)
                     continue
-                en_cours.add(guild.id)
-                try:
-                    if await self._remettre_identite(guild, avant):
-                        return
-                finally:
-                    en_cours.discard(guild.id)
+                if await self._remettre_identite_regroupee(guild, avant):
+                    return
 
-        reessais[guild.id] = asyncio.create_task(reessayer())
+        tache = asyncio.create_task(reessayer())
+        tache._sentrix_reference = avant
+        reessais[guild.id] = tache
 
     async def _remettre_identite(self, guild: discord.Guild, avant: dict) -> bool:
         """True si l'identité est en place (remise, ou rien à remettre)."""

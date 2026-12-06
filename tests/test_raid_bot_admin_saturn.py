@@ -1306,8 +1306,9 @@ def test_identite_une_seule_remise_a_la_fois():
     guild = SimpleNamespace(id=10, name="Saturn Was Here", icon=None, banner=None)
     attente = asyncio.Event()
 
-    async def edit(**_k):
+    async def edit(**k):
         await attente.wait()
+        guild.name = k.get("name", guild.name)  # Discord applique le nom remis
 
     guild.edit = AsyncMock(side_effect=edit)
     cog = _cog_identite(guild)
@@ -1462,3 +1463,53 @@ def test_remise_par_sentrix_ou_auteur_inconnu_n_annule_rien():
 
         assert not asyncio.run(scenario())
         assert 10 in cog._identite_avant_rafale
+
+
+def test_changement_pendant_la_remise_rejoue_apres():
+    # Codex PR 760 : une icône changée pendant le PATCH du nom restait en place.
+    icone_avant, icone_raid = object(), object()
+    guild = SimpleNamespace(id=10, name="Saturn Was Here", icon=icone_raid, banner=None)
+    cog = _cog_identite(guild)
+    attente = asyncio.Event()
+    envois = []
+
+    async def edit(**k):
+        envois.append(sorted(k.keys() - {"reason"}))
+        if len(envois) == 1:
+            await attente.wait()
+        guild.name = k.get("name", guild.name)
+        guild.icon = k.get("icon", guild.icon)
+
+    guild.edit = edit
+
+    async def scenario():
+        premiere = asyncio.create_task(cog._restaurer_identite_serveur(guild, RAIDER))
+        await asyncio.sleep(0)
+        cog._identite_avant_rafale[guild.id]["icon"] = icone_avant  # icône du raideur arrivée en retard
+        cog.bot.get_cog = lambda _n: SimpleNamespace(image_gardee=lambda *_a: b"png")
+        await cog._restaurer_identite_serveur(guild, RAIDER)
+        attente.set()
+        await premiere
+
+    asyncio.run(scenario())
+    assert envois == [["name"], ["icon"]]
+
+
+def test_reessai_d_un_ancien_raid_remplace():
+    # Codex PR 760 : la tentative d'un raid précédent bloquait celle du nouveau.
+    guild = SimpleNamespace(id=10, name="X", icon=None, banner=None)
+    cog = _cog()
+
+    async def scenario():
+        ancien = asyncio.create_task(asyncio.sleep(3600))
+        ancien._sentrix_reference = {"ancien": True}
+        cog._identite_reessais = {10: ancien}
+        nouvelle = {"_depuis": 0, "_acteurs": set()}
+        cog._planifier_reessai_identite(guild, nouvelle)
+        await asyncio.sleep(0)
+        remplacant = cog._identite_reessais[10]
+        resultat = (ancien.cancelled(), remplacant is not ancien, remplacant._sentrix_reference is nouvelle)
+        remplacant.cancel()
+        return resultat
+
+    assert asyncio.run(scenario()) == (True, True, True)
