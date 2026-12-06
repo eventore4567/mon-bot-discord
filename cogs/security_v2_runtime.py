@@ -659,28 +659,8 @@ async def _write_incident(bot: commands.Bot, guild: discord.Guild, actor_id: int
         (guild.id, int(actor_id), reason[:500], json.dumps(summary, ensure_ascii=False), now_ts),
     )
     incident_id = int(cur.lastrowid)
-    automod = bot.get_cog("Automod")
-    if automod is not None:
-        try:
-            await automod.log_action(
-                guild,
-                embeds.log_entry(
-                    f"Incident sécurité #{incident_id}",
-                    discord.Color.red(),
-                    cible=guild.get_member(actor_id) or actor_id,
-                    cible_label="Auteur détecté",
-                    raison=reason,
-                    extra={
-                        "Rôles recréés": str(summary.get("roles_restored", 0)),
-                        "Rôles malveillants supprimés": str(summary.get("roles_deleted", 0)),
-                        "Rôles restaurés": str(summary.get("roles_reverted", 0)),
-                        "Nom serveur restauré": str(summary.get("guild_reverted", 0)),
-                        "Webhooks supprimés": str(summary.get("webhooks_deleted", 0)),
-                    },
-                ),
-            )
-        except Exception:
-            logger.warning("Étape non critique ignorée dans _write_incident", exc_info=True)
+    # 05/12/2026 : plus de carte « Incident sécurité #N » ici. punish_nuker publie déjà
+    # « Anti-nuke déclenché » pour la même sanction ; les deux doublaient chaque raid.
     return incident_id
 
 

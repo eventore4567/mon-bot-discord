@@ -1289,3 +1289,255 @@ def test_succes_ancien_efface_si_le_nouveau_nettoyage_echoue():
     cog._webhooks_neutralises = {(guild.id, RAIDER)}
     asyncio.run(cog._neutraliser_webhooks(guild, RAIDER))
     assert (guild.id, RAIDER) not in cog._webhooks_neutralises
+
+
+# ---------------------------------------------------------------- 6e test réel, 05/12/2026 22:12 UTC
+# 944 PATCH /guilds refusés (attente 1 479 s) : la remise d'identité bloquait tout.
+
+
+def _cog_identite(guild):
+    cog = _cog()
+    cog._identite_avant_rafale = {guild.id: {"_depuis": __import__("time").monotonic(), "_acteurs": {RAIDER},
+                                             "name": "Serveur"}}
+    return cog
+
+
+def test_identite_une_seule_remise_a_la_fois():
+    guild = SimpleNamespace(id=10, name="Saturn Was Here", icon=None, banner=None)
+    attente = asyncio.Event()
+
+    async def edit(**k):
+        await attente.wait()
+        guild.name = k.get("name", guild.name)  # Discord applique le nom remis
+
+    guild.edit = AsyncMock(side_effect=edit)
+    cog = _cog_identite(guild)
+
+    async def scenario():
+        premiere = asyncio.create_task(cog._restaurer_identite_serveur(guild, RAIDER))
+        await asyncio.sleep(0)
+        try:  # guild_update causé par SentriX lui-même
+            await asyncio.wait_for(cog._restaurer_identite_serveur(guild, RAIDER), timeout=1)
+        except asyncio.TimeoutError:
+            pass
+        attente.set()
+        await premiere
+
+    asyncio.run(scenario())
+    assert guild.edit.await_count == 1
+
+
+def test_identite_refusee_pause_au_lieu_de_reessayer():
+    guild = SimpleNamespace(id=10, name="Saturn Was Here", icon=None, banner=None)
+    guild.edit = AsyncMock(side_effect=discord.HTTPException(SimpleNamespace(status=429, reason="x"), "x"))
+    cog = _cog_identite(guild)
+    asyncio.run(cog._restaurer_identite_serveur(guild, RAIDER))
+    asyncio.run(cog._restaurer_identite_serveur(guild, RAIDER))
+    assert guild.edit.await_count == 1
+
+
+def test_icone_deja_remise_pas_renvoyee():
+    icone = object()
+    guild = SimpleNamespace(id=10, name="Serveur", icon=icone, banner=None, edit=AsyncMock())
+    cog = _cog_identite(guild)
+    cog._identite_avant_rafale[guild.id]["icon"] = icone
+    asyncio.run(cog._restaurer_identite_serveur(guild, RAIDER))
+    guild.edit.assert_not_awaited()
+
+
+def test_identite_ne_bloque_pas_la_restauration_des_salons():
+    import cogs.security_v2_runtime as sv2
+
+    guild = _guild()
+    guild.get_member = Mock(return_value=None)
+    cog = _cog()
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    cog._sanctionner_nuker = AsyncMock(return_value=True)
+    cog._neutraliser_webhooks = AsyncMock()
+    cog._purger_messages_raideur = AsyncMock()
+    bloque = asyncio.Event()
+
+    async def identite(*_a):
+        await bloque.wait()  # PATCH /guilds en 429 pendant 25 min
+
+    cog._restaurer_identite_serveur = identite
+    restaurateur = SimpleNamespace(restore_burst=AsyncMock(), differer_restauration=Mock())
+    cog.bot.get_cog = lambda nom: restaurateur if nom == "AntiNukeEmergencyV55" else None
+    ancien, sv2._write_incident = sv2._write_incident, AsyncMock()
+
+    async def scenario():
+        await asyncio.wait_for(cog.punish_nuker(guild, RAIDER, "raid"), timeout=2)
+        bloque.set()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        sv2._write_incident = ancien
+    restaurateur.restore_burst.assert_awaited_once()
+
+
+def test_incident_sans_carte_en_double():
+    import cogs.security_v2_runtime as sv2
+
+    automod = SimpleNamespace(log_action=AsyncMock())
+    db = SimpleNamespace(fetchone=AsyncMock(return_value=None), execute=AsyncMock(return_value=SimpleNamespace(lastrowid=3)))
+    bot = SimpleNamespace(db=db, get_cog=lambda nom: automod if nom == "Automod" else None)
+    guild = SimpleNamespace(id=10, get_member=lambda _i: None)
+    assert asyncio.run(sv2._write_incident(bot, guild, RAIDER, "raid")) == 3
+    automod.log_action.assert_not_awaited()
+
+
+def test_identite_refusee_reessayee_plus_tard():
+    # Codex PR 760 : une fois l'auteur banni, rien ne relançait la remise refusée.
+    import cogs.automod as am
+
+    guild = SimpleNamespace(id=10, name="Saturn Was Here", icon=None, banner=None)
+    appels = []
+
+    async def edit(**_k):
+        appels.append(1)
+        if len(appels) == 1:
+            raise discord.HTTPException(SimpleNamespace(status=429, reason="x"), "x")
+
+    guild.edit = edit
+    cog = _cog_identite(guild)
+    vrai_sleep = asyncio.sleep
+
+    async def sleep_rapide(_s):
+        await vrai_sleep(0)
+
+    async def scenario():
+        am.asyncio.sleep = sleep_rapide
+        try:
+            await cog._restaurer_identite_serveur(guild, RAIDER)
+            await cog._identite_reessais[guild.id]
+        finally:
+            am.asyncio.sleep = vrai_sleep
+
+    asyncio.run(scenario())
+    assert len(appels) == 2
+
+
+def test_changement_par_le_proprietaire_annule_la_remise_en_attente():
+    # Revue de sécurité : une remise retentée ne doit jamais écraser un choix du propriétaire.
+    cog = _cog()
+    cog.get_automod_cached = AsyncMock(return_value={"antinuke": 1})
+    cog.get_audit_actor = AsyncMock(return_value=SimpleNamespace(id=OWNER))
+    cog.is_antinuke_exempt = AsyncMock(return_value=True)
+    cog._noter_action_destructrice_admin = AsyncMock()
+    avant = SimpleNamespace(id=10, name="Ancien", icon=None, banner=None, splash=None, description=None)
+    apres = SimpleNamespace(id=10, name="Nouveau choisi", icon=None, banner=None, splash=None, description=None)
+    cog._identite_avant_rafale = {10: {"_depuis": 0, "_acteurs": {RAIDER}, "name": "Ancien"}}
+
+    async def scenario():
+        reessai = asyncio.create_task(asyncio.sleep(3600))
+        cog._identite_reessais = {10: reessai}
+        await cog._garde_identite_serveur(avant, apres)
+        await asyncio.sleep(0)
+        return reessai.cancelled()
+
+    assert asyncio.run(scenario())
+    assert 10 not in cog._identite_avant_rafale
+
+
+def test_remise_par_sentrix_ou_auteur_inconnu_n_annule_rien():
+    # Revue de sécurité : SentriX remet le nom lui-même ; un auteur inconnu est exempté par prudence.
+    for auteur in (SimpleNamespace(id=SENTRIX), None):
+        cog = _cog()
+        cog.get_automod_cached = AsyncMock(return_value={"antinuke": 1})
+        cog.get_audit_actor = AsyncMock(return_value=auteur)
+        cog.is_antinuke_exempt = AsyncMock(return_value=True)
+        cog._noter_action_destructrice_admin = AsyncMock()
+        avant = SimpleNamespace(id=10, name="Saturn", icon=None, banner=None, splash=None, description=None)
+        apres = SimpleNamespace(id=10, name="Ancien", icon=None, banner=None, splash=None, description=None)
+        cog._identite_avant_rafale = {10: {"_depuis": 0, "_acteurs": {RAIDER}, "name": "Ancien"}}
+
+        async def scenario():
+            reessai = asyncio.create_task(asyncio.sleep(3600))
+            cog._identite_reessais = {10: reessai}
+            await cog._garde_identite_serveur(avant, apres)
+            await asyncio.sleep(0)
+            annule = reessai.cancelled()
+            reessai.cancel()
+            return annule
+
+        assert not asyncio.run(scenario())
+        assert 10 in cog._identite_avant_rafale
+
+
+def test_changement_pendant_la_remise_rejoue_apres():
+    # Codex PR 760 : une icône changée pendant le PATCH du nom restait en place.
+    icone_avant, icone_raid = object(), object()
+    guild = SimpleNamespace(id=10, name="Saturn Was Here", icon=icone_raid, banner=None)
+    cog = _cog_identite(guild)
+    attente = asyncio.Event()
+    envois = []
+
+    async def edit(**k):
+        envois.append(sorted(k.keys() - {"reason"}))
+        if len(envois) == 1:
+            await attente.wait()
+        guild.name = k.get("name", guild.name)
+        guild.icon = k.get("icon", guild.icon)
+
+    guild.edit = edit
+
+    async def scenario():
+        premiere = asyncio.create_task(cog._restaurer_identite_serveur(guild, RAIDER))
+        await asyncio.sleep(0)
+        cog._identite_avant_rafale[guild.id]["icon"] = icone_avant  # icône du raideur arrivée en retard
+        cog.bot.get_cog = lambda _n: SimpleNamespace(image_gardee=lambda *_a: b"png")
+        await cog._restaurer_identite_serveur(guild, RAIDER)
+        attente.set()
+        await premiere
+
+    asyncio.run(scenario())
+    assert envois == [["name"], ["icon"]]
+
+
+def test_reessai_d_un_ancien_raid_remplace():
+    # Codex PR 760 : la tentative d'un raid précédent bloquait celle du nouveau.
+    guild = SimpleNamespace(id=10, name="X", icon=None, banner=None)
+    cog = _cog()
+
+    async def scenario():
+        ancien = asyncio.create_task(asyncio.sleep(3600))
+        ancien._sentrix_reference = {"ancien": True}
+        cog._identite_reessais = {10: ancien}
+        nouvelle = {"_depuis": 0, "_acteurs": set()}
+        cog._planifier_reessai_identite(guild, nouvelle)
+        await asyncio.sleep(0)
+        remplacant = cog._identite_reessais[10]
+        resultat = (ancien.cancelled(), remplacant is not ancien, remplacant._sentrix_reference is nouvelle)
+        remplacant.cancel()
+        return resultat
+
+    assert asyncio.run(scenario()) == (True, True, True)
+
+
+def test_choix_du_proprietaire_pendant_la_remise_jamais_rejoue():
+    # Revue de sécurité PR 760 : une demande notée pendant le PATCH rejouait l'ancienne
+    # identité même après que le propriétaire en avait choisi une nouvelle.
+    icone_raid = object()
+    guild = SimpleNamespace(id=10, name="Saturn Was Here", icon=icone_raid, banner=None)
+    cog = _cog_identite(guild)
+    attente = asyncio.Event()
+    envois = []
+
+    async def edit(**k):
+        envois.append(sorted(k.keys() - {"reason"}))
+        if len(envois) == 1:
+            await attente.wait()
+
+    guild.edit = edit
+
+    async def scenario():
+        premiere = asyncio.create_task(cog._restaurer_identite_serveur(guild, RAIDER))
+        await asyncio.sleep(0)
+        await cog._restaurer_identite_serveur(guild, RAIDER)  # demande notée pendant le PATCH
+        cog._identite_avant_rafale.pop(guild.id)  # le propriétaire choisit une nouvelle identité
+        attente.set()
+        await asyncio.wait_for(premiere, 5)
+
+    asyncio.run(scenario())
+    assert envois == [["name"]]

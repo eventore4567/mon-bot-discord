@@ -7002,6 +7002,16 @@ class AutoMod(commands.Cog, name="Automod"):
             return
         actor = await self.get_audit_actor(after, discord.AuditLogAction.guild_update)
         if await self.is_antinuke_exempt(after, actor):
+            # Le propriétaire ou un admin autorisé a choisi une nouvelle identité : aucune
+            # remise en attente ne doit l'écraser (revue de sécurité). Jamais pour un auteur
+            # inconnu (exempté par prudence) ni pour SentriX lui-même, qui remet l'identité.
+            identifie = actor is not None and not (self.bot.user and actor.id == self.bot.user.id)
+            if identifie:
+                reessai = self.__dict__.get("_identite_reessais", {}).pop(after.id, None)
+                if reessai is not None:
+                    reessai.cancel()
+                self.__dict__.get("_identite_avant_rafale", {}).pop(after.id, None)
+                self.__dict__.get("_identite_redemandee", set()).discard(after.id)
             await self._noter_action_destructrice_admin(after, actor)
             return
         # Identité d'AVANT la première modification de cet auteur, remise dès
@@ -7033,6 +7043,69 @@ class AutoMod(commands.Cog, name="Automod"):
         # Seulement pour un auteur qui a lui-même touché à l'identité du serveur.
         if not avant or time.monotonic() - avant["_depuis"] > 600 or actor_id not in avant["_acteurs"]:
             return
+        # 05/12/2026 (6e test) : chaque guild_update — y compris ceux causés par SentriX
+        # lui-même — relançait une remise ; 944 PATCH refusés avec 1 479 s d'attente.
+        # Une seule remise à la fois par serveur, et pause de 2 min après un refus.
+        en_cours = self.__dict__.setdefault("_identite_en_cours", set())
+        pauses = self.__dict__.setdefault("_identite_pause", {})
+        if guild.id in en_cours:
+            # Remise déjà en vol : la demande est notée et rejouée juste après, une icône
+            # changée pendant ce PATCH restait sinon en place (Codex, PR 760).
+            self.__dict__.setdefault("_identite_redemandee", set()).add(guild.id)
+            return
+        if time.monotonic() - pauses.get(guild.id, -1e9) < 120:
+            return
+        if not await self._remettre_identite_regroupee(guild, avant):
+            self._planifier_reessai_identite(guild, avant)
+
+    async def _remettre_identite_regroupee(self, guild: discord.Guild, avant: dict) -> bool:
+        """Une remise à la fois ; rejouée tant que des demandes arrivent pendant le PATCH."""
+        en_cours = self.__dict__.setdefault("_identite_en_cours", set())
+        redemandees = self.__dict__.setdefault("_identite_redemandee", set())
+        en_cours.add(guild.id)
+        try:
+            while True:
+                redemandees.discard(guild.id)
+                # Référence effacée (choix du propriétaire) ou remplacée pendant le PATCH :
+                # on ne rejoue jamais une identité périmée (revue de sécurité).
+                if self.__dict__.get("_identite_avant_rafale", {}).get(guild.id) is not avant:
+                    return True
+                reussi = await self._remettre_identite(guild, avant)
+                if not reussi or guild.id not in redemandees:
+                    return reussi
+        finally:
+            en_cours.discard(guild.id)
+
+    def _planifier_reessai_identite(self, guild: discord.Guild, avant: dict) -> None:
+        """Après un refus, on réessaie toutes les 2 min pendant 30 min (Codex, PR 760) :
+        une fois l'auteur banni, plus aucun événement ne relancerait la remise."""
+        reessais = self.__dict__.setdefault("_identite_reessais", {})
+        precedent = reessais.get(guild.id)
+        if precedent is not None and not precedent.done():
+            if getattr(precedent, "_sentrix_reference", None) is avant:
+                return
+            # Tentative d'un raid précédent : elle s'arrêterait sans rien remettre (Codex, PR 760).
+            precedent.cancel()
+
+        async def reessayer():
+            en_cours = self.__dict__.setdefault("_identite_en_cours", set())
+            for _ in range(15):  # le 429 de ce PATCH a duré 25 min au 6e test
+                await asyncio.sleep(120)
+                # Référence remplacée (nouveau raid) : cette remise n'a plus lieu d'être (revue de sécurité).
+                if self.__dict__.get("_identite_avant_rafale", {}).get(guild.id) is not avant:
+                    return
+                if guild.id in en_cours:
+                    self.__dict__.setdefault("_identite_redemandee", set()).add(guild.id)
+                    continue
+                if await self._remettre_identite_regroupee(guild, avant):
+                    return
+
+        tache = asyncio.create_task(reessayer())
+        tache._sentrix_reference = avant
+        reessais[guild.id] = tache
+
+    async def _remettre_identite(self, guild: discord.Guild, avant: dict) -> bool:
+        """True si l'identité est en place (remise, ou rien à remettre)."""
         modifs: dict = {}
         if avant.get("name") and avant["name"] != guild.name:
             modifs["name"] = avant["name"]
@@ -7040,6 +7113,8 @@ class AutoMod(commands.Cog, name="Automod"):
             if champ not in avant:
                 continue
             ancien = avant[champ]
+            if getattr(guild, champ, None) == ancien:
+                continue  # déjà remise : un nouvel envoi de l'image coûtait un PATCH à chaque fois
             # Copie gardée par la veille V55 : l'ancienne image n'est souvent
             # plus lisible sur le CDN une fois remplacée (04/12/2026).
             restaurateur = self.bot.get_cog("AntiNukeEmergencyV55")
@@ -7050,11 +7125,17 @@ class AutoMod(commands.Cog, name="Automod"):
             except (discord.HTTPException, discord.NotFound, ValueError):
                 logger.warning("Anti-nuke : ancienne %s introuvable guild=%s", champ, guild.id)
         if not modifs:
-            return
+            return True
         try:
-            await guild.edit(**modifs, reason="SentriX anti-nuke : identité du serveur restaurée")
-        except (discord.Forbidden, discord.HTTPException, TypeError, ValueError):
+            # Discord limite fortement ce PATCH : sans plafond, discord.py attendait 25 min.
+            await asyncio.wait_for(
+                guild.edit(**modifs, reason="SentriX anti-nuke : identité du serveur restaurée"), timeout=15,
+            )
+        except (asyncio.TimeoutError, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
+            self.__dict__.setdefault("_identite_pause", {})[guild.id] = time.monotonic()
             logger.warning("Anti-nuke : identité du serveur non restaurée guild=%s", guild.id, exc_info=True)
+            return False
+        return True
 
     async def record_nuke_action(self, guild: discord.Guild, actor_id: int) -> bool:
         """Retourne True si le seuil d'actions destructrices est dépassé pour cet auteur."""
@@ -7270,7 +7351,10 @@ class AutoMod(commands.Cog, name="Automod"):
                     tache.add_done_callback(self._taches_purge.discard)
                 await self._neutraliser_webhooks(guild, actor_id)
                 await self._purger_messages_raideur(guild, actor_id)
-                await self._restaurer_identite_serveur(guild, actor_id)
+                # En tâche de fond : ce PATCH très limité bloquait la restauration des salons (6e test).
+                tache = asyncio.create_task(self._restaurer_identite_serveur(guild, actor_id))
+                self.__dict__.setdefault("_taches_purge", set()).add(tache)
+                tache.add_done_callback(self._taches_purge.discard)
                 try:
                     self.nuke_tracker.reinitialiser(cle)
                 except Exception:
