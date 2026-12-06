@@ -7011,6 +7011,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 if reessai is not None:
                     reessai.cancel()
                 self.__dict__.get("_identite_avant_rafale", {}).pop(after.id, None)
+                self.__dict__.get("_identite_redemandee", set()).discard(after.id)
             await self._noter_action_destructrice_admin(after, actor)
             return
         # Identité d'AVANT la première modification de cet auteur, remise dès
@@ -7065,6 +7066,10 @@ class AutoMod(commands.Cog, name="Automod"):
         try:
             while True:
                 redemandees.discard(guild.id)
+                # Référence effacée (choix du propriétaire) ou remplacée pendant le PATCH :
+                # on ne rejoue jamais une identité périmée (revue de sécurité).
+                if self.__dict__.get("_identite_avant_rafale", {}).get(guild.id) is not avant:
+                    return True
                 reussi = await self._remettre_identite(guild, avant)
                 if not reussi or guild.id not in redemandees:
                     return reussi

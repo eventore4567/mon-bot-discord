@@ -1513,3 +1513,31 @@ def test_reessai_d_un_ancien_raid_remplace():
         return resultat
 
     assert asyncio.run(scenario()) == (True, True, True)
+
+
+def test_choix_du_proprietaire_pendant_la_remise_jamais_rejoue():
+    # Revue de sécurité PR 760 : une demande notée pendant le PATCH rejouait l'ancienne
+    # identité même après que le propriétaire en avait choisi une nouvelle.
+    icone_raid = object()
+    guild = SimpleNamespace(id=10, name="Saturn Was Here", icon=icone_raid, banner=None)
+    cog = _cog_identite(guild)
+    attente = asyncio.Event()
+    envois = []
+
+    async def edit(**k):
+        envois.append(sorted(k.keys() - {"reason"}))
+        if len(envois) == 1:
+            await attente.wait()
+
+    guild.edit = edit
+
+    async def scenario():
+        premiere = asyncio.create_task(cog._restaurer_identite_serveur(guild, RAIDER))
+        await asyncio.sleep(0)
+        await cog._restaurer_identite_serveur(guild, RAIDER)  # demande notée pendant le PATCH
+        cog._identite_avant_rafale.pop(guild.id)  # le propriétaire choisit une nouvelle identité
+        attente.set()
+        await asyncio.wait_for(premiere, 5)
+
+    asyncio.run(scenario())
+    assert envois == [["name"]]
