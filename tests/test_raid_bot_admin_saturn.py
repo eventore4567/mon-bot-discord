@@ -1636,3 +1636,21 @@ def test_restauration_lance_la_reconfiguration_des_salons_recrees():
     finally:
         v55.RESTORE_DRAIN_DELAYS = ancien_delais
     r._reconfigurer_apres_raid.assert_awaited_once_with(guild, {111: 555})
+
+
+def test_anciens_reglages_et_chaines_de_recreation_suivis(tmp_path):
+    # Codex PR 761 : welcome_channel (sans _id) ignoré, et A → B → C laissait B (supprimé).
+    from cogs.antinuke_emergency_v55 import remapper_salons_config
+    from database.db import Database
+
+    async def scenario():
+        db = Database(str(tmp_path / "t.db"))
+        await db.connect()
+        await db.execute("CREATE TABLE cfg_ancien(guild_id INTEGER, welcome_channel INTEGER, panel_channel_id INTEGER)")
+        await db.execute("INSERT INTO cfg_ancien VALUES (10, 111, 111)")
+        await remapper_salons_config(db, 10, {111: 555, 555: 777})
+        ligne = tuple(await db.fetchone("SELECT * FROM cfg_ancien"))
+        await db.close()
+        return ligne
+
+    assert asyncio.run(scenario()) == (10, 777, 777)

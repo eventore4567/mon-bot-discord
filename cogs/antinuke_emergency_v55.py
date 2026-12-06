@@ -1564,12 +1564,23 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
 async def remapper_salons_config(db, guild_id: int, correspondances: dict[int, int]) -> int:
     """Fait suivre aux réglages SentriX les salons recréés après un raid (06/12/2026).
 
-    Toute colonne ``*channel_id`` / ``*category_id`` d'une table qui a ``guild_id``
+    Toute colonne ``*channel_id`` / ``*category_id`` (ou ``*_channel`` / ``*_category``,
+    anciens réglages comme ``welcome_channel`` — Codex, PR 761) d'une table qui a ``guild_id``
     passe de l'ancien ID au nouveau : panels, logs, bienvenue, etc. retrouvent leur salon.
     shortcut: les IDs rangés dans du JSON ne sont pas suivis, et l'historique (anciens
     logs) suit aussi le nouveau salon ; à affiner si un module range ses salons en JSON.
     """
-    corr = {int(a): int(b) for a, b in correspondances.items() if int(a) != int(b)}
+    brut = {int(a): int(b) for a, b in correspondances.items() if int(a) != int(b)}
+    # Un salon recréé puis supprimé de nouveau pendant le raid donne A → B → C :
+    # chaque ancien ID va directement au dernier salon (Codex, PR 761).
+    corr = {}
+    for ancien, nouveau in brut.items():
+        vus = {ancien}
+        while nouveau in brut and nouveau not in vus:
+            vus.add(nouveau)
+            nouveau = brut[nouveau]
+        if nouveau != ancien:
+            corr[ancien] = nouveau
     if not corr:
         return 0
     colonnes = 0
@@ -1583,7 +1594,7 @@ async def remapper_salons_config(db, guild_id: int, correspondances: dict[int, i
         def conv(colonne):
             return str if ("CHAR" in types[colonne] or "TEXT" in types[colonne]) else int
         for col in types:
-            if not col.isidentifier() or not (col.endswith("channel_id") or col.endswith("category_id")):
+            if not col.isidentifier() or not col.endswith(("channel_id", "category_id", "_channel", "_category")):
                 continue
             c, g = conv(col), conv("guild_id")
             cas = " ".join("WHEN ? THEN ?" for _ in corr)
