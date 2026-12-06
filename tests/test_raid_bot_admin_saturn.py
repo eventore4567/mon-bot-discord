@@ -1541,3 +1541,116 @@ def test_choix_du_proprietaire_pendant_la_remise_jamais_rejoue():
 
     asyncio.run(scenario())
     assert envois == [["name"]]
+
+
+def test_reglages_suivent_les_salons_recrees(tmp_path):
+    # 06/12/2026 : après un raid, panels et logs pointaient encore vers les salons supprimés.
+    from cogs.antinuke_emergency_v55 import remapper_salons_config
+    from database.db import Database
+
+    async def scenario():
+        db = Database(str(tmp_path / "t.db"))
+        await db.connect()
+        await db.execute("CREATE TABLE cfg_test(guild_id INTEGER, log_channel_id INTEGER, category_id INTEGER)")
+        await db.execute("CREATE TABLE cfg_texte(guild_id TEXT, salon_channel_id TEXT)")
+        await db.execute("CREATE TABLE sans_guild(channel_id INTEGER)")
+        await db.execute("INSERT INTO cfg_test VALUES (10, 111, 222)")
+        await db.execute("INSERT INTO cfg_test VALUES (99, 111, 222)")  # autre serveur
+        await db.execute("INSERT INTO cfg_texte VALUES ('10', '111')")
+        await db.execute("INSERT INTO sans_guild VALUES (111)")
+        await remapper_salons_config(db, 10, {111: 555, 222: 666, 333: 333})
+        lignes = [tuple(r) for r in await db.fetchall("SELECT * FROM cfg_test ORDER BY guild_id")]
+        texte = tuple(await db.fetchone("SELECT * FROM cfg_texte"))
+        libre = tuple(await db.fetchone("SELECT * FROM sans_guild"))
+        await db.close()
+        return lignes, texte, libre
+
+    lignes, texte, libre = asyncio.run(scenario())
+    assert lignes == [(10, 555, 666), (99, 111, 222)]
+    assert texte == ("10", "555")
+    assert libre == (111,)
+
+
+def test_panels_republies_une_seule_fois_apres_le_raid():
+    # Deux bots sanctionnés ensemble : chaque panel ne doit être republié qu'une fois à la fois.
+    import cogs.antinuke_emergency_v55 as v55
+
+    r = _restaurateur_vide()
+    actifs, max_actifs, verif = [0], [0], []
+
+    async def refresh_guild(_guild, *, published_only):
+        assert published_only
+        actifs[0] += 1
+        max_actifs[0] = max(max_actifs[0], actifs[0])
+        await asyncio.sleep(0.01)
+        actifs[0] -= 1
+
+    cogs = {
+        "PanelsRefresh": SimpleNamespace(refresh_guild=refresh_guild),
+        "HoneypotVerification": SimpleNamespace(refresh_existing_panels=AsyncMock(side_effect=lambda g: verif.append(g))),
+    }
+    r.bot.get_cog = cogs.get
+    ancien, v55.remapper_salons_config = v55.remapper_salons_config, AsyncMock(return_value=1)
+    try:
+        guild = _guild()
+
+        async def scenario():
+            await asyncio.gather(
+                r._reconfigurer_apres_raid(guild, {1: 2}), r._reconfigurer_apres_raid(guild, {3: 4})
+            )
+
+        asyncio.run(scenario())
+    finally:
+        v55.remapper_salons_config = ancien
+    assert max_actifs[0] == 1 and len(verif) == 2
+
+
+def test_restauration_lance_la_reconfiguration_des_salons_recrees():
+    guild = _guild()
+    guild.get_channel = Mock(return_value=None)
+    guild.get_role = Mock(return_value=None)
+    r = _restaurateur_vide()
+
+    async def filet(_g, channel_map, *_a, **_k):
+        channel_map[111] = SimpleNamespace(id=555)
+        channel_map[222] = SimpleNamespace(id=222)  # salon jamais supprimé
+        return {}
+
+    r._restaurer_depuis_empreinte = filet
+    r._rollback_once = AsyncMock(return_value={})
+    r._balayage_audit = AsyncMock(return_value={})
+    r._reconcile_restored_channels = AsyncMock()
+    r._appliquer_ecrasements = AsyncMock(return_value={})
+    r._send_summary = AsyncMock()
+    r._reconfigurer_apres_raid = AsyncMock()
+    r.bot.db = SimpleNamespace(fetchone=AsyncMock(return_value=None))
+    import cogs.antinuke_emergency_v55 as v55
+
+    async def scenario():
+        await r.restore_burst(guild, RAIDER, "raid")
+        await asyncio.sleep(0)
+
+    ancien_delais, v55.RESTORE_DRAIN_DELAYS = v55.RESTORE_DRAIN_DELAYS, (0,)
+    try:
+        asyncio.run(scenario())
+    finally:
+        v55.RESTORE_DRAIN_DELAYS = ancien_delais
+    r._reconfigurer_apres_raid.assert_awaited_once_with(guild, {111: 555})
+
+
+def test_anciens_reglages_et_chaines_de_recreation_suivis(tmp_path):
+    # Codex PR 761 : welcome_channel (sans _id) ignoré, et A → B → C laissait B (supprimé).
+    from cogs.antinuke_emergency_v55 import remapper_salons_config
+    from database.db import Database
+
+    async def scenario():
+        db = Database(str(tmp_path / "t.db"))
+        await db.connect()
+        await db.execute("CREATE TABLE cfg_ancien(guild_id INTEGER, welcome_channel INTEGER, panel_channel_id INTEGER)")
+        await db.execute("INSERT INTO cfg_ancien VALUES (10, 111, 111)")
+        await remapper_salons_config(db, 10, {111: 555, 555: 777})
+        ligne = tuple(await db.fetchone("SELECT * FROM cfg_ancien"))
+        await db.close()
+        return ligne
+
+    assert asyncio.run(scenario()) == (10, 777, 777)

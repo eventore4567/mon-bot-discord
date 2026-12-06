@@ -1400,6 +1400,33 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 bilan["failed"] += 1
         return bilan
 
+    async def _reconfigurer_apres_raid(self, guild: discord.Guild, salons_recrees: dict[int, int]) -> None:
+        """Réglages vers les salons recréés, puis panels tickets et vérification republiés."""
+        verrous = self.__dict__.setdefault("_verrous_reconfig", defaultdict(asyncio.Lock))
+        # Deux bots sanctionnés ensemble : sans verrou, deux republications en parallèle
+        # postaient chaque panel deux fois.
+        async with verrous[guild.id]:
+            try:
+                await remapper_salons_config(self.bot.db, guild.id, salons_recrees)
+            except Exception:
+                logger.warning("Réglages non suivis après le raid sur %s.", guild.id, exc_info=True)
+                return
+            # Les salons de logs gardés en mémoire pointeraient encore vers les anciens IDs.
+            from utils import log_service
+            log_service.invalidate_log_config(guild.id)
+            tickets = self.bot.get_cog("PanelsRefresh")
+            if tickets is not None:
+                try:
+                    await tickets.refresh_guild(guild, published_only=True)
+                except Exception:
+                    logger.warning("Panels tickets non republiés sur %s.", guild.id, exc_info=True)
+            verification = self.bot.get_cog("HoneypotVerification")
+            if verification is not None and hasattr(verification, "refresh_existing_panels"):
+                try:
+                    await verification.refresh_existing_panels(guild)
+                except Exception:
+                    logger.warning("Panel de vérification non republié sur %s.", guild.id, exc_info=True)
+
     async def restore_burst(
         self, guild: discord.Guild, actor_id: int, reason: str, *, depuis: int | None = None
     ) -> dict[str, int]:
@@ -1514,6 +1541,16 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     "Empreinte : IDs recréés non reportés sur %s, un second raid "
                     "pourrait ne pas les restaurer.", guild.id, exc_info=True,
                 )
+            salons_recrees = {
+                int(ancien): int(objet.id) for ancien, objet in channel_map.items()
+                if isinstance(getattr(objet, "id", None), int) and int(ancien) != objet.id
+            }
+            if salons_recrees:
+                # Hors du verrou : les panels se republient pendant que le raid suivant se restaure.
+                taches = self.__dict__.setdefault("_taches_reconfig", set())
+                tache = asyncio.create_task(self._reconfigurer_apres_raid(guild, salons_recrees))
+                taches.add(tache)
+                tache.add_done_callback(taches.discard)
             await self._send_summary(guild, int(actor_id), reason, total)
             self._restaures_recemment[(int(guild.id), int(actor_id))] = time.monotonic()
             # Début d'incident conservé : la carte expire vraiment 10 min après.
@@ -1522,6 +1559,58 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 ecrasements,
             )
             return total
+
+
+async def remapper_salons_config(db, guild_id: int, correspondances: dict[int, int]) -> int:
+    """Fait suivre aux réglages SentriX les salons recréés après un raid (06/12/2026).
+
+    Toute colonne ``*channel_id`` / ``*category_id`` (ou ``*_channel`` / ``*_category``,
+    anciens réglages comme ``welcome_channel`` — Codex, PR 761) d'une table qui a ``guild_id``
+    passe de l'ancien ID au nouveau : panels, logs, bienvenue, etc. retrouvent leur salon.
+    shortcut: les IDs rangés dans du JSON ne sont pas suivis, et l'historique (anciens
+    logs) suit aussi le nouveau salon ; à affiner si un module range ses salons en JSON.
+    """
+    brut = {int(a): int(b) for a, b in correspondances.items() if int(a) != int(b)}
+    # Un salon recréé puis supprimé de nouveau pendant le raid donne A → B → C :
+    # chaque ancien ID va directement au dernier salon (Codex, PR 761).
+    corr = {}
+    for ancien, nouveau in brut.items():
+        vus = {ancien}
+        while nouveau in brut and nouveau not in vus:
+            vus.add(nouveau)
+            nouveau = brut[nouveau]
+        if nouveau != ancien:
+            corr[ancien] = nouveau
+    if not corr:
+        return 0
+    colonnes = 0
+    for table in await db.fetchall("SELECT name FROM sqlite_master WHERE type='table'"):
+        nom = str(table["name"])
+        if nom in (_TABLE, empreinte_serveur.TABLE) or not nom.replace("_", "").isalnum():
+            continue
+        types = {str(c["name"]): str(c["type"] or "").upper() for c in await db.fetchall(f"PRAGMA table_info({nom})")}
+        if "guild_id" not in types:
+            continue
+        def conv(colonne):
+            return str if ("CHAR" in types[colonne] or "TEXT" in types[colonne]) else int
+        for col in types:
+            if not col.isidentifier() or not col.endswith(("channel_id", "category_id", "_channel", "_category")):
+                continue
+            c, g = conv(col), conv("guild_id")
+            cas = " ".join("WHEN ? THEN ?" for _ in corr)
+            params = [v for a, b in corr.items() for v in (c(a), c(b))]
+            params += [g(guild_id)] + [c(a) for a in corr]
+            try:
+                await db.execute(
+                    f"UPDATE {nom} SET {col} = CASE {col} {cas} ELSE {col} END "
+                    f"WHERE guild_id = ? AND {col} IN ({', '.join('?' for _ in corr)})",
+                    tuple(params),
+                )
+                colonnes += 1
+            except Exception:
+                # Une contrainte d'unicité ou un type inattendu ne bloque pas les autres réglages.
+                logger.warning("Réglage %s.%s non suivi après le raid sur %s.", nom, col, guild_id, exc_info=True)
+    return colonnes
 
 
 # 22/11/2026 : _patch_punishment remplaçait AutoMod.punish_nuker (verrou et
