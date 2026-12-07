@@ -40,6 +40,7 @@ import logging
 import re
 import time
 import unicodedata
+from collections import deque
 from dataclasses import dataclass, field as _champ
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
@@ -657,6 +658,9 @@ ABUS_PRIVILEGIE_SEUIL = 6
 #: Une rafale de suppressions déclenche l'anti-nuke depuis plusieurs écouteurs :
 #: une seule réponse par auteur dans cet intervalle (venait du module V55).
 NUKE_PUNISH_COOLDOWN_SECONDS = 20.0
+#: Pings d'un bot ou d'un webhook : 5 messages avec mention en 5 s = raid (07/12/2026).
+RAFALE_PINGS = 5
+RAFALE_PINGS_S = 5.0
 #: Une fois l'une de ces issues atteinte, un incident n'escalade plus message par message.
 SANCTIONS_D_INCIDENT = frozenset({"mute", "mute_failed", "derank"})
 
@@ -4408,9 +4412,10 @@ class AutoMod(commands.Cog, name="Automod"):
             return False
         contenu = message.content or ""
         # Seule une mention résolue par Discord compte : un « @everyone » en texte brut ne pingue personne.
-        if getattr(message, "mention_everyone", False) is not True:
-            return False
-        if not INVITE_RE.search(contenu):
+        signature = getattr(message, "mention_everyone", False) is True and bool(INVITE_RE.search(contenu))
+        # 07/12/2026 : un bot à 2 000 pings en 10 s, sans invitation ni @everyone, passait.
+        rafale = getattr(auteur, "bot", False) is True and self._rafale_de_pings(message, ("bot", auteur.id))
+        if not signature and not rafale:
             return False
         conf = await self.get_automod_cached(message.guild.id)
         if not conf or not conf.get("antinuke"):
@@ -4445,13 +4450,36 @@ class AutoMod(commands.Cog, name="Automod"):
         # Auteur encore là après une sanction ratée : on retente (le délai de 20 s de
         # punish_nuker évite la rafale), par ex. si le rôle de SentriX a été remonté (Codex, PR 756).
         if not deja or message.guild.get_member(auteur.id) is not None:
-            await self.punish_nuker(message.guild, auteur.id, "Bot qui mentionne @everyone avec une invitation")
+            await self.punish_nuker(
+                message.guild, auteur.id,
+                "Bot qui mentionne @everyone avec une invitation" if signature else "Bot qui pingue en rafale",
+            )
         if not deja:
             # Seconde passe pour les pings arrivés pendant la première purge.
             tache = asyncio.create_task(self._purger_messages_raideur(message.guild, auteur.id, attente=5.0))
             self.__dict__.setdefault("_taches_purge", set()).add(tache)
             tache.add_done_callback(self._taches_purge.discard)
         return True
+
+    def _rafale_de_pings(self, message: discord.Message, cle_auteur: tuple) -> bool:
+        """Au moins RAFALE_PINGS messages avec mention en RAFALE_PINGS_S secondes, tous salons confondus.
+
+        Un bot d'annonces pingue une fois ; un bot de raid des centaines de fois par seconde.
+        """
+        if not (
+            getattr(message, "mention_everyone", False) is True
+            or getattr(message, "raw_mentions", None)
+            or getattr(message, "raw_role_mentions", None)
+        ):
+            return False
+        guild = getattr(message, "guild", None)
+        cle = (getattr(guild, "id", None), cle_auteur)
+        maintenant = time.monotonic()
+        file = self.__dict__.setdefault("_rafales_pings", {}).setdefault(cle, deque())
+        file.append(maintenant)
+        while file and maintenant - file[0] > RAFALE_PINGS_S:
+            file.popleft()
+        return len(file) >= RAFALE_PINGS
 
     async def _purger_messages_raideur(self, guild: discord.Guild, actor_id: int, *, attente: float = 0.0) -> None:
         """Les pings du raideur, supprimés par lots de 100 dans chaque salon où il a écrit.
@@ -4487,7 +4515,8 @@ class AutoMod(commands.Cog, name="Automod"):
         légitime (revue de sécurité). Le raideur est banni par ses propres
         messages et ses actions sur les salons.
         """
-        if getattr(message, "mention_everyone", False) is not True or not INVITE_RE.search(message.content or ""):
+        signature = getattr(message, "mention_everyone", False) is True and bool(INVITE_RE.search(message.content or ""))
+        if not signature and not self._rafale_de_pings(message, ("webhook", message.webhook_id)):
             return False
         traites = self.__dict__.setdefault("_webhooks_raid_traites", set())
         if message.webhook_id not in traites:

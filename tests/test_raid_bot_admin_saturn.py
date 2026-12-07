@@ -1654,3 +1654,134 @@ def test_anciens_reglages_et_chaines_de_recreation_suivis(tmp_path):
         return ligne
 
     assert asyncio.run(scenario()) == (10, 777, 777)
+
+
+def _ping(guild, auteur, **k):
+    base = dict(id=5, guild=guild, author=auteur, webhook_id=None, mention_everyone=False,
+                raw_mentions=[123], raw_role_mentions=[], content="<@123>", delete=AsyncMock(),
+                channel=SimpleNamespace(id=3))
+    base.update(k)
+    return SimpleNamespace(**base)
+
+
+def test_bot_qui_pingue_en_rafale_sans_invitation_est_sanctionne():
+    # 07/12/2026 : 2 000 pings en 10 s sans lien discord.gg ne déclenchaient rien.
+    guild = _guild()
+    raider = _bot_admin(guild)
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+
+    async def scenario():
+        return [await cog._message_de_bot_raideur(_ping(guild, raider)) for _ in range(5)]
+
+    assert asyncio.run(scenario()) == [False] * 4 + [True]
+    cog.punish_nuker.assert_awaited_once()
+    assert cog.punish_nuker.await_args.args[2] == "Bot qui pingue en rafale"
+
+
+def test_bot_d_annonces_qui_pingue_une_fois_n_est_pas_touche():
+    guild = _guild()
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    message = _ping(guild, _bot_admin(guild), mention_everyone=True, raw_mentions=[], content="@everyone nouvelle vidéo")
+    assert asyncio.run(cog._message_de_bot_raideur(message)) is False
+    cog.punish_nuker.assert_not_awaited()
+
+
+def test_un_humain_qui_pingue_vite_n_est_pas_traite_en_raideur():
+    guild = _guild()
+    humain = _bot_admin(guild)
+    humain.bot = False
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+
+    async def scenario():
+        return [await cog._message_de_bot_raideur(_ping(guild, humain)) for _ in range(6)]
+
+    assert asyncio.run(scenario()) == [False] * 6
+    cog.punish_nuker.assert_not_awaited()
+
+
+def test_webhook_d_un_bot_qui_pingue_en_rafale_est_supprime():
+    guild = _guild()
+    cog = _cog()
+    cog.get_automod_cached = AsyncMock(return_value={"antinuke": 1})
+    webhook = SimpleNamespace(user=SimpleNamespace(id=RAIDER, bot=True), delete=AsyncMock())
+    cog.bot.fetch_webhook = AsyncMock(return_value=webhook)
+
+    async def scenario():
+        rep = [await cog._message_de_bot_raideur(_ping(guild, SimpleNamespace(id=9), webhook_id=77, raw_mentions=[],
+                                                       raw_role_mentions=[5])) for _ in range(5)]
+        for tache in list(cog.__dict__.get("_taches_purge", ())):
+            tache.cancel()
+        return rep
+
+    assert asyncio.run(scenario()) == [False] * 4 + [True]
+    webhook.delete.assert_awaited_once()
+
+
+def test_creation_de_salons_en_rafale_sanctionne_une_seule_fois():
+    # 07/12/2026 : 300 salons en 10 s étaient notés pour la restauration, jamais sanctionnés.
+    guild = _guild()
+    r = _restaurateur_vide()
+    r.bot.db.execute = AsyncMock()
+    automod = SimpleNamespace(punish_nuker=AsyncMock(), _bot_is_allowlisted=AsyncMock(return_value=False))
+    r.bot.get_cog = lambda nom: automod if nom == "Automod" else None
+
+    async def scenario():
+        for i in range(3):
+            await r._record(guild, RAIDER, "channel_create", 100 + i, {})
+        await asyncio.sleep(0)
+        avant = automod.punish_nuker.await_count
+        for i in range(3, 300):
+            await r._record(guild, RAIDER, "channel_create", 100 + i, {})
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        return avant
+
+    assert asyncio.run(scenario()) == 0
+    automod.punish_nuker.assert_awaited_once_with(guild, RAIDER, "Création de salons en rafale")
+
+
+def test_bot_de_sauvegarde_autorise_peut_creer_des_salons_en_rafale():
+    guild = _guild()
+    r = _restaurateur_vide()
+    r.bot.db.execute = AsyncMock()
+    automod = SimpleNamespace(punish_nuker=AsyncMock(), _bot_is_allowlisted=AsyncMock(return_value=True))
+    r.bot.get_cog = lambda nom: automod if nom == "Automod" else None
+
+    async def scenario():
+        for i in range(10):
+            await r._record(guild, RAIDER, "channel_create", 100 + i, {})
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    asyncio.run(scenario())
+    automod.punish_nuker.assert_not_awaited()
+
+
+def test_salons_du_raid_supprimes_en_parallele():
+    import json as _json
+
+    guild = _guild()
+    r = _restaurateur_vide()
+    lignes = [
+        {"id": i, "action_type": "channel_create", "target_id": 1000 + i, "payload_json": _json.dumps({"id": 1000 + i}),
+         "created_at": 0}
+        for i in range(20)
+    ]
+    r.bot.db.fetchall = AsyncMock(return_value=lignes)
+    r.bot.db.execute = AsyncMock()
+    en_cours, pic = [0], [0]
+
+    async def supprimer(**_k):
+        en_cours[0] += 1
+        pic[0] = max(pic[0], en_cours[0])
+        await asyncio.sleep(0.01)
+        en_cours[0] -= 1
+
+    guild.get_channel = Mock(side_effect=lambda i: SimpleNamespace(id=i, delete=supprimer) if i >= 1000 else None)
+    guild.get_role = Mock(return_value=None)
+    resultat = asyncio.run(r._rollback_once(guild, RAIDER, {}, {}, {}, depuis=0))
+    assert resultat["channels_deleted"] == 20
+    assert 1 < pic[0] <= 8

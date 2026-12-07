@@ -17,7 +17,7 @@ import asyncio
 import json
 import logging
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 from types import MethodType
 from typing import Any
@@ -54,6 +54,11 @@ AUDIT_RETRY_DELAYS = (0.0, 0.18, 0.45, 0.85, 1.35)
 # Après le ban, plusieurs passes récupèrent les listeners/audits encore en vol.
 RESTORE_DRAIN_DELAYS = (0.45, 0.90, 1.60, 2.40)
 PUNISH_COOLDOWN_SECONDS = 20.0
+#: Salons créés par un même auteur : 4 en 3 s = nuke (07/12/2026). Un humain ou un bot
+#: de tickets n'en crée pas autant aussi vite.
+RAFALE_CREATIONS = 4
+RAFALE_CREATIONS_S = 3.0
+SUPPRESSIONS_PARALLELES = 8
 
 #: Fréquence du tour de veille de la copie préventive. Le tour lui-même ne
 #: coûte presque rien : il saute les serveurs dont l'empreinte est récente
@@ -636,7 +641,41 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         except Exception:
             logger.exception("Anti-nuke V55: impossible d'enregistrer un dégât sur %s.", guild.id)
             return
+        if action_type == "channel_create":
+            self._surveiller_rafale_creations(guild, int(actor_id))
         self._rattraper_si_deja_restaure(guild, int(actor_id))
+
+    def _surveiller_rafale_creations(self, guild: discord.Guild, actor_id: int) -> None:
+        """07/12/2026 : un bot créait 300 salons en 10 s sans jamais être sanctionné :
+        les créations étaient notées pour la restauration, jamais comptées comme attaque.
+        RAFALE_CREATIONS salons en RAFALE_CREATIONS_S secondes par le même auteur = nuke.
+        """
+        cle = (int(guild.id), actor_id)
+        maintenant = time.monotonic()
+        file = self.__dict__.setdefault("_rafales_creations", {}).setdefault(cle, deque())
+        file.append(maintenant)
+        while file and maintenant - file[0] > RAFALE_CREATIONS_S:
+            file.popleft()
+        if len(file) < RAFALE_CREATIONS:
+            return
+        declenches = self.__dict__.setdefault("_rafales_declenchees", {})
+        # Une sanction par rafale : les 300 créations suivantes ne relancent rien.
+        if maintenant - declenches.get(cle, -1e9) < 20:
+            return
+        declenches[cle] = maintenant
+        automod = self.bot.get_cog("Automod")
+        if automod is None:
+            return
+        taches = self.__dict__.setdefault("_taches_rafale", set())
+        async def sanctionner():
+            # Un bot autorisé dans /setup (bot de sauvegarde qui recharge un serveur) n'est pas un raid.
+            if await automod._bot_is_allowlisted(guild.id, actor_id):
+                return
+            await automod.punish_nuker(guild, actor_id, "Création de salons en rafale")
+
+        tache = asyncio.create_task(sanctionner())
+        taches.add(tache)
+        tache.add_done_callback(taches.discard)
 
     _RATTRAPAGE_FENETRE_S = 300.0
     _RATTRAPAGE_DELAI_S = 3.0
@@ -1155,20 +1194,29 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             except (discord.Forbidden, discord.HTTPException):
                 result["failed"] += 1
 
-        for row, payload in parsed:
-            if row["action_type"] == "channel_create":
-                target_id = int(row["target_id"] or payload.get("id") or 0)
-                channel = guild.get_channel(target_id)
-                if channel is None:
-                    handled_ids.add(int(row["id"]))
-                    continue
+        # 07/12/2026 : 300 salons du raid supprimés un par un prenaient des minutes.
+        # Chaque salon a sa propre limite Discord : jusqu'à 8 suppressions à la fois.
+        limite = asyncio.Semaphore(SUPPRESSIONS_PARALLELES)
+
+        async def supprimer_salon(row, payload):
+            target_id = int(row["target_id"] or payload.get("id") or 0)
+            channel = guild.get_channel(target_id)
+            if channel is None:
+                handled_ids.add(int(row["id"]))
+                return
+            async with limite:
                 try:
                     await channel.delete(reason=f"SentriX anti-nuke V55 : salon créé par le nuker {actor_id}")
                     result["channels_deleted"] += 1
                     handled_ids.add(int(row["id"]))
                 except (discord.Forbidden, discord.HTTPException):
                     result["failed"] += 1
-            elif row["action_type"] == "role_create":
+
+        await asyncio.gather(*(
+            supprimer_salon(row, payload) for row, payload in parsed if row["action_type"] == "channel_create"
+        ))
+        for row, payload in parsed:
+            if row["action_type"] == "role_create":
                 target_id = int(row["target_id"] or payload.get("id") or 0)
                 role = guild.get_role(target_id)
                 if role is None:
