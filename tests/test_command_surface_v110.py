@@ -15,13 +15,16 @@ def test_familiar_existing_names_are_preserved() -> None:
 
 
 def test_core_moderation_uses_common_direct_slash_names() -> None:
+    # 07/12/2026 : /editsnipe et /modview retirées (jamais utilisées depuis le 05/08/2026).
     expected = {
         "ban", "unban", "kick", "mute", "unmute", "warn", "warnings",
-        "clearwarnings", "clear", "snipe", "editsnipe",
-        "lock", "unlock", "slowmode", "case", "modview",
+        "clearwarnings", "clear", "snipe",
+        "lock", "unlock", "slowmode", "case",
     }
     for name in expected:
         assert surface.STANDARD_DIRECT_SLASH[name] == name
+    assert "editsnipe" not in surface.STANDARD_DIRECT_SLASH
+    assert "modview" not in surface.STANDARD_DIRECT_SLASH
 
 
 def test_info_and_level_keep_common_direct_names_but_music_stays_canonical() -> None:
