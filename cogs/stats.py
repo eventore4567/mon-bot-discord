@@ -290,15 +290,6 @@ class Stats(commands.Cog, name="Stats"):
         )
         await panels.envoyer(ctx, panels.depuis_embed(e))
 
-    @commands.hybrid_command(name="feedback", description="Envoyer un retour aux développeurs du bot.", with_app_command=False)
-    @app_commands.describe(texte="Votre retour")
-    async def feedback(self, ctx: commands.Context, *, texte: str):
-        await self.bot.db.execute(
-            "INSERT INTO bug_reports (guild_id, user_id, content, created_at) VALUES (?, ?, ?, ?)",
-            (ctx.guild.id if ctx.guild else None, ctx.author.id, f"[FEEDBACK] {texte}", now()),
-        )
-        await panels.envoyer(ctx, panels.depuis_embed(await self._embed(ctx.guild.id if ctx.guild else None, title='Merci !', description='Merci pour votre retour !', kind='success')))
-
     @commands.hybrid_command(name="botinfo", description="Afficher des informations générales sur le bot.")
     async def botinfo(self, ctx: commands.Context):
         bot = self.bot

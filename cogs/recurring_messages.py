@@ -117,55 +117,6 @@ class RecurringMessages(commands.Cog):
     async def cog_load(self):
         await self.bot.db.execute(SCHEMA)
 
-    @commands.group(name="recurring", invoke_without_command=True)
-    @commands.guild_only()
-    async def recurring(self, ctx):
-        await self.recurring_list(ctx)
-
-    @recurring.command(name="create", help="Créer un message périodique, initialement désactivé.")
-    async def recurring_create(self, ctx, salon: discord.TextChannel, intervalle: str, *, texte: str):
-        seconds = parse_interval(intervalle)
-        if seconds is None:
-            return await panels.envoyer(ctx, card("Intervalle invalide", "Entre 10 minutes et 30 jours (10m, 6h, 2d).", kind="danger"))
-        if await is_reserved_channel(self.bot, salon):
-            return await panels.envoyer(ctx, card("Salon refusé", "Les messages récurrents sont interdits dans les journaux.", kind="danger"))
-        content = texte.strip()
-        if not 1 <= len(content) <= 1700:
-            return await panels.envoyer(ctx, card("Texte invalide", "Longueur autorisée : 1 à 1 700 caractères.", kind="danger"))
-        existing = await self.bot.db.fetchone("SELECT COUNT(*) AS total FROM recurring_messages WHERE guild_id=?", (ctx.guild.id,))
-        if existing and existing["total"] >= 20:
-            return await panels.envoyer(ctx, card("Limite atteinte", "Vous avez déjà 20 messages récurrents.", kind="warning"))
-        now = int(time.time())
-        await self.bot.db.execute(
-            "INSERT INTO recurring_messages(guild_id,channel_id,content,every_s,next_at,enabled) VALUES (?,?,?,?,?,0)",
-            (ctx.guild.id, salon.id, content, seconds, now + seconds),
-        )
-        await panels.envoyer(ctx, card(
-            "Message récurrent créé",
-            "La règle est en pause. Activez-la explicitement avec /recurring resume et son identifiant.",
-            kind="success",
-        ))
-
-    @recurring.command(name="list", help="Lister les messages récurrents du serveur.")
-    async def recurring_list(self, ctx):
-        rows = await self.bot.db.fetchall(
-            "SELECT id,channel_id,every_s,enabled FROM recurring_messages WHERE guild_id=? ORDER BY id DESC LIMIT 20",
-            (ctx.guild.id,),
-        )
-        text = "\n".join(
-            f"#{row['id']} | <#{row['channel_id']}> | {row['every_s'] // 60} min | "
-            + ("actif" if row["enabled"] else "en pause") for row in rows
-        ) or "Aucune publication récurrente."
-        await panels.envoyer(ctx, card("Publications récurrentes", text))
-
-    @recurring.command(name="pause", help="Mettre un message récurrent en pause.")
-    async def recurring_pause(self, ctx, ident: int):
-        await self._toggle(ctx, ident, False)
-
-    @recurring.command(name="resume", help="Activer un message récurrent.")
-    async def recurring_resume(self, ctx, ident: int):
-        await self._toggle(ctx, ident, True)
-
     async def _toggle(self, ctx, ident: int, active: bool):
         row = await self.bot.db.fetchone(
             "SELECT id,channel_id,every_s FROM recurring_messages WHERE guild_id=? AND id=?",
@@ -184,12 +135,6 @@ class RecurringMessages(commands.Cog):
             "Publication activée" if active else "Publication en pause",
             f"Message récurrent #{ident}.", kind="success",
         ))
-
-    @recurring.command(name="delete", help="Supprimer un message récurrent.")
-    async def recurring_delete(self, ctx, ident: int):
-        await self.bot.db.execute("DELETE FROM recurring_messages WHERE guild_id=? AND id=?", (ctx.guild.id, ident))
-        await panels.envoyer(ctx, card("Message supprimé", f"Règle #{ident} supprimée.", kind="success"))
-
 
 async def setup(bot):
     await bot.add_cog(RecurringMessages(bot))

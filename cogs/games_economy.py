@@ -461,75 +461,6 @@ class GamesRapides(commands.Cog, name="GamesRapides"):
             self.bot, guild_id, title='Pile ou face', description=desc, kind=kind,
         )))
 
-    @commands.hybrid_command(name="dice", description="Pariez sur le résultat d'un dé à 6 faces.", with_app_command=False)
-    @app_commands.describe(nombre="Votre pari, entre 1 et 6")
-    async def dice(self, ctx: commands.Context, nombre: int):
-        guild_id = ctx.guild.id if ctx.guild else None
-        if not 1 <= nombre <= 6:
-            return await panels.envoyer(ctx, panels.depuis_embed(await _embed(self.bot, guild_id, title='Pari sur un dé', description='Choisissez un nombre entre 1 et 6.', kind='warning')))
-        started, err, sid = await _precheck(self.bot, ctx, "dice", 10)
-        if not started:
-            return await panels.envoyer(ctx, panels.depuis_embed(await _embed(self.bot, guild_id, title='Pari sur un dé', description=err, kind='warning')))
-        result = game_rewards.secure_pick([1, 2, 3, 4, 5, 6])
-        message = await panels.envoyer(ctx, panels.depuis_embed(await _embed(
-            self.bot, guild_id, title='Pari sur un dé',
-            description=f"🎲 Le dé roule…\nVous avez parié sur {_FACES_DE[nombre]} **{nombre}**.",
-        )))
-        for _tour in range(2):
-            await asyncio.sleep(0.7)
-            try:
-                await panels.editer(message, panels.depuis_embed(await _embed(
-                    self.bot, guild_id, title='Pari sur un dé',
-                    description=(
-                        f"{_FACES_DE[game_rewards.secure_pick([1, 2, 3, 4, 5, 6])]} Il rebondit…\n"
-                        f"Vous avez parié sur {_FACES_DE[nombre]} **{nombre}**."
-                    ),
-                )))
-            except Exception:
-                logger.debug("Animation du dé interrompue.", exc_info=True)
-                break
-        await asyncio.sleep(0.7)
-
-        face = _FACES_DE[result]
-        if result == nombre:
-            reward = await _finish(self.bot, ctx, "dice", sid, "win", 35)
-            desc = f"{face} Le dé s'arrête sur **{result}** — pari gagné !" + _reward_line(reward)
-            kind = "success"
-        else:
-            await _finish(self.bot, ctx, "dice", sid, "loss", 0)
-            desc = (
-                f"{face} Le dé s'arrête sur **{result}** — vous aviez parié {nombre}.\n"
-                "-# Une chance sur six : ça se retente vite."
-            )
-            kind = "danger"
-        await panels.editer(message, panels.depuis_embed(await _embed(
-            self.bot, guild_id, title='Pari sur un dé', description=desc, kind=kind,
-        )))
-
-    @commands.hybrid_command(name="luckyroll", description="Lancez deux dés — un double rapporte un petit bonus. (+roll existant reste inchangé)", with_app_command=False)
-    async def luckyroll(self, ctx: commands.Context):
-        guild_id = ctx.guild.id if ctx.guild else None
-        started, err, sid = await _precheck(self.bot, ctx, "luckyroll", 8)
-        if not started:
-            return await panels.envoyer(ctx, panels.depuis_embed(await _embed(self.bot, guild_id, title='Lancer de dés chanceux', description=err, kind='warning')))
-        d1, d2 = game_rewards.secure_pick(range(1, 7)), game_rewards.secure_pick(range(1, 7))
-        faces = f"{_FACES_DE[d1]} {_FACES_DE[d2]}"
-        if d1 == d2:
-            # Le double six est le meilleur des doubles : il mérite d'être signalé.
-            montant = 32 if d1 == 6 else 20
-            reward = await _finish(self.bot, ctx, "luckyroll", sid, "win", montant)
-            titre = "🏆 **DOUBLE SIX !**" if d1 == 6 else f"🎉 **DOUBLE {d1} !**"
-            desc = f"## {faces}\n{titre}" + _reward_line(reward)
-            return await panels.envoyer(ctx, panels.depuis_embed(await _embed(self.bot, guild_id, title='Lancer de dés chanceux', description=desc, kind='success')))
-        await _finish(self.bot, ctx, "luckyroll", sid, "loss", 0)
-        await panels.envoyer(ctx, panels.depuis_embed(await _embed(
-            self.bot, guild_id, title='Lancer de dés chanceux',
-            description=(
-                f"## {faces}\n**{d1} et {d2}** — pas de double cette fois.\n"
-                "-# Un double paie 20, un double six en paie 32."
-            ),
-        )))
-
     @commands.hybrid_command(name="highlow", description="Le bot tire une carte (1-13). Devinez si la suivante sera plus haute ou plus basse.", with_app_command=False)
     @app_commands.describe(pari="Optionnel : plus_haut ou plus_bas ; sinon utilisez les boutons")
     @app_commands.choices(pari=[app_commands.Choice(name="Plus haut", value="plus_haut"), app_commands.Choice(name="Plus bas", value="plus_bas")])
@@ -629,188 +560,6 @@ class GamesRapides(commands.Cog, name="GamesRapides"):
         if msg is not None:
             return await panels.editer(msg, panel)
         return await panels.envoyer(ctx, panel)
-
-    @commands.hybrid_command(name="memory", description="Mémorisez une séquence d'emojis puis retapez-la dans l'ordre.", with_app_command=False)
-    async def memory(self, ctx: commands.Context):
-        guild_id = ctx.guild.id if ctx.guild else None
-        started, err, sid = await _precheck(self.bot, ctx, "memory", 20)
-        if not started:
-            return await panels.envoyer(ctx, panels.depuis_embed(await _embed(self.bot, guild_id, title='Mémoire', description=err, kind='warning')))
-
-        difficulty = await _game_difficulty(self.bot, guild_id)
-        sequence = _make_memory_sequence(difficulty)
-        _length, preview_seconds, bonus = _difficulty_profile(difficulty)
-        prompt = await panels.envoyer(
-            ctx,
-            panels.avec_composants(
-                panels.depuis_embed(
-                    await _embed(
-                        self.bot,
-                        guild_id,
-                        title="Mémoire — observez",
-                        description=(
-                            f"🧠 Niveau **{difficulty}** · {len(sequence)} symboles\n"
-                            "Mémorisez les boutons ci-dessous : ils ne sont pas sélectionnables "
-                            "et disparaissent avant la phase de réponse."
-                        ),
-                    )
-                ),
-                _PreviewTokensView(sequence),
-            ),
-        )
-        await asyncio.sleep(preview_seconds)
-        await panels.editer(
-            prompt,
-            panels.depuis_embed(
-                await _embed(
-                    self.bot,
-                    guild_id,
-                    title="Mémoire — à vous",
-                    description=(
-                        "🎯 Retapez maintenant la séquence **dans le même ordre**, "
-                        "avec des espaces. Vous avez **20 secondes**."
-                    ),
-                )
-            ),
-        )
-
-        started_at = time.monotonic()
-
-        def check(m):
-            return m.author.id == ctx.author.id and m.channel.id == ctx.channel.id
-
-        try:
-            msg = await self.bot.wait_for("message", check=check, timeout=20)
-        except asyncio.TimeoutError:
-            await _finish(self.bot, ctx, "memory", sid, "loss", 0)
-            return await panels.editer(
-                prompt,
-                panels.depuis_embed(
-                    await _embed(
-                        self.bot,
-                        guild_id,
-                        title="Mémoire — temps écoulé",
-                        description=f"⏱️ La séquence était : **{'  '.join(sequence)}**",
-                        kind="warning",
-                    )
-                ),
-            )
-
-        elapsed = time.monotonic() - started_at
-        if msg.content.split() == sequence:
-            speed_bonus = max(0, 8 - int(elapsed))
-            reward = await _finish(self.bot, ctx, "memory", sid, "win", 25 + bonus + speed_bonus)
-            return await panels.editer(
-                prompt,
-                panels.depuis_embed(
-                    await _embed(
-                        self.bot,
-                        guild_id,
-                        title="Mémoire — parfait",
-                        description=(
-                            f"🧠 **{len(sequence)}/{len(sequence)}** corrects en **{elapsed:.1f}s**.\n"
-                            f"⚡ Bonus vitesse : **+{speed_bonus}**"
-                        ) + _reward_line(reward),
-                        kind="success",
-                    )
-                ),
-            )
-
-        await _finish(self.bot, ctx, "memory", sid, "loss", 0)
-        await panels.editer(
-            prompt,
-            panels.depuis_embed(
-                await _embed(
-                    self.bot,
-                    guild_id,
-                    title="Mémoire — raté",
-                    description=f"❌ Bonne séquence : **{'  '.join(sequence)}**",
-                    kind="danger",
-                )
-            ),
-        )
-
-    @commands.hybrid_command(name="reaction", description="Cliquez sur le bouton dès qu'il apparaît, le plus vite possible.", with_app_command=False)
-    async def reaction(self, ctx: commands.Context):
-        guild_id = ctx.guild.id if ctx.guild else None
-        started, err, sid = await _precheck(self.bot, ctx, "reaction", 15)
-        if not started:
-            return await panels.envoyer(ctx, panels.depuis_embed(await _embed(self.bot, guild_id, title='Réaction rapide', description=err, kind='warning')))
-
-        options, target = _reaction_round()
-        msg = await panels.envoyer(
-            ctx,
-            panels.depuis_embed(
-                await _embed(
-                    self.bot,
-                    guild_id,
-                    title="Réaction — préparez-vous",
-                    description=(
-                        f"🎯 Quand les boutons apparaissent, cliquez sur **{target}**.\n"
-                        "Attention : les autres boutons sont des leurres."
-                    ),
-                )
-            ),
-        )
-        # secure_delay : dans un jeu de reflexe, celui qui sait QUAND les
-        # boutons apparaissent a deja gagne. Le delai fait partie du jeu.
-        await asyncio.sleep(game_rewards.secure_delay(1.8, 4.2))
-
-        view = _ReactionSoloView(author_id=ctx.author.id, options=options, target=target)
-        await panels.editer(
-            msg,
-            panels.avec_composants(
-                panels.depuis_embed(
-                    await _embed(
-                        self.bot,
-                        guild_id,
-                        title="Réaction — GO",
-                        description=f"⚡ **CIBLE : {target}** · trouvez-la parmi les 4 boutons.",
-                    )
-                ),
-                view,
-            ),
-        )
-        await view.wait()
-
-        if view.correct is None:
-            await _finish(self.bot, ctx, "reaction", sid, "loss", 0)
-            return await panels.editer(
-                msg,
-                panels.depuis_embed(
-                    await _embed(self.bot, guild_id, title="Réaction — temps écoulé", description="⏱️ Trop lent.", kind="warning")
-                ),
-            )
-        if not view.correct:
-            await _finish(self.bot, ctx, "reaction", sid, "loss", 0)
-            return await panels.editer(
-                msg,
-                panels.depuis_embed(
-                    await _embed(
-                        self.bot,
-                        guild_id,
-                        title="Réaction — mauvais bouton",
-                        description=f"❌ La cible était **{target}**.",
-                        kind="danger",
-                    )
-                ),
-            )
-
-        elapsed = view.elapsed or 0.0
-        amount = 36 if elapsed < 0.55 else 28 if elapsed < 1.0 else 20
-        reward = await _finish(self.bot, ctx, "reaction", sid, "win", amount)
-        await panels.editer(
-            msg,
-            panels.depuis_embed(
-                await _embed(
-                    self.bot,
-                    guild_id,
-                    title="Réaction — réussi",
-                    description=f"⚡ Bonne cible en **{elapsed:.2f}s** !" + _reward_line(reward),
-                    kind="success",
-                )
-            ),
-        )
 
     @commands.hybrid_command(name="scramble", description="Remettez les lettres d'un mot mélangé dans le bon ordre.", with_app_command=False)
     async def scramble(self, ctx: commands.Context):
@@ -3112,10 +2861,6 @@ class GamesSolo(commands.Cog, name="GamesSolo"):
     async def adventure(self, ctx: commands.Context):
         await self._run_solo(ctx, "adventure")
 
-    @commands.hybrid_command(name="dungeon", description="Explorer un donjon pour une récompense (cooldown long).", with_app_command=False)
-    async def dungeon(self, ctx: commands.Context):
-        await self._run_solo(ctx, "dungeon")
-
     @commands.hybrid_command(name="mining", description="Miner pour une récompense (cooldown moyen).", with_app_command=False)
     async def mining(self, ctx: commands.Context):
         await self._run_solo(ctx, "mining")
@@ -3154,32 +2899,6 @@ class GamesPlayerCommands(commands.Cog, name="GamesPlayerCommands"):
         # Voir les stats de jeu d'un AUTRE membre est réservé au staff (comme +stats), pour
         # ne pas transformer +gamehistory en outil de surveillance ouvert à tous.
         return membre
-
-    @commands.hybrid_command(name="gamehistory", description="Historique de vos dernières manches de mini-jeux.", with_app_command=False)
-    @app_commands.describe(membre="Voir l'historique d'un autre membre (staff uniquement)")
-    async def gamehistory(self, ctx: commands.Context, membre: discord.Member = None):
-        guild_id = ctx.guild.id if ctx.guild else None
-        if membre and membre.id != ctx.author.id:
-            allowed = ctx.author.guild_permissions.administrator if isinstance(ctx.author, discord.Member) else False
-            if not allowed:
-                return await panels.envoyer(ctx, panels.depuis_embed(await _embed(self.bot, guild_id, title='Historique', description="❌ Seul le staff peut consulter l'historique d'un autre membre.", kind='danger')))
-        target = membre or ctx.author
-        rows = await self.bot.db.get_game_history(guild_id, target.id, limit=10)
-        if not rows:
-            qui = "Vous n'avez" if target.id == ctx.author.id else f"{target.mention} n'a"
-            return await panels.envoyer(ctx, panels.depuis_embed(await _embed(
-                self.bot, guild_id, title='Historique des jeux',
-                description=(
-                    f"📜 {qui} pas encore joué ici.\n"
-                    f"`{command_refs.reference(ctx, 'dailygames', nom_prefixe='jeuxjour')}` montre les 39 jeux disponibles sur ce serveur."
-                ),
-            )))
-        lines = []
-        for row in rows:
-            label = GAME_CATALOG.get(row["game_name"], (row["game_name"], ""))[0]
-            amount = f"+{row['reward_amount']} 🪙" if row["reward_amount"] > 0 else "0"
-            lines.append(f"`{row['game_session_id'][:8]}…` **{label}** — {row['result']} — {amount} — <t:{row['created_at']}:R>")
-        await panels.envoyer(ctx, panels.depuis_embed(await _embed(self.bot, guild_id, title=f'Historique des jeux — {target.display_name}', description='\n'.join(lines))))
 
     @commands.hybrid_command(name="collec", description="Votre collection de prises rapportées des jeux solo.", with_app_command=False)
     @app_commands.describe(membre="Voir la collection d'un autre membre (staff uniquement)")
@@ -3223,7 +2942,7 @@ class GamesPlayerCommands(commands.Cog, name="GamesPlayerCommands"):
                 description=(
                     f"🎒 **0 / {total_possible}** objet trouvé.\n\n"
                     "Gagnez une manche de `+fishing`, `+mining`, `+hunt`, `+treasure`, "
-                    "`+adventure`, `+dungeon` ou `+explore` pour rapporter votre première prise."
+                    "`+adventure` ou `+explore` pour rapporter votre première prise."
                 ),
             )))
 
@@ -3293,10 +3012,10 @@ class GamesPlayerCommands(commands.Cog, name="GamesPlayerCommands"):
                     "Aucune manche jouée",
                     texte=(
                         f"{target.mention} n'a pas encore joué ici.\n"
-                        f"`{command_refs.reference(ctx, 'dailygames', nom_prefixe='jeuxjour')}` montre les 39 jeux disponibles sur ce serveur."
+                        "Lancez `+rps`, `+trivia` ou `+blackjack` pour une première manche."
                         if target.id != ctx.author.id else
                         "Vous n'avez pas encore joué ici.\n"
-                        f"`{command_refs.reference(ctx, 'dailygames', nom_prefixe='jeuxjour')}` montre les 39 jeux disponibles sur ce serveur."
+                        "Lancez `+rps`, `+trivia` ou `+blackjack` pour une première manche."
                     ),
                 )],
                 kind="jeux",
@@ -3382,7 +3101,7 @@ class GamesPlayerCommands(commands.Cog, name="GamesPlayerCommands"):
                 self.bot, guild_id, title='Classement des jeux',
                 description=(
                     "🏆 Personne n'a encore joué sur ce serveur.\n"
-                    f"`{command_refs.reference(ctx, 'dailygames', nom_prefixe='jeuxjour')}` montre les 39 jeux disponibles — "
+                    "Lancez `+rps`, `+trivia` ou `+blackjack` : "
                     "la première manche jouée ouvre le classement."
                 ),
             )))
@@ -3392,85 +3111,6 @@ class GamesPlayerCommands(commands.Cog, name="GamesPlayerCommands"):
             rank = medals[i] if i < 3 else f"**#{i + 1}**"
             lines.append(f"{rank} <@{row['user_id']}> — {row['total_earned']} 🪙 ({row['games_played']} manches)")
         await panels.envoyer(ctx, panels.depuis_embed(await _embed(self.bot, guild_id, title='🏆 Classement des mini-jeux', description='\n'.join(lines))))
-
-    @commands.hybrid_command(name="dailygames", description="Votre activité de mini-jeux aujourd'hui et vos cooldowns en cours.", with_app_command=False)
-    async def dailygames(self, ctx: commands.Context):
-        guild_id = ctx.guild.id if ctx.guild else None
-        if guild_id is None:
-            return await panels.envoyer(ctx, panels.depuis_embed(await _embed(self.bot, guild_id, title='Mini-jeux du jour', description='🎮 Disponible uniquement sur un serveur.', kind='warning')))
-        _allowed, played, limit = await game_rewards.check_daily_limit(self.bot, guild_id, ctx.author.id)
-        limit_text = f"**{played} / {limit}**" if limit > 0 else f"**{played}** (illimité)"
-
-        # Cet écran ne disait que le quota et les cooldowns : rien n'indiquait
-        # quels jeux existent. C'est pourtant le seul endroit où un membre
-        # vient chercher « à quoi je peux jouer maintenant ». Il liste donc le
-        # catalogue, avec pour chaque jeu son état réel sur CE serveur.
-        familles = {
-            "rapide": ("⚡ Jeux rapides", "seul, une manche courte"),
-            "duel": ("⚔️ Duels", "contre un autre membre"),
-            "communautaire": ("🎪 Jeux communautaires", "tout le salon participe"),
-            "solo": ("🗺️ Expéditions", "trois chemins de risque, une prise à rapporter"),
-        }
-        # Les gardes de serveur (interrupteur, salon, rôle) sont les mêmes pour les
-        # 39 jeux : is_game_enabled tranche UNE fois et reste l'autorité. Seule la
-        # liste des jeux coupés varie ensuite, et elle sort des mêmes réglages.
-        ouvert, _raison = await game_rewards.is_game_enabled(
-            self.bot, guild_id, "", channel_id=getattr(ctx.channel, "id", None),
-            role_ids={r.id for r in getattr(ctx.author, "roles", [])} or None,
-        )
-        reglages = await game_rewards.get_settings(self.bot, guild_id)
-        coupes = set(reglages.get("disabled_games") or ())
-        # Un seul aller-retour pour tous les cooldowns, au lieu d'un par ligne.
-        derniers = await self.bot.db.get_game_cooldowns(guild_id, ctx.author.id)
-        maintenant = int(time.time())
-
-        rangs: dict[str, list[str]] = {cle: [] for cle in familles}
-        cooldowns_actifs = 0
-        for game_name, (libelle, famille) in GAME_CATALOG.items():
-            if famille not in rangs or not ouvert or game_name in coupes:
-                continue
-            # Un jeu retiré (utils/unused_commands.SUPPRIMEES, 28/10/2026) ne doit
-            # plus être proposé : seule la commande réellement chargée compte.
-            if self.bot.get_command(game_name) is None:
-                continue
-            duree = min(
-                int(game_rewards.GAME_COOLDOWNS.get(game_name, 0)),
-                game_rewards.MAX_PLAY_COOLDOWN_SECONDS,
-            )
-            reste = 0
-            if duree > 0 and derniers.get(game_name):
-                reste = max(0, duree - (maintenant - derniers[game_name]))
-            # Minimalisme (Jayden, 28/10/2026) : la commande seule, et le délai
-            # seulement quand il y en a un — « · prêt » sur trente lignes noyait tout.
-            reference = f"`{command_refs.reference(ctx, game_name)}`"
-            if reste:
-                cooldowns_actifs += 1
-                reference += f" ⏳ {reste}s"
-            rangs[famille].append(reference)
-
-        sections = [panels.Section("Aujourd'hui", [
-            panels.Ligne("Manches récompensées", limit_text),
-            panels.Ligne("Jeux en attente", f"**{cooldowns_actifs}**" if cooldowns_actifs else "**Aucun**"),
-        ])]
-        for cle, (titre_famille, quoi) in familles.items():
-            lignes = rangs[cle]
-            if not lignes:
-                continue
-            sections.append(panels.Section(f"{titre_famille} — {len(lignes)}", texte=" · ".join(lignes)))
-
-        if len(sections) == 1:
-            sections.append(panels.Section(
-                "Aucun jeu disponible",
-                texte="Les mini-jeux sont désactivés ici, ou bloqués dans ce salon. "
-                      "Un membre du staff peut les rouvrir avec `+gamesetup`.",
-            ))
-
-        await panels.envoyer(ctx, panels.Panneau(
-            titre=f"{_game_icon('Mini-jeux du jour')} Mini-jeux du jour",
-            sections=sections,
-            kind="jeux",
-        ))
-
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(GamesRapides(bot))

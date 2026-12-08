@@ -469,28 +469,6 @@ class Invites(commands.Cog, name="Invites"):
         )
         await panels.envoyer(ctx, panels.depuis_embed(embed))
 
-    @commands.hybrid_command(name="invite-leaderboard", description="Classement des membres ayant le plus invité (invitations créditées).")
-    async def invite_leaderboard(self, ctx: commands.Context):
-        design = await self.bot.db.get_design_settings(ctx.guild.id)
-        rows = await self.bot.db.get_invite_leaderboard_credited(ctx.guild.id, 10)
-        if not rows:
-            return await panels.envoyer(ctx, panels.depuis_embed(embeds.info("Personne n'a encore d'invitation enregistrée sur ce serveur.")))
-        style = design_system.CATEGORY_STYLES["invites"]
-        lines = []
-        for i, (inviter_id, b) in enumerate(rows, start=1):
-            bonus_txt = f" (+{b['bonus']} bonus)" if b["bonus"] else ""
-            lines.append(
-                f"**{i}.** <@{inviter_id}> — **{design_system.format_number(b['credited'])}** créditée(s){bonus_txt} "
-                f"• {b['real']} réelle(s), {b['fake']} fake, {b['left']} repartie(s)"
-            )
-        embed = design_system.create_embed(
-            title=f"{style['emoji']} 🏆 Classement des invitations",
-            description="\n".join(lines),
-            colour=design.get("primary_color", style["colour"]),
-            footer=design.get("footer"),
-        )
-        await panels.envoyer(ctx, panels.depuis_embed(embed))
-
     @commands.hybrid_command(name="invited-by", description="Voir qui a invité un membre.", with_app_command=False)
     @app_commands.describe(membre="Le membre à consulter")
     async def invited_by(self, ctx: commands.Context, membre: discord.Member):
@@ -948,23 +926,8 @@ class Invites(commands.Cog, name="Invites"):
     # -------------------------------------------------------------- Bonus (staff)
 
     @commands.hybrid_command(
-        name="addbonusinvites",
-        description="[Admin] Accorder manuellement des invitations bonus à un membre (concours, événement...).",
-        with_app_command=False,
-    )
-    @checks.is_owner_or_admin_for("configuration")
-    @app_commands.describe(membre="Le membre à créditer", montant="Nombre d'invitations bonus (peut être négatif pour retirer)", raison="Raison de cet ajustement")
-    async def addbonusinvites(self, ctx: commands.Context, membre: discord.Member, montant: int, *, raison: str = "Non précisée"):
-        if montant == 0:
-            return await panels.envoyer(ctx, panels.depuis_embed(embeds.error('Le montant ne peut pas être zéro.')))
-        await self.bot.db.grant_invite_bonus(ctx.guild.id, membre.id, montant, ctx.author.id, raison)
-        b = await self.bot.db.get_invite_breakdown(ctx.guild.id, membre.id)
-        verbe = "accordé" if montant > 0 else "retiré"
-        await panels.envoyer(ctx, panels.depuis_embed(embeds.success(f"🎁 {abs(montant)} invitation(s) bonus {verbe}(s) à {membre.mention} — raison : {raison}\nTotal bonus de {membre.mention} : **{design_system.format_number(b['bonus'])}** • Total crédité : **{design_system.format_number(b['credited'])}**")))
-
-    @commands.hybrid_command(
         name="removebonusinvites",
-        description="[Admin] Retirer des invitations bonus à un membre (raccourci de /addbonusinvites avec un montant négatif).",
+        description="[Admin] Retirer des invitations bonus à un membre.",
         with_app_command=False,
     )
     @checks.is_owner_or_admin_for("configuration")

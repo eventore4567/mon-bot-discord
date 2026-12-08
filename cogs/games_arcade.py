@@ -447,25 +447,6 @@ class GamesArcade(commands.Cog, name="GamesArcade"):
                 title="Fantôme", description=erreur, kind="warning")))
         await self.lancer_reflexe(ctx, _VueGhost(self, ctx, session), "Fantôme", "ghost")
 
-    @commands.hybrid_command(
-        name="sequence", description="Retrouvez le symbole manquant dans la suite.",
-        with_app_command=False,
-    )
-    @app_commands.describe(longueur="Nombre de symboles (3 à 6) — plus long paie plus")
-    async def sequence(self, ctx: commands.Context, longueur: int = 4):
-        longueur = max(3, min(int(longueur), len(SEQUENCE_SYMBOLES)))
-        demarre, erreur, session = await _precheck(self.bot, ctx, "sequence", SEQUENCE_COOLDOWN)
-        if not demarre:
-            return await panels.envoyer(ctx, panels.depuis_embed(await _embed(
-                self.bot, ctx.guild.id if ctx.guild else None,
-                title="Suite", description=erreur, kind="warning")))
-        vue = _VueSequence(self, ctx, session, longueur)
-        embed = await _embed(self.bot, ctx.guild.id, title="Suite", description=vue.texte())
-        valider_composants(vue)
-        vue.message = await panels.envoyer(
-            ctx, panels.avec_composants(panels.depuis_embed(embed), vue)
-        )
-
     # ---- Bloc risque / encaissement ----------------------------------------
 
     async def _ouvrir_manche_misee(self, ctx, jeu: str, titre: str, mise: int,
@@ -532,34 +513,6 @@ class GamesArcade(commands.Cog, name="GamesArcade"):
             logger.exception("Tour de lave non affichée : mise remboursée (%s).", game_id)
             await game_stakes.rembourser_mise(self.bot.db, game_id)
             game_rewards.release_play_lock(ctx.guild.id, ctx.author.id, "lava")
-
-    @commands.hybrid_command(
-        name="rocket", description="Encaissez avant que la fusée n'explose.",
-        with_app_command=False,
-    )
-    @app_commands.describe(mise="Ce que vous engagez sur ce vol")
-    async def rocket(self, ctx: commands.Context, mise: int = ROCKET_MISE_MIN):
-        game_id, arrete = await self._ouvrir_manche_misee(
-            ctx, "rocket", "Fusée", int(mise),
-            (ROCKET_MISE_MIN, ROCKET_MISE_MAX), ROCKET_COOLDOWN,
-        )
-        if arrete:
-            return
-        try:
-            vue = _VueRocket(self, ctx, int(mise), game_id)
-            embed = await _embed(self.bot, ctx.guild.id, title="Fusée", description=vue.texte())
-            valider_composants(vue)
-            vue.message = await panels.envoyer(
-                ctx, panels.avec_composants(panels.depuis_embed(embed), vue))
-            await vue.activer(getattr(vue.message, "id", None))
-        except Exception:
-            logger.exception("Fusée non affichée : mise remboursée (%s).", game_id)
-            await game_stakes.rembourser_mise(self.bot.db, game_id)
-            game_rewards.release_play_lock(ctx.guild.id, ctx.author.id, "rocket")
-            return
-
-        vue.demarrer()
-        self.bot.loop.create_task(self._suivre_vol(vue))
 
     async def _suivre_vol(self, vue: "_VueRocket") -> None:
         """Rafraîchit le vol et déclenche l'explosion à l'heure dite.
@@ -744,16 +697,6 @@ class GamesArcade(commands.Cog, name="GamesArcade"):
         vue.message = await panels.envoyer(
             ctx, panels.avec_composants(panels.depuis_embed(embed), vue))
         return vue
-
-    @commands.hybrid_command(
-        name="race",
-        description="Course à plusieurs : avancer sûrement ou sprinter et risquer de caler.",
-        with_app_command=False,
-    )
-    async def race(self, ctx: commands.Context):
-        await self._ouvrir_table(
-            ctx, "race", "Course d'obstacles", RACE_COOLDOWN,
-            lambda session: _VueRace(self, ctx, session))
 
     @commands.hybrid_command(
         name="detective",

@@ -3425,45 +3425,6 @@ class AutoMod(commands.Cog, name="Automod"):
     async def antilink(self, ctx: commands.Context, etat: str):
         await self.toggle(ctx, "antilink", etat)
 
-    @commands.hybrid_command(
-        name="antilink-strict",
-        description="Alias de l'anti-liens total SentriX + Discord AutoMod.",
-        with_app_command=False,
-    )
-    @app_commands.describe(etat="Activer ou désactiver le mode strict")
-    @app_commands.choices(etat=TOGGLE_CHOICES)
-    @checks.is_owner_or_admin_for("securite")
-    async def antilink_strict(self, ctx: commands.Context, etat: str):
-        await self.toggle(ctx, "antilink_strict", etat)
-
-    @commands.hybrid_command(name="antiinvite", description="Activer/désactiver le blocage des invitations Discord.", with_app_command=False)
-    @app_commands.describe(etat="Activer ou désactiver ce filtre")
-    @app_commands.choices(etat=TOGGLE_CHOICES)
-    @checks.is_owner_or_admin_for("securite")
-    async def antiinvite(self, ctx: commands.Context, etat: str):
-        await self.toggle(ctx, "antiinvite", etat)
-
-    @commands.hybrid_command(name="antimention", description="Activer/désactiver la protection anti-mention massive.", with_app_command=False)
-    @app_commands.describe(etat="Activer ou désactiver ce filtre")
-    @app_commands.choices(etat=TOGGLE_CHOICES)
-    @checks.is_owner_or_admin_for("securite")
-    async def antimention(self, ctx: commands.Context, etat: str):
-        await self.toggle(ctx, "antimention", etat)
-
-    @commands.hybrid_command(name="anticaps", description="Activer/désactiver le filtre anti-majuscules.", with_app_command=False)
-    @app_commands.describe(etat="Activer ou désactiver ce filtre")
-    @app_commands.choices(etat=TOGGLE_CHOICES)
-    @checks.is_owner_or_admin_for("securite")
-    async def anticaps(self, ctx: commands.Context, etat: str):
-        await self.toggle(ctx, "anticaps", etat)
-
-    @commands.hybrid_command(name="antiemoji", description="Activer/désactiver le filtre anti-spam d'émojis.", with_app_command=False)
-    @app_commands.describe(etat="Activer ou désactiver ce filtre")
-    @app_commands.choices(etat=TOGGLE_CHOICES)
-    @checks.is_owner_or_admin_for("securite")
-    async def antiemoji(self, ctx: commands.Context, etat: str):
-        await self.toggle(ctx, "antiemoji", etat)
-
     @commands.hybrid_command(name="antiraid", description="Activer/désactiver la protection anti-raid.", with_app_command=False)
     @app_commands.describe(etat="Activer ou désactiver ce filtre")
     @app_commands.choices(etat=TOGGLE_CHOICES)
@@ -3477,13 +3438,6 @@ class AutoMod(commands.Cog, name="Automod"):
     @checks.is_owner_or_admin_for("securite")
     async def antibot(self, ctx: commands.Context, etat: str):
         await self.toggle(ctx, "antibot", etat)
-
-    @commands.hybrid_command(name="antiaccount", description="Activer/désactiver le filtre anti-comptes récents.", with_app_command=False)
-    @app_commands.describe(etat="Activer ou désactiver ce filtre")
-    @app_commands.choices(etat=TOGGLE_CHOICES)
-    @checks.is_owner_or_admin_for("securite")
-    async def antiaccount(self, ctx: commands.Context, etat: str):
-        await self.toggle(ctx, "antiaccount", etat)
 
     @commands.hybrid_command(name="antiscam", description="Activer/désactiver la détection de liens/messages d'arnaque.", with_app_command=False)
     @app_commands.describe(etat="Activer ou désactiver ce filtre")
@@ -4094,45 +4048,6 @@ class AutoMod(commands.Cog, name="Automod"):
             ),
         )
         await panels.envoyer(ctx, panels.depuis_embed(embeds.success(description)))
-    @commands.hybrid_command(name="automod-strict", description="Mode strict (propriétaire) : AutoMod pour tous, administrateurs compris.", with_app_command=False)
-    @app_commands.describe(etat="on, off ou vide pour voir l'état")
-    async def automod_strict(self, ctx: commands.Context, etat: str = ""):
-        """04/11/2026 : seul le propriétaire du serveur (ou du bot) décide que
-        l'AutoMod s'applique aussi aux administrateurs. « on » active en plus tous
-        les filtres et l'escalade ; le propriétaire lui-même reste exempté."""
-        if ctx.guild is None:
-            return
-        etat = str(etat or "").strip().casefold()
-        actif = await self.admins_soumis(ctx.guild.id)
-        if etat not in {"on", "off", "oui", "non", "activer", "desactiver", "désactiver"}:
-            texte = (
-                "**Mode strict : actif** — l'AutoMod s'applique à tout le monde, administrateurs compris "
-                "(sauf le propriétaire)." if actif else
-                "**Mode strict : inactif** — les administrateurs ne sont pas filtrés."
-            )
-            return await panels.envoyer(ctx, panels.depuis_embed(embeds.info(
-                texte + f"\nLe propriétaire du serveur l'active avec `{ctx.clean_prefix}automod-strict on`."
-            )))
-        if not self.peut_changer_mode_strict(ctx.author.id, ctx.guild):
-            return await panels.envoyer(ctx, panels.depuis_embed(embeds.error(
-                "Seul le propriétaire du serveur peut changer le mode strict."
-            )))
-        allumer = etat in {"on", "oui", "activer"}
-        await self.definir_admins_soumis(ctx.guild.id, allumer, ctx.author.id)
-        if allumer:
-            for field in TOGGLE_FIELDS:
-                await self.bot.db.set_automod(ctx.guild.id, field, 1)
-            await self.bot.db.set_automod(ctx.guild.id, "escalation", 1)
-            self.automod_cache.pop(ctx.guild.id, None)
-            message = (
-                "**Mode strict activé.** Tous les filtres et l'escalade sont actifs, et l'AutoMod "
-                "s'applique maintenant aux administrateurs aussi (le propriétaire reste exempté).\n"
-                "-# Discord interdit d'exclure temporairement un administrateur : ses messages sont "
-                "supprimés et, en cas d'abus répété, ses rôles à risque sont retirés et vous êtes prévenu."
-            )
-        else:
-            message = "**Mode strict désactivé.** Les administrateurs ne sont plus filtrés ; les autres filtres restent comme ils sont."
-        await panels.envoyer(ctx, panels.depuis_embed(embeds.success(message)))
 
     @commands.hybrid_command(name="automod-escalation", description="Activer/désactiver l'escalade automatique des sanctions AutoMod.", with_app_command=False)
     @app_commands.describe(etat="Activer ou désactiver l'escalade")

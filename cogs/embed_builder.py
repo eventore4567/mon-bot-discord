@@ -1459,45 +1459,6 @@ class EmbedBuilder(commands.Cog, name="EmbedBuilder"):
 
     # ---------------------------------------------------------------- CONFIGURATION DES RÔLES AUTORISÉS
 
-    @commands.hybrid_group(name="embedconfig", description="Configurer les rôles autorisés à utiliser +embed.", with_app_command=False)
-    @checks.is_owner_or_admin()
-    async def embedconfig(self, ctx: commands.Context):
-        rows = await self.bot.db.fetchall("SELECT role_id FROM embed_allowed_roles WHERE guild_id = ?", (ctx.guild.id,))
-        roles = [ctx.guild.get_role(r["role_id"]) for r in rows]
-        roles = [r for r in roles if r]
-        e = embeds.neutral(
-            "📨 Rôles autorisés — créateur d'embeds",
-            "Gérer les messages, Gérer le serveur et les gestionnaires du bot ont TOUJOURS accès, "
-            "en plus des rôles ci-dessous.\n\n" + ("\n".join(r.mention for r in roles) if roles else "Aucun rôle supplémentaire configuré."),
-        )
-        await panels.envoyer(ctx, panels.depuis_embed(e))
-
-    @embedconfig.command(name="addrole", description="Autoriser un rôle à utiliser +embed.")
-    @app_commands.describe(role="Le rôle à autoriser")
-    @checks.is_owner_or_admin()
-    async def embedconfig_addrole(self, ctx: commands.Context, role: discord.Role):
-        await self.bot.db.execute("INSERT OR IGNORE INTO embed_allowed_roles (guild_id, role_id) VALUES (?, ?)", (ctx.guild.id, role.id))
-        await journaliser(self.bot, ctx, "config_update", "🧩 Accès aux embeds accordé", {
-            "🎭 Rôle": f"{role.mention}\n`{role.id}`",
-        })
-        await panels.envoyer(ctx, panels.depuis_embed(embeds.success(f'{role.mention} peut désormais utiliser `+embed`.')))
-
-    @embedconfig.command(name="removerole", description="Retirer l'autorisation d'utiliser +embed à un rôle.")
-    @app_commands.describe(role="Le rôle à retirer")
-    @checks.is_owner_or_admin()
-    async def embedconfig_removerole(self, ctx: commands.Context, role: discord.Role):
-        await self.bot.db.execute("DELETE FROM embed_allowed_roles WHERE guild_id = ? AND role_id = ?", (ctx.guild.id, role.id))
-        await journaliser(self.bot, ctx, "config_update", "🧩 Accès aux embeds retiré", {
-            "🎭 Rôle": f"{role.mention}\n`{role.id}`",
-        })
-        await panels.envoyer(ctx, panels.depuis_embed(embeds.success(f"{role.mention} ne peut plus utiliser `+embed` (sauf s'il a Gérer les messages/le serveur).")))
-
-    @embedconfig.command(name="list", description="Lister les rôles autorisés à utiliser +embed.")
-    @checks.is_owner_or_admin()
-    async def embedconfig_list(self, ctx: commands.Context):
-        await self.embedconfig.callback(self, ctx)
-
-
 async def setup(bot: commands.Bot):
     await bot.add_cog(EmbedBuilder(bot))
 

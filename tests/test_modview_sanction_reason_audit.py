@@ -6,14 +6,8 @@ from cogs import staff_suite
 from database import db as db_module
 
 
-def test_modview_is_server_wide_and_has_manual_lookup_fallback():
-    source = inspect.getsource(staff_suite)
-    assert 'name="modview"' in source
-    assert "class ModViewMemberSelect" in source
-    assert "class ModViewLookupModal" in source
-    assert "query_members" in source
-    assert "fetch_member" in source
-    assert "pas seulement sur les membres" in source
+# 07/12/2026 : /modview et son panneau de recherche retirés (jamais utilisés depuis le
+# 05/08/2026, décision de Jayden). Le panneau membre et ses actions restent testés ci-dessous.
 
 
 def test_modview_member_panel_exposes_real_moderation_actions():

@@ -117,8 +117,9 @@ async def main() -> int:
     automod.blacklist_words_cache.pop(h.GID, None)
     # Ajout et retrait des mots interdits : dans /setup (menu « / » simplifié,
     # 31/10/2026). La liste reste publiée, le retrait reste possible en « + ».
-    check(param_of_or_none("protection word-remove") is None and param_of_or_none("protection words") is not None,
-          "/protection words publiée, le retrait vit dans /setup")
+    # 07/12/2026 : /protection words retirée (jamais utilisée) ; les mots se gèrent dans /setup.
+    check(param_of_or_none("protection word-remove") is None and param_of_or_none("protection words") is None,
+          "les mots interdits se gèrent dans /setup")
     await asyncio.wait_for(h.run_prefix(bot, guild, "+mots-interdits-retirer arnaque-test",
                                         author_id=h.ADMIN_ID, author_roles=(h.ADMIN_ROLE_ID,)), 15)
     await h.settle(idle=0.3, maximum=2)

@@ -78,6 +78,5 @@ def test_la_commande_et_le_bouton_lisent_la_meme_regle():
     ui = io.open("cogs/complete_security_setup.py", encoding="utf-8").read()
     assert "peut_changer_mode_strict" in ui
     assert "i.user.id != self.guild.owner_id" not in ui
-
-    cog = io.open("cogs/automod.py", encoding="utf-8").read()
-    assert "if not self.peut_changer_mode_strict(ctx.author.id, ctx.guild):" in cog
+    # 07/12/2026 : la commande +automod-strict est retirée (jamais utilisée) ; il ne
+    # reste que le bouton, vérifié ci-dessus.

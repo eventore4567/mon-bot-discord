@@ -92,8 +92,8 @@ def test_seul_le_proprietaire_change_le_mode_et_le_menu_le_propose():
     import config as config_module
     from cogs.automod import AutoMod
 
-    source = (ROOT / "cogs/automod.py").read_text(encoding="utf-8")
-    assert "if not self.peut_changer_mode_strict(ctx.author.id, ctx.guild):" in source
+    # 07/12/2026 : la commande +automod-strict est retirée (jamais utilisée depuis le
+    # 05/08/2026) ; le mode strict se change dans l'écran Sécurité, qui lit la même règle.
 
     serveur = SimpleNamespace(id=1, owner_id=999)
     anciens = getattr(config_module, "OWNER_IDS", None)
@@ -104,6 +104,3 @@ def test_seul_le_proprietaire_change_le_mode_et_le_menu_le_propose():
         assert AutoMod.peut_changer_mode_strict(123, serveur) is False  # un admin quelconque
     finally:
         config_module.OWNER_IDS = anciens
-    from utils import slash_catalog
-
-    assert any(e.path == "security strict" and e.source == "automod-strict" for e in slash_catalog.CATALOG)

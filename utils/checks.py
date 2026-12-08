@@ -291,7 +291,7 @@ def has_embed_permission():
             return True
         raise BotPermissionError(
             "Il vous faut **Gérer les messages**, **Gérer le serveur** ou un rôle "
-            "explicitement autorisé via `+embedconfig`."
+            "explicitement autorisé."
         )
 
     return commands.check(_mark(predicate, "Gérer les messages / Gérer le serveur / rôle autorisé"))

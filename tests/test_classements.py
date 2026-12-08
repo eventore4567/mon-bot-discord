@@ -115,7 +115,9 @@ def test_les_jeux_jamais_joues_quittent_le_menu_slash():
     for garde in ("trivia", "hangman", "guess-number", "blackjack", "coinflip",
                   "slots", "bossfight", "bomb", "duel"):
         assert garde in visibles, garde
-    for securite in ("lockdown-server", "unlock-server", "automod-strict", "mots-interdits"):
+    # 07/12/2026 : automod-strict et mots-interdits retirées en commande (jamais
+    # utilisées, décision de Jayden) ; leurs réglages restent dans /setup > Sécurité.
+    for securite in ("lockdown-server", "unlock-server"):
         assert securite in visibles, securite
 
 
@@ -123,5 +125,6 @@ def test_le_retrait_du_menu_ne_supprime_pas_la_commande():
     """Masquer n'est pas supprimer : la commande reste exécutable."""
     from utils import slash_catalog as sc
 
-    assert "tictactoe" in sc.RETIRED
-    assert "menu" in sc.RETIRED["tictactoe"].casefold()
+    # 07/12/2026 : tictactoe a depuis été supprimée ; triviastart reste masquée mais exécutable.
+    assert "triviastart" in sc.RETIRED
+    assert "menu" in sc.RETIRED["triviastart"].casefold()

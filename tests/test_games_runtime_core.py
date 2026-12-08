@@ -497,15 +497,11 @@ def test_typing_and_memory_previews_are_not_plain_copyable_text():
     assert "class _PreviewTokensView" in source
     assert "disabled=True" in source
 
-    memory_block = source.split("async def memory", 1)[1].split(
-        '@commands.hybrid_command(name="reaction"', 1
-    )[0]
+    # 07/12/2026 : +memory retirée (jamais jouée) ; le contrôle reste sur fasttype.
     fast_block = source.split("async def fasttype", 1)[1].split(
         "async def _run_word_guess", 1
     )[0]
-    assert "_PreviewTokensView(sequence)" in memory_block
     assert "_PreviewTokensView(challenge_tokens)" in fast_block
-    assert "Mémorisez les boutons" in memory_block
     assert "ne sont pas sélectionnables" in fast_block
     assert "Les cases restent visibles" in fast_block
     assert "20 secondes" in fast_block

@@ -26,9 +26,11 @@ from cogs.command_catalog_cleanup import (
 
 #: Les filtres configurables par un administrateur. ``automod-status`` n'y est
 #: pas : elle est fusionnée dans /setup et doit rester masquée.
+# 07/12/2026 : antilink-strict, antiinvite, antimention, anticaps, antiemoji et
+# antiaccount retirées en commande (jamais utilisées depuis le 05/08/2026, décision
+# de Jayden) ; ces protections se règlent dans /setup > Sécurité.
 BASCULES = (
-    "antispam", "antilink", "antilink-strict", "antiinvite", "antimention",
-    "anticaps", "antiemoji", "antiraid", "antiscam", "antibot", "antiaccount",
+    "antispam", "antilink", "antiraid", "antiscam", "antibot",
     "antinuke",
 )
 

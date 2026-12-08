@@ -2006,7 +2006,7 @@ class SetupView(discord.ui.LayoutView):
                         panels.Ligne(
                             "Exclu des concours",
                             _role(self.guild, contest_role),
-                            indice="Ajouté par +giveaway blacklist ; retiré par +giveaway unblacklist seulement si SentriX l'a donné.",
+                            indice="Retirez ce rôle à un membre pour le réintégrer aux concours.",
                         ),
                         panels.Ligne("Avertissement", _role(self.guild, _get(conf, "warn_role"))),
                         panels.Ligne("Mise en sourdine", _role(self.guild, _get(conf, "mute_role"))),

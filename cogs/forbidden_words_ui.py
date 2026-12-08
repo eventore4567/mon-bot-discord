@@ -120,27 +120,5 @@ class ForbiddenWordsUI(commands.Cog):
             panels.depuis_embed(embeds.success(f"`{word}` a été retiré des **mots interdits**.")),
         )
 
-    @commands.hybrid_command(
-        name="mots-interdits",
-        description="Afficher les mots interdits de ce serveur.",
-    )
-    @checks.is_owner_or_admin_for("securite")
-    async def forbidden_list(self, ctx: commands.Context):
-        rows = await self.bot.db.fetchall(
-            "SELECT word FROM blacklist_words WHERE guild_id=? ORDER BY word",
-            (ctx.guild.id,),
-        )
-        if not rows:
-            return await panels.envoyer(
-                ctx,
-                panels.depuis_embed(embeds.info("Aucun mot interdit configuré.")),
-            )
-        words = ", ".join(f"`{row['word']}`" for row in rows)
-        await panels.envoyer(
-            ctx,
-            panels.depuis_embed(embeds.neutral("🚫 Mots interdits", words[:3900])),
-        )
-
-
 async def setup(bot: commands.Bot):
     await bot.add_cog(ForbiddenWordsUI(bot))
