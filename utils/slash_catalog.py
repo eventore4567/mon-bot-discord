@@ -442,6 +442,8 @@ CATALOG: tuple[SlashEntry, ...] = (
     _e("giveaway cancel", "giveaway cancel", "Cancel a giveaway without winners."),
     _e("giveaway list", "giveaway list", "List the running giveaways."),
     _e("giveaway panel", "giveaway", "Open the giveaway center."),
+    _e("giveaway blacklist", "giveaway blacklist", "Exclude a member from giveaways."),
+    _e("giveaway unblacklist", "giveaway unblacklist", "Allow a member back into giveaways."),
 
     _e("events list", "event-list", "List upcoming events."),
     _e("events join", "event-join", "Join an event."),
