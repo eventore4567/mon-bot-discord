@@ -657,6 +657,9 @@ ABUS_PRIVILEGIE_SEUIL = 6
 #: Une rafale de suppressions déclenche l'anti-nuke depuis plusieurs écouteurs :
 #: une seule réponse par auteur dans cet intervalle (venait du module V55).
 NUKE_PUNISH_COOLDOWN_SECONDS = 20.0
+#: Pings d'un bot ou d'un webhook : 5 messages avec mention en 5 s = raid (07/12/2026).
+RAFALE_PINGS = 5
+RAFALE_PINGS_S = 5.0
 #: Une fois l'une de ces issues atteinte, un incident n'escalade plus message par message.
 SANCTIONS_D_INCIDENT = frozenset({"mute", "mute_failed", "derank"})
 
@@ -4408,9 +4411,10 @@ class AutoMod(commands.Cog, name="Automod"):
             return False
         contenu = message.content or ""
         # Seule une mention résolue par Discord compte : un « @everyone » en texte brut ne pingue personne.
-        if getattr(message, "mention_everyone", False) is not True:
-            return False
-        if not INVITE_RE.search(contenu):
+        signature = getattr(message, "mention_everyone", False) is True and bool(INVITE_RE.search(contenu))
+        # 07/12/2026 : un bot à 2 000 pings en 10 s, sans invitation ni @everyone, passait.
+        rafale = getattr(auteur, "bot", False) is True and self._rafale_de_pings(message, ("bot", auteur.id))
+        if not signature and not rafale:
             return False
         conf = await self.get_automod_cached(message.guild.id)
         if not conf or not conf.get("antinuke"):
@@ -4432,6 +4436,9 @@ class AutoMod(commands.Cog, name="Automod"):
             suivi[cle] = (debut, salons, depuis_ping)
         deja = bool(salons)
         salons.add(message.channel.id)
+        if rafale:
+            # Salons des pings d'avant le seuil : sans ban, l'expulsion de repli les laisserait (Codex, PR 763).
+            salons.update(rafale)
         verrou = self.__dict__.get("_verrous_nuke", {}).get(cle)
         if deja and verrou is not None and verrou.locked():
             return True  # sanction en cours : la purge groupée qui la suit s'en charge
@@ -4445,13 +4452,40 @@ class AutoMod(commands.Cog, name="Automod"):
         # Auteur encore là après une sanction ratée : on retente (le délai de 20 s de
         # punish_nuker évite la rafale), par ex. si le rôle de SentriX a été remonté (Codex, PR 756).
         if not deja or message.guild.get_member(auteur.id) is not None:
-            await self.punish_nuker(message.guild, auteur.id, "Bot qui mentionne @everyone avec une invitation")
+            await self.punish_nuker(
+                message.guild, auteur.id,
+                "Bot qui mentionne @everyone avec une invitation" if signature else "Bot qui pingue en rafale",
+            )
         if not deja:
             # Seconde passe pour les pings arrivés pendant la première purge.
             tache = asyncio.create_task(self._purger_messages_raideur(message.guild, auteur.id, attente=5.0))
             self.__dict__.setdefault("_taches_purge", set()).add(tache)
             tache.add_done_callback(self._taches_purge.discard)
         return True
+
+    def _rafale_de_pings(self, message: discord.Message, cle_auteur: tuple) -> set[int]:
+        """Salons des pings récents si au moins RAFALE_PINGS en RAFALE_PINGS_S secondes, sinon vide.
+
+        Un bot d'annonces pingue une fois ; un bot de raid des centaines de fois par seconde.
+        """
+        # Mentions résolues par Discord : une mention neutralisée (AllowedMentions.none)
+        # ou un identifiant inconnu ne pingue personne (Codex, PR 763).
+        if not (
+            getattr(message, "mention_everyone", False) is True
+            or getattr(message, "mentions", None)
+            or getattr(message, "role_mentions", None)
+        ):
+            return set()
+        fenetre = self.__dict__.get("_rafales_pings")
+        if fenetre is None:
+            # FenetreGlissante oublie les auteurs inactifs (Codex, PR 763).
+            fenetre = self.__dict__["_rafales_pings"] = FenetreGlissante(RAFALE_PINGS_S, purge_toutes=500)
+        cle = (getattr(getattr(message, "guild", None), "id", None), cle_auteur)
+        maintenant = time.monotonic()
+        salon = getattr(getattr(message, "channel", None), "id", None)
+        if fenetre.ajouter(cle, salon, maintenant) < RAFALE_PINGS:
+            return set()
+        return {s for s in fenetre.valeurs(cle, maintenant) if s is not None}
 
     async def _purger_messages_raideur(self, guild: discord.Guild, actor_id: int, *, attente: float = 0.0) -> None:
         """Les pings du raideur, supprimés par lots de 100 dans chaque salon où il a écrit.
@@ -4487,7 +4521,8 @@ class AutoMod(commands.Cog, name="Automod"):
         légitime (revue de sécurité). Le raideur est banni par ses propres
         messages et ses actions sur les salons.
         """
-        if getattr(message, "mention_everyone", False) is not True or not INVITE_RE.search(message.content or ""):
+        signature = getattr(message, "mention_everyone", False) is True and bool(INVITE_RE.search(message.content or ""))
+        if not signature and not self._rafale_de_pings(message, ("webhook", message.webhook_id)):
             return False
         traites = self.__dict__.setdefault("_webhooks_raid_traites", set())
         if message.webhook_id not in traites:
