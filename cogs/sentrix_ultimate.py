@@ -24,6 +24,7 @@ import config
 from database.db import now
 from utils import ai_service, stats_service, embeds
 from utils.audit_trail import journaliser
+from utils.security_member_bypass import can_bypass_message_filters
 
 logger = logging.getLogger("bot.sentrix-ultimate")
 
@@ -541,6 +542,17 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
             try: await panels.envoyer(channel, panels.depuis_embed(discord.Embed(description=text[:4000], colour=discord.Colour(colour))))
             except Exception: pass
 
+    async def _ai_mod_exempt(self, message: discord.Message) -> bool:
+        """Mêmes exemptions que l'anti-insultes : admins, propriétaire, membres et rôles bypass, salons ignorés.
+
+        11/12/2026 : l'IA sanctionnait des admins configurés en bypass dans /setup.
+        """
+        automod = self.bot.get_cog("Automod")
+        if automod is not None:
+            return not await automod.security_filter_applies_to(message, "antiinsult")
+        auteur = message.author
+        return auteur.id == message.guild.owner_id or can_bypass_message_filters(auteur)
+
     async def _ai_moderate(self, message: discord.Message):
         if message.id in self.ai_busy: return
         self.ai_busy.add(message.id)
@@ -548,6 +560,7 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
             cfg = await self.bot.db.fetchone("SELECT enabled,action,confidence FROM ultimate_ai_mod WHERE guild_id=?", (message.guild.id,))
             enabled = bool(int(_get(cfg, "enabled", 0))) or await self._enabled(message.guild.id, "ai_moderation")
             if not enabled: return
+            if await self._ai_mod_exempt(message): return
             action, threshold = str(_get(cfg, "action", "alert")), float(_get(cfg, "confidence", 0.88))
             result = await ai_service.generate(
                 message.content[:1800], model_key=ai_service.MODEL_LUNA, reasoning_effort="none",
