@@ -253,7 +253,8 @@ def test_le_pictogramme_vient_du_catalogue_pas_d_un_mot_cle():
     from utils.game_context import pictogramme_du_jeu
 
     attendus = {
-        "dice": "🎲", "slots": "🎰", "trivia": "❓", "blackjack": "🃏",
+        # 07/12/2026 : +dice retirée (jamais jouée depuis le 05/08/2026).
+        "slots": "🎰", "trivia": "❓", "blackjack": "🃏",
         "minesweeper": "💣", "fishing": "🎣", "hangman": "🎯",
     }
     for jeu, icone in attendus.items():
@@ -308,27 +309,8 @@ def test_plus_haut_ou_plus_bas_montre_une_carte_pas_un_nombre():
     assert _carte_lisible(7, "♠") == "`7♠`"
 
 
-def test_l_ecran_des_jeux_du_jour_liste_vraiment_les_jeux():
-    """Il n'affichait qu'un quota et des cooldowns : rien ne disait à quoi
-    jouer. C'est pourtant le seul écran où un membre vient le chercher."""
-    import ast
-    import inspect
-    import textwrap
-
-    from cogs.games_economy import GamesPlayerCommands
-
-    source = textwrap.dedent(inspect.getsource(GamesPlayerCommands.dailygames.callback))
-    arbre = ast.parse(source)
-    noms = {n.id for n in ast.walk(arbre) if isinstance(n, ast.Name)}
-    assert "GAME_CATALOG" in noms, "l'écran ne parcourt plus le catalogue"
-
-    # Une requête par jeu affiché serait ~39 allers-retours SQL par appel.
-    attributs = {
-        n.attr for n in ast.walk(arbre) if isinstance(n, ast.Attribute)
-    }
-    assert "get_game_cooldowns" in attributs, "les cooldowns repassent en N requêtes"
-    assert "check_cooldown" not in attributs, "un appel par jeu est revenu"
-
+# 07/12/2026 : test de l'écran +dailygames retiré avec la commande (jamais utilisée
+# depuis le 05/08/2026, décision de Jayden).
 
 def test_le_menu_des_jeux_tient_dans_la_limite_de_discord():
     """39 jeux listés : le panneau doit rester sous les 4000 caractères de
@@ -572,7 +554,7 @@ def test_les_manches_a_suspense_tirent_le_resultat_avant_l_animation():
     for fonction, marqueur in (
         (Minigames.slots.callback, "result = ["),
         (games_economy.GamesRapides.coinflip.callback, "result = game_rewards.secure_pick"),
-        (games_economy.GamesRapides.dice.callback, "result = game_rewards.secure_pick"),
+        # 07/12/2026 : +dice retirée (jamais jouée), le contrôle reste sur slots et coinflip.
     ):
         source = inspect.getsource(fonction)
         tirage = source.index(marqueur)

@@ -3379,19 +3379,6 @@ class Ai(commands.Cog, name="Ai"):
         e.set_image(url=f"attachment://{filename}")
         await panels.envoyer(ctx, panels.depuis_embed(e), file=file)
 
-    @commands.hybrid_command(name="explain", description="Demander à l'IA d'expliquer un concept simplement.", with_app_command=False)
-    @app_commands.describe(sujet="Le concept à expliquer")
-    async def explain(self, ctx: commands.Context, *, sujet: str):
-        guild_id = ctx.guild.id if ctx.guild else None
-        if ctx.interaction:
-            await ctx.defer()
-        async with ctx.typing():
-            answer = await self.ask_ai(f"Explique ce concept simplement, comme à un débutant : {sujet}",
-                                        guild_id=guild_id, channel_id=ctx.channel.id, user_id=ctx.author.id, command="explain")
-        if ai_service.is_error_code(answer):
-            return await panels.envoyer(ctx, panels.depuis_embed(await self._embed(guild_id, title=ai_service.error_title(answer), description=ai_service.error_message(answer), kind='danger')))
-        await panels.envoyer(ctx, panels.depuis_embed(await self._embed(guild_id, title='Explication', description=answer[:4000])))
-
     @commands.hybrid_command(name="rewrite", description="Demander à l'IA de reformuler un texte.", with_app_command=False)
     @app_commands.describe(texte="Le texte à reformuler")
     async def rewrite(self, ctx: commands.Context, *, texte: str):
@@ -3725,10 +3712,6 @@ class Ai(commands.Cog, name="Ai"):
     @ai_command.command(name="model", description="Voir le modèle IA utilisé par défaut sur ce serveur.")
     async def ai_model_command(self, ctx: commands.Context):
         await self._ai_model(ctx)
-
-    @ai_command.command(name="help", description="Aide sur les commandes IA de SentriX.")
-    async def ai_help_command(self, ctx: commands.Context):
-        await self._ai_help(ctx)
 
     async def _ai_reset(self, ctx: commands.Context):
         guild_id = ctx.guild.id if ctx.guild else None

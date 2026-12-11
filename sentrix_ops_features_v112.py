@@ -124,63 +124,18 @@ def _add_manage_commands(bot, ops) -> None:
         return
 
     if manage.get_command("preview") is None:
-        async def preview_callback(ctx: commands.Context, kind: str):
-            try:
-                title, fields = await build_preview(ops, ctx.guild, kind)
-            except ValueError:
-                return await panels.envoyer(ctx, panels.depuis_embed(embeds.error("Choisis : welcome, verification, giveaway, roles, tickets ou embed.")))
-            e = embeds.brand(title, "**PREVIEW** — aucune modification n'est appliquée et rien n'est publié.")
-            for name, value in fields:
-                e.add_field(name=name, value=str(value)[:1024], inline=False)
-            await panels.envoyer(ctx, panels.depuis_embed(e))
         manage.add_command(commands.Command(preview_callback, name="preview", help="Prévisualiser une configuration sans la publier.", description="Prévisualiser une configuration sans la publier."))
 
     if manage.get_command("permissions") is None:
-        async def permissions_callback(ctx: commands.Context, membre: discord.Member | None = None):
-            notes = ops.permission_explanation(ctx.guild, ctx.channel, ctx.author, target=membre)
-            e = embeds.neutral("Diagnostic précis des permissions", "\n".join(f"• {note}" for note in notes))
-            if membre is None:
-                e.add_field(name="Astuce", value="`+manage permissions @membre` vérifie aussi les deux hiérarchies de rôles.", inline=False)
-            await panels.envoyer(ctx, panels.depuis_embed(e))
         manage.add_command(commands.Command(permissions_callback, name="permissions", help="Expliquer exactement les blocages de permissions.", description="Expliquer exactement les blocages de permissions."))
 
     if manage.get_command("fixall") is None:
-        async def fixall_callback(ctx: commands.Context):
-            report = await ops.health_report(ctx.guild)
-            fixable = [f for f in report.findings if f.auto_fixable]
-            if not fixable:
-                return await panels.envoyer(ctx, panels.depuis_embed(embeds.success("Aucune correction automatique sûre n'est nécessaire.")))
-            sid = await ops.capture_snapshot(ctx.guild.id, ctx.author.id, label="Avant fixall sécurité", source="security-fixall")
-            done, failed = [], []
-            for finding in fixable:
-                try:
-                    await ops.apply_safe_fix(ctx.guild, ctx.author.id, finding.code)
-                    done.append(finding.code)
-                except Exception:
-                    failed.append(finding.code)
-            e = embeds.success(f"Corrections sûres appliquées : **{len(done)}**. Snapshot global avant opération : **#{sid}**.")
-            if done:
-                e.add_field(name="Corrigé", value="\n".join(f"• {x}" for x in done), inline=False)
-            if failed:
-                e.add_field(name="À vérifier", value="\n".join(f"• {x}" for x in failed), inline=False)
-            await panels.envoyer(ctx, panels.depuis_embed(e))
         manage.add_command(commands.Command(fixall_callback, name="fixall", help="Appliquer seulement les corrections automatiques sûres.", description="Appliquer seulement les corrections automatiques sûres."))
 
     if manage.get_command("ignore") is None:
-        async def ignore_callback(ctx: commands.Context, code: str):
-            report = await ops.health_report(ctx.guild, include_ignored=True)
-            known = {f.code for f in report.findings}
-            if code not in known:
-                return await panels.envoyer(ctx, panels.depuis_embed(embeds.error("Code de diagnostic inconnu ou problème déjà résolu.")))
-            await ops.ignore_health_code(ctx.guild.id, ctx.author.id, code)
-            await ops.log_admin_action(ctx.guild.id, ctx.author.id, "health.ignore", target_type="finding", target_id=code, after={"ignored": True})
-            await panels.envoyer(ctx, panels.depuis_embed(embeds.success(f"Le point `{code}` est ignoré dans le score de ce serveur. La fonctionnalité concernée n'est pas désactivée.")))
         manage.add_command(commands.Command(ignore_callback, name="ignore", help="Ignorer volontairement un point de diagnostic.", description="Ignorer volontairement un point de diagnostic."))
 
     if manage.get_command("sanction") is None:
-        async def sanction_callback(ctx: commands.Context, membre: discord.Member):
-            text = await explain_latest_sanction(ops, ctx.guild.id, membre.id)
-            await panels.envoyer(ctx, panels.depuis_embed(embeds.brand("Explication de sanction", text)))
         manage.add_command(commands.Command(sanction_callback, name="sanction", help="Expliquer la dernière sanction SentriX d'un membre.", description="Expliquer la dernière sanction SentriX d'un membre."))
 
 

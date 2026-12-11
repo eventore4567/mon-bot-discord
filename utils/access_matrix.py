@@ -320,7 +320,6 @@ DISCORD_PERMISSION_COMMANDS: dict[str, str] = {
     "protectmember": "manage_roles",
     # Suite staff premium : accès staff explicite, jamais fail-closed par oubli.
     "member": "moderate_members",
-    "modview": "moderate_members",
     # Suggestions : configurer = gérer le serveur ; trancher = gérer les messages
     # (avec repli sur le rôle staff, comme toute la modération).
     "suggestion-setup": "manage_guild",
@@ -575,7 +574,7 @@ _MODULE_BY_PERMISSION_COMMAND = {
         "ban", "hackban", "tempban", "unban", "kick", "mute", "unmute", "warn", "unwarn",
         "warnings", "clearwarnings", "case", "casefull", "caseproof",
         "modhistory", "modundo", "modcenter", "userhistory", "staffnote",
-        "member", "modview", "note", "staff-history", "staff-proof", "incident", "watch", "staff",
+        "member", "note", "staff-history", "staff-proof", "incident", "watch", "staff",
         "handover", "report", "absence", "staff-reminder", "audit", "urgence",
         "suspiciouslist", "quarantine", "unquarantine", "clear", "snipe", "editsnipe", "say",
         "slowmode", "lock", "unlock", "hide", "show", "smartlockdown",

@@ -91,10 +91,10 @@ def test_custom_role_select_numeric_modal_and_embed_option():
 
 
 def test_custom_prefix_applies_to_native_commands_and_cache_refreshes():
-    custom = source("cogs/custom_commands.py")
+    # 07/12/2026 : « customcmd prefix » retirée (jamais utilisée) ; le préfixe se règle dans /setup.
+    custom = source("cogs/setup_custom_commands.py")
     main = source("main.py")
-    assert "set_custom_prefix(self.bot, ctx.guild.id, prefixe)" in custom
-    assert "self.bot.db.set_guild_config(ctx.guild.id, \"prefix\", prefixe)" not in custom
+    assert "await set_custom_prefix(self.shell.bot, self.shell.guild.id, value)" in custom
     assert 'prefix_cache_refreshed' in main
     assert 'now - last_refresh >= 20' in main
 

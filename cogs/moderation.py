@@ -2388,20 +2388,6 @@ class Moderation(commands.Cog):
         await membre.edit(nick=pseudo[:32], reason=f"Pseudo modifié par {ctx.author}")
         await self._reply(ctx, f"Le pseudo de {membre.mention} est maintenant **{pseudo[:32]}**.")
 
-    @commands.hybrid_command(name="resetnick", description="Réinitialiser le pseudo d'un membre.", with_app_command=False)
-    @app_commands.describe(membre="Le membre concerné")
-    # AUTORISATION -> utils/access_matrix.py (matrice unique).
-    # VALIDATION METIER -> le bot doit réellement posséder la permission Discord.
-    @checks.action_validation(bot_permissions=("manage_nicknames",), target="member_moderation")
-    async def resetnick(self, ctx: commands.Context, membre: discord.Member):
-        await self._ack(ctx)
-        if not await self.check_targetable(ctx, membre):
-            return
-        # Même raison que +nickname : l'événement Discord est déjà journalisé.
-        noter_acteur(self.bot, ctx.guild.id, membre.id, "member_update", ctx.author.id)
-        await membre.edit(nick=None, reason=f"Pseudo réinitialisé par {ctx.author}")
-        await self._reply(ctx, f"Le pseudo de {membre.mention} a été réinitialisé.")
-
     @commands.hybrid_command(name="move", description="Déplacer un membre vers un autre salon vocal.", with_app_command=False)
     @app_commands.describe(membre="Le membre à déplacer", salon="Le salon vocal de destination")
     @checks.has_permission_or_modrole("move_members")

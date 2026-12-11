@@ -24,6 +24,7 @@ import config
 from database.db import now
 from utils import ai_service, stats_service, embeds
 from utils.audit_trail import journaliser
+from utils.security_member_bypass import can_bypass_message_filters
 
 logger = logging.getLogger("bot.sentrix-ultimate")
 
@@ -541,6 +542,17 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
             try: await panels.envoyer(channel, panels.depuis_embed(discord.Embed(description=text[:4000], colour=discord.Colour(colour))))
             except Exception: pass
 
+    async def _ai_mod_exempt(self, message: discord.Message) -> bool:
+        """Mêmes exemptions que l'anti-insultes : admins, propriétaire, membres et rôles bypass, salons ignorés.
+
+        11/12/2026 : l'IA sanctionnait des admins configurés en bypass dans /setup.
+        """
+        automod = self.bot.get_cog("Automod")
+        if automod is not None:
+            return not await automod.security_filter_applies_to(message, "antiinsult")
+        auteur = message.author
+        return auteur.id == message.guild.owner_id or can_bypass_message_filters(auteur)
+
     async def _ai_moderate(self, message: discord.Message):
         if message.id in self.ai_busy: return
         self.ai_busy.add(message.id)
@@ -548,6 +560,7 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
             cfg = await self.bot.db.fetchone("SELECT enabled,action,confidence FROM ultimate_ai_mod WHERE guild_id=?", (message.guild.id,))
             enabled = bool(int(_get(cfg, "enabled", 0))) or await self._enabled(message.guild.id, "ai_moderation")
             if not enabled: return
+            if await self._ai_mod_exempt(message): return
             action, threshold = str(_get(cfg, "action", "alert")), float(_get(cfg, "confidence", 0.88))
             result = await ai_service.generate(
                 message.content[:1800], model_key=ai_service.MODEL_LUNA, reasoning_effort="none",
@@ -691,13 +704,13 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
     @commands.guild_only()
     async def sentrixpro(self, ctx: commands.Context):
         e = _panneau('Outils avancés SentriX', '', kind="brand")
-        e.description = "20 systèmes professionnels dans un seul hub.\n\n`+sentrixpro security` • sécurité\n`+sentrixpro live` • serveur en direct\n`+sentrixpro profile [membre]` • profil premium\n`+sentrixpro trust [membre]` • confiance\n`+sentrixpro history @membre` • historique\n`+sentrixpro modules` • modules\n`+sentrixpro help` • toutes les actions"
+        e.description = "Outils avancés dans un seul hub.\n\n`+sentrixpro live` • serveur en direct\n`+sentrixpro history @membre` • historique\n`+sentrixpro modules` • modules\n`+sentrixpro help` • toutes les actions"
         await panels.envoyer(ctx, panels.depuis_embed(e))
 
     @sentrixpro.command(name="help", description="Lister les outils avancés de SentriX.")
     async def pro_help(self, ctx: commands.Context):
         e = _panneau('Outils avancés — actions', '', kind="brand")
-        e.description = "**Sécurité**\n`security`, `lockdown on|off`, `quarantine-setup [heures]`, `trust [membre]`, `history @membre`, `aimod on|off [alert|delete|timeout]`\n\n**Communauté**\n`profile [membre]`, `badges [membre]`, `season [membre]`, `goal add|list|remove`, `autorole add|list|remove`\n\n**Automatisation**\n`welcome #salon|off`, `digest #salon|off`, `notifications`, `ticket-summary <id>`\n\n**Système**\n`live`, `status`, `modules`, `module enable|disable <nom>`"
+        e.description = "**Sécurité**\n`lockdown on|off`, `quarantine-setup [heures]`, `history @membre`, `aimod on|off [alert|delete|timeout]`\n\n**Communauté**\n`badges [membre]`, `season [membre]`, `goal add|list|remove`\n\n**Automatisation**\n`digest #salon|off`\n\n**Système**\n`live`, `modules`, `module enable|disable <nom>`"
         await panels.envoyer(ctx, panels.depuis_embed(e))
 
     # AUTORISATION -> utils/access_matrix.py (matrice unique, "sentrixpro security"
@@ -711,13 +724,6 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
     # via railway_boot.py, après le seul passage du nettoyeur de décorateurs
     # redondants (cogs/permission_guard.py::_strip_redundant_local_checks, qui ne
     # s'exécute qu'une fois), donc jamais balayé automatiquement.
-    @sentrixpro.command(name="security", description="Afficher le score de sécurité du serveur et les protections actives.")
-    async def pro_security(self, ctx):
-        s = await self._security(ctx.guild)
-        e = _panneau("Centre de sécurité", kind="success" if s['score'] >= 75 else "warning")
-        e.description = f"Score : **{s['score']}/100**\nÉvénements 24 h : **{s['events']}**\nProtections avancées : **{s['protections']}/3**\nÉtat : **{'LOCKDOWN ACTIF' if s['lockdown'] else 'Normal'}**"
-        if s['reason']: e.add_field(name="Dernière raison", value=str(s['reason'])[:1000], inline=False)
-        await panels.envoyer(ctx, panels.depuis_embed(e))
 
     # AUTORISATION -> utils/access_matrix.py (voir le commentaire sur pro_security
     # ci-dessus pour le détail du bug corrigé en retirant ce décorateur local).
@@ -750,12 +756,6 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
         })
         await panels.envoyer(ctx, panels.depuis_embed(_reponse('Quarantaine', f'Quarantaine prête. Comptes de moins de {hours} h -> {channel.mention}.', kind='success')))
 
-    @sentrixpro.command(name="trust", description="Afficher le score de confiance d'un membre.")
-    async def pro_trust(self, ctx, member: discord.Member | None = None):
-        member = member or ctx.author; score = await self._trust(member)
-        e = _panneau(f"Confiance — {member.display_name}", f"Score SentriX : **{score}/100**\nNiveau : **{'Élevé' if score >= 80 else 'Moyen' if score >= 55 else 'Faible'}**", kind="success" if score >= 80 else "warning" if score >= 55 else "danger"); e.set_thumbnail(url=member.display_avatar.url)
-        await panels.envoyer(ctx, panels.depuis_embed(e))
-
     # AUTORISATION -> utils/access_matrix.py (voir le commentaire sur pro_security).
     @sentrixpro.command(name="history", description="Afficher l'historique SentriX d'un membre.")
     async def pro_history(self, ctx, member: discord.Member):
@@ -777,40 +777,10 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
         await panels.envoyer(ctx, panels.depuis_embed(e))
 
     # AUTORISATION -> utils/access_matrix.py (voir le commentaire sur pro_security).
-    @sentrixpro.command(name="notifications", description="Afficher l'état des notifications, annonces et résumés.")
-    async def pro_notifications(self, ctx):
-        try: rows = await self.bot.db.fetchall("SELECT platform,COUNT(*) AS n FROM social_notifications WHERE guild_id=? AND enabled=1 GROUP BY platform", (ctx.guild.id,))
-        except Exception: rows = []
-        try: scheduled = int(_get(await self.bot.db.fetchone("SELECT COUNT(*) AS n FROM sentrix_scheduled_messages WHERE guild_id=? AND status='pending'", (ctx.guild.id,)), "n", 0))
-        except Exception: scheduled = 0
-        welcome = await self._setting(ctx.guild.id, "smart_welcome_channel"); digest = await self.bot.db.fetchone("SELECT channel_id FROM ultimate_staff_digest WHERE guild_id=?", (ctx.guild.id,))
-        e = _panneau('Centre de notifications', '', kind="brand"); e.add_field(name="Réseaux", value="\n".join(f"{_get(r,'platform','?')} : {_get(r,'n',0)}" for r in rows) or "Aucune surveillance sociale.", inline=False); e.add_field(name="Annonces programmées", value=str(scheduled)); e.add_field(name="Welcome", value=f"<#{welcome}>" if welcome else "Non configuré"); e.add_field(name="Digest staff", value=f"<#{_get(digest,'channel_id')}>" if digest else "Non configuré")
-        await panels.envoyer(ctx, panels.depuis_embed(e))
 
     # AUTORISATION -> utils/access_matrix.py (voir le commentaire sur pro_security).
-    @sentrixpro.command(name="welcome", description="Choisir le salon d'accueil intelligent (ou off).")
-    async def pro_welcome(self, ctx, target: str):
-        if target.casefold() == "off": await self._set_module(ctx.guild.id, "smart_welcome", False); return await panels.envoyer(ctx, panels.depuis_embed(_reponse('Accueil intelligent', 'Welcome intelligent désactivé.', kind='success')))
-        match = re.search(r"(\d{15,22})", target); channel = ctx.guild.get_channel(int(match.group(1))) if match else None
-        if not isinstance(channel, discord.TextChannel): return await panels.envoyer(ctx, panels.depuis_embed(_reponse('Accueil intelligent', 'Mentionnez un salon texte.', kind='warning')))
-        await self._set_setting(ctx.guild.id, "smart_welcome_channel", channel.id); await self._set_module(ctx.guild.id, "smart_welcome", True); await panels.envoyer(ctx, panels.depuis_embed(_reponse('Accueil intelligent', f'Welcome intelligent activé dans {channel.mention}.', kind='success')))
 
     # AUTORISATION -> utils/access_matrix.py (voir le commentaire sur pro_security).
-    @sentrixpro.command(name="autorole", description="Donner un rôle automatiquement à partir d'un seuil d'activité.")
-    async def pro_autorole(self, ctx, action: str, metric: str | None = None, threshold: int | None = None, role: discord.Role | None = None):
-        action = action.casefold()
-        if action == "list":
-            rows = await self.bot.db.fetchall("SELECT id,metric,threshold,role_id FROM ultimate_autoroles WHERE guild_id=?", (ctx.guild.id,)); text = "\n".join(f"#{_get(r,'id')} • {_get(r,'metric')} >= {_get(r,'threshold')} -> <@&{_get(r,'role_id')}>" for r in rows) or "Aucune règle."; return await panels.envoyer(ctx, panels.depuis_embed(_panneau('Auto-rôles intelligents', text[:4000], kind='brand')))
-        if action == "remove" and metric and metric.isdigit(): await self.bot.db.execute("DELETE FROM ultimate_autoroles WHERE guild_id=? AND id=?", (ctx.guild.id, int(metric))); return await panels.envoyer(ctx, panels.depuis_embed(_reponse('Rôles automatiques', 'Règle supprimée.', kind='success')))
-        if action == "add" and metric in {"trust","messages","level","days"} and threshold is not None and role is not None:
-            await self.bot.db.execute("INSERT INTO ultimate_autoroles(guild_id,metric,threshold,role_id) VALUES(?,?,?,?)", (ctx.guild.id, metric, int(threshold), role.id)); await self._set_module(ctx.guild.id, "smart_autorole", True); return await panels.envoyer(ctx, panels.depuis_embed(_reponse('Rôles automatiques', f'Règle ajoutée : {metric} >= {threshold} -> {role.mention}.', kind='success')))
-        await panels.envoyer(ctx, panels.depuis_embed(_reponse('Rôles automatiques', 'Syntaxe : `autorole add trust 80 @Role`, `autorole list`, `autorole remove <id>`.', kind='warning')))
-
-    @sentrixpro.command(name="profile", description="Afficher la fiche complète d'un membre (niveau, économie, confiance).")
-    async def pro_profile(self, ctx, member: discord.Member | None = None):
-        member = member or ctx.author; stats = await self._stats(member); trust = await self._trust(member); badges = await self._badges(member)
-        e = _panneau(f'Profil complet — {member.display_name}', '', kind="brand"); e.set_thumbnail(url=member.display_avatar.url); e.add_field(name="Progression", value=f"Niveau **{stats.get('current_level',0)}**" + (f" • Rang **#{stats.get('rank')}**" if stats.get('rank') else ""), inline=False); e.add_field(name="Activité", value=f"{stats.get('message_count',0)} messages • {stats_service.format_duration(stats.get('voice_time',0))} vocal", inline=False); e.add_field(name="Économie", value=f"{int(stats.get('wallet',0))+int(stats.get('bank',0))} total"); e.add_field(name="Confiance", value=f"{trust}/100"); e.add_field(name="Badges", value=" • ".join(BADGE_LABELS.get(b,b) for b in badges) or "Aucun", inline=False)
-        await panels.envoyer(ctx, panels.depuis_embed(e))
 
     @sentrixpro.command(name="badges", description="Afficher les badges débloqués par un membre.")
     async def pro_badges(self, ctx, member: discord.Member | None = None):
@@ -850,11 +820,6 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
         await panels.envoyer(ctx, panels.depuis_embed(_reponse('Modération par IA', f"IA de modération {('activée' if enabled else 'désactivée')} • action : {action}.", kind='brand')))
 
     # AUTORISATION -> utils/access_matrix.py (voir le commentaire sur pro_security).
-    @sentrixpro.command(name="ticket-summary", description="Résumer un ticket à partir de son numéro.")
-    async def pro_ticket_summary(self, ctx, ticket_id: int):
-        row = await self.bot.db.fetchone("SELECT summary FROM ultimate_ticket_summaries WHERE guild_id=? AND ticket_id=?", (ctx.guild.id, ticket_id))
-        if not row: return await panels.envoyer(ctx, panels.depuis_embed(_reponse('Résumé de ticket', 'Aucun résumé enregistré pour ce ticket.', kind='warning')))
-        await panels.envoyer(ctx, panels.depuis_embed(_panneau(f'Résumé ticket #{ticket_id}', str(_get(row, 'summary'))[:4000], kind='brand')))
 
     # AUTORISATION -> utils/access_matrix.py (voir le commentaire sur pro_security).
     @sentrixpro.command(name="digest", description="Envoyer un résumé quotidien d'activité au staff (ou off).")
@@ -863,15 +828,6 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
         match = re.search(r"(\d{15,22})", target); channel = ctx.guild.get_channel(int(match.group(1))) if match else None
         if not isinstance(channel, discord.TextChannel): return await panels.envoyer(ctx, panels.depuis_embed(_reponse('Résumé d activité', 'Mentionnez un salon texte.', kind='warning')))
         await self.bot.db.execute("INSERT OR REPLACE INTO ultimate_staff_digest(guild_id,channel_id,last_day) VALUES(?,?,NULL)", (ctx.guild.id, channel.id)); await self._set_module(ctx.guild.id, "staff_digest", True); await panels.envoyer(ctx, panels.depuis_embed(_reponse('Résumé d activité', f'Résumé staff activé dans {channel.mention} vers 18:00 UTC.', kind='success')))
-
-    @sentrixpro.command(name="status", description="Afficher l'état technique de SentriX sur ce serveur.")
-    async def pro_status(self, ctx):
-        db_ok = True
-        try: await self.bot.db.fetchone("SELECT 1 AS ok")
-        except Exception: db_ok = False
-        live = await self.live_snapshot(ctx.guild); ai_ok = bool(getattr(config, "OPENAI_API_KEY", None))
-        e = _panneau("Statut SentriX", kind="success" if db_ok and self.bot.is_ready() else "danger" if not db_ok else "warning"); e.description = f"Discord : **{'OPÉRATIONNEL' if self.bot.is_ready() else 'DÉGRADÉ'}**\nBase : **{'OPÉRATIONNELLE' if db_ok else 'DÉGRADÉE'}**\nIA : **{'CONFIGURÉE' if ai_ok else 'NON CONFIGURÉE'}**\nDashboard : **ACTIF**\nLatence : **{live['latency_ms']} ms**"
-        await panels.envoyer(ctx, panels.depuis_embed(e))
 
     # AUTORISATION -> utils/access_matrix.py (voir le commentaire sur pro_security).
     @sentrixpro.command(name="modules", description="Lister les modules avancés et leur état.")

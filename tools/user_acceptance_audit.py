@@ -30,12 +30,14 @@ from database.db import Database
 MEMBER_JOURNEYS = {
     "demarrage": ("help", "ping", "avatar", "userinfo", "membercount"),
     "outils": ("poll", "remind", "translate", "weather", "suggest", "afk"),
-    "ia": ("sentrix", "image", "explain", "rewrite", "code"),
+    # 07/12/2026 : +explain retirée (jamais utilisée depuis le 05/08/2026).
+    "ia": ("sentrix", "image", "rewrite", "code"),
     "economie": ("balance", "daily", "weekly", "work", "pay", "shop", "buy", "inventory", "deposit", "withdraw"),
     "profil": ("stats", "level", "rep", "reputation", "voice-time"),
     "tickets": ("ticket",),
     "evenements": ("giveaway-list", "event-join", "event-list", "tournament-join", "tournament-list"),
-    "invites": ("invites", "invite-leaderboard", "invited-by"),
+    # 07/12/2026 : +invite-leaderboard retirée (jamais utilisée depuis le 05/08/2026).
+    "invites": ("invites", "invited-by"),
     # +play reste une racine directe autonome ; le reste vit sous le groupe /music
     # (voir cogs/music.py) — noms qualifiés "music <sous-commande>" pour que
     # bot.get_command() résolve la vraie sous-commande plutôt que la racine seule.
@@ -45,7 +47,8 @@ MEMBER_JOURNEYS = {
         "music shuffle",
     ),
     "jeux_classiques": ("rps", "guess-number", "trivia", "blackjack", "slots"),
-    "jeux_recuperes": ("coinflip", "dice", "luckyroll", "connect4", "mining", "gameprofile", "gametop", "dailygames"),  # adventure supprimé le 28/10/2026
+    # adventure supprimé le 28/10/2026 ; dice, luckyroll et dailygames le 07/12/2026 (jamais joués).
+    "jeux_recuperes": ("coinflip", "connect4", "mining", "gameprofile", "gametop"),
 }
 
 STAFF_JOURNEYS = {
@@ -66,6 +69,10 @@ RECOVERED_GAMES = {
     "emoji-race", "adventure", "dungeon", "mining", "fishing", "treasure",
     "hunt", "explore", "bomb", "target", "archery", "ghost", "sequence", "lava", "rocket", "safe", "dragon", "zombie", "ice", "potion", "race", "detective", "crown", "collec", "gamehistory", "gameprofile", "gamestats", "gametop",
     "dailygames", "gamesetup",
+} - {
+    # 07/12/2026 : retirés (jamais joués depuis le 05/08/2026, décision de Jayden).
+    "dice", "luckyroll", "memory", "reaction", "dungeon", "sequence", "rocket", "race",
+    "gamehistory", "dailygames",
 }
 
 

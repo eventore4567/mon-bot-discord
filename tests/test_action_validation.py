@@ -34,7 +34,7 @@ CRITICAL = {
     "lock": ("manage_channels", "channel_target"),
     "unlock": ("manage_channels", "channel_target"),
     "nickname": ("manage_nicknames", "member_moderation"),
-    "resetnick": ("manage_nicknames", "member_moderation"),
+    # 07/12/2026 : resetnick retirée (jamais utilisée depuis le 05/08/2026, décision de Jayden).
     "giverole": ("manage_roles", "role_target"),
     "removerole": ("manage_roles", "role_target"),
 }

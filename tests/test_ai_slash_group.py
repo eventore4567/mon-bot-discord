@@ -74,7 +74,8 @@ class AiGroupTests(unittest.IsolatedAsyncioTestCase):
         tree_ai = self.bot.tree.get_command("ai")
         self.assertIsNotNone(tree_ai)
         names = {child.name for child in tree_ai.walk_commands()}
-        self.assertEqual(names, {"ask", "search", "enable", "disable", "reset", "memory", "model", "help"})
+        # 07/12/2026 : « help » retirée (jamais utilisée depuis le 05/08/2026, décision de Jayden).
+        self.assertEqual(names, {"ask", "search", "enable", "disable", "reset", "memory", "model"})
 
     async def test_prefixe_plus_ai_question_route_toujours_vers_le_groupe_directement(self):
         """Non-régression : +ai <question> ne doit pas devenir +ai ask <question>. La

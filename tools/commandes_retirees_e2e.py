@@ -21,7 +21,8 @@ import sentrix_e2e_harness as h  # noqa: E402
 
 RESULTS: list[tuple[bool, str]] = []
 #: Voisines qui doivent survivre (même cog ou même famille que des retirées).
-GARDEES = ("invites", "invite-leaderboard", "pay", "rob", "gamble", "memory", "minesweeper",
+# 07/12/2026 : invite-leaderboard et memory retirées à leur tour (jamais utilisées depuis le 05/08/2026).
+GARDEES = ("invites", "pay", "rob", "gamble", "minesweeper",
            "ghost", "zombie", "mining", "sentrixpro", "ban", "kick", "warn", "ticket", "help", "setup")
 
 

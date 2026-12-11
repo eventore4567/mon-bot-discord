@@ -565,68 +565,6 @@ class WatchSetupView(OwnedView):
         )
 
 
-class ModViewLookupModal(discord.ui.Modal, title="Trouver un membre"):
-    cible = discord.ui.TextInput(
-        label="ID, mention ou pseudo",
-        placeholder="Ex. 123456789012345678 ou Jimmy",
-        max_length=100,
-    )
-
-    def __init__(self, suite: "StaffSuite"):
-        super().__init__()
-        self.suite = suite
-
-    async def on_submit(self, interaction: discord.Interaction):
-        member = await self.suite.resolve_member(interaction.guild, str(self.cible.value))
-        if member is None:
-            return await interaction.response.send_message(
-                "Aucun membre de ce serveur ne correspond à cette recherche.",
-                ephemeral=True,
-            )
-        await panels.envoyer(
-            interaction.response,
-            await self.suite.member_panel(interaction.guild, member, interaction.user.id),
-            ephemere=True,
-        )
-
-
-class ModViewMemberSelect(discord.ui.UserSelect):
-    def __init__(self, owner: "ModViewSearchView"):
-        self.owner = owner
-        super().__init__(
-            placeholder="Choisir un membre du serveur",
-            min_values=1,
-            max_values=1,
-            row=0,
-        )
-
-    async def callback(self, interaction: discord.Interaction):
-        user = self.values[0]
-        member = user if isinstance(user, discord.Member) else await self.owner.suite.resolve_member(
-            interaction.guild, str(user.id)
-        )
-        if member is None:
-            return await interaction.response.send_message(
-                "Ce compte n'est pas membre de ce serveur.",
-                ephemeral=True,
-            )
-        await panels.envoyer(
-            interaction.response,
-            await self.owner.suite.member_panel(interaction.guild, member, interaction.user.id),
-            ephemere=True,
-        )
-
-
-class ModViewSearchView(OwnedView):
-    def __init__(self, suite: "StaffSuite", owner_id: int):
-        super().__init__(suite, owner_id)
-        self.add_item(ModViewMemberSelect(self))
-
-    @discord.ui.button(label="ID / pseudo", style=discord.ButtonStyle.secondary, row=1)
-    async def lookup(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        await interaction.response.send_modal(ModViewLookupModal(self.suite))
-
-
 class MemberActionModal(discord.ui.Modal):
     def __init__(self, suite: "StaffSuite", member_id: int, action: str):
         label = MOD_ACTIONS.get(action, (action.title(), ""))[0]
@@ -2108,7 +2046,7 @@ class StaffSuite(commands.Cog, name="StaffSuite"):
         )
 
     async def resolve_member(self, guild: discord.Guild, raw: str) -> discord.Member | None:
-        """Recherche serveur complète, indépendante du salon où /modview est lancé."""
+        """Recherche serveur complète, indépendante du salon où le panneau est ouvert."""
         value = str(raw or "").strip()
         if not value:
             return None
@@ -3123,43 +3061,6 @@ class StaffSuite(commands.Cog, name="StaffSuite"):
             return int(row["n"] if row else 0)
         except Exception:
             return 0
-
-    @commands.hybrid_command(
-        name="modview",
-        description="Ouvrir la vue modération complète d'un membre du serveur.",
-    )
-    @checks.has_permission_or_modrole("moderate_members")
-    @app_commands.describe(
-        membre="Membre du serveur à consulter, quel que soit le salon où la commande est lancée"
-    )
-    async def modview(self, ctx: commands.Context, membre: discord.Member | None = None):
-        if membre is not None:
-            return await panels.envoyer(
-                ctx,
-                await self.member_panel(ctx.guild, membre, ctx.author.id),
-            )
-        panel = panels.Panneau(
-            titre="ModView — recherche membre",
-            sous_titre=(
-                "La recherche porte sur tout le serveur, pas seulement sur les membres "
-                "qui voient le salon actuel."
-            ),
-            kind="moderation",
-            sections=[
-                panels.Section(
-                    "Recherche",
-                    texte=(
-                        "Choisissez un membre dans la liste. Si Discord ne l'affiche pas, "
-                        "utilisez **ID / pseudo** pour le rechercher directement sur le serveur."
-                    ),
-                )
-            ],
-            pied="SentriX • Modération",
-        )
-        await panels.envoyer(
-            ctx,
-            panels.avec_composants(panel, ModViewSearchView(self, ctx.author.id)),
-        )
 
     @commands.hybrid_command(name="member", description="Ouvrir la fiche staff interactive d'un membre.")
     @checks.has_permission_or_modrole("moderate_members")

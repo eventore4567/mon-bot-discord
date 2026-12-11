@@ -1,5 +1,7 @@
 """Catalogues et données statiques des mini-jeux SentriX."""
 
+# 07/12/2026 : 8 jeux retirés avec leurs commandes (jamais joués depuis le 05/08/2026,
+# décision de Jayden) : dés, mémoire, réaction, donjon, fusée, séquence, course…
 GAME_CATALOG = {
     "rps": ("🎮 Pierre-feuille-ciseaux (vs bot)", "rapide"),
     "guess-number": ("🔢 Devine le nombre", "rapide"),
@@ -11,14 +13,10 @@ GAME_CATALOG = {
     "blackjack": ("🃏 Blackjack (vs bot)", "rapide"),
     "slots": ("🎰 Machine à sous", "rapide"),
     "coinflip": ("🪙 Pile ou face", "rapide"),
-    "dice": ("🎲 Pari sur un dé", "rapide"),
-    "luckyroll": ("🎲🎲 Lancer de dés chanceux", "rapide"),
     "highlow": ("🃏 Plus haut ou plus bas", "rapide"),
-    "memory": ("🧠 Mémoire", "rapide"),
     "doors": ("🚪 Portes mystères", "rapide"),
     "emojiorder": ("🧠 Chaîne d’emojis", "rapide"),
     "bossfight": ("🐲 Combat de boss", "rapide"),
-    "reaction": ("⚡ Réaction rapide", "rapide"),
     "scramble": ("🔤 Mot mélangé", "rapide"),
     "wordgame": ("📖 Devine le mot (définition)", "rapide"),
     "emojiquiz": ("🧩 Quiz emoji", "rapide"),
@@ -38,7 +36,6 @@ GAME_CATALOG = {
     "lastmessage": ("💬 Dernier message gagne", "communautaire"),
     "emoji-race": ("🍒 Course à l'emoji", "communautaire"),
     "adventure": ("🗺️ Aventure", "solo"),
-    "dungeon": ("🏰 Donjon", "solo"),
     "mining": ("⛏️ Mine", "solo"),
     "fishing": ("🎣 Pêche", "solo"),
     "treasure": ("💎 Chasse au trésor", "solo"),
@@ -48,15 +45,12 @@ GAME_CATALOG = {
     "target": ("🎯 Cible", "rapide"),
     "archery": ("🏹 Tir à l'arc", "rapide"),
     "ghost": ("👻 Fantôme", "rapide"),
-    "sequence": ("🧩 Suite", "rapide"),
     "lava": ("🌋 Tour de lave", "rapide"),
-    "rocket": ("🚀 Fusée", "rapide"),
     "safe": ("🔐 Coffre-fort", "rapide"),
     "dragon": ("🐉 Chasse au dragon", "solo"),
     "zombie": ("🧟 Nuit des zombies", "solo"),
     "ice": ("🧊 Lac gelé", "solo"),
     "potion": ("⚗️ Atelier d'alchimie", "solo"),
-    "race": ("🏁 Course d'obstacles", "communautaire"),
     "detective": ("🕵️ Enquête", "communautaire"),
     "crown": ("👑 Roi de la colline", "communautaire"),
 }
