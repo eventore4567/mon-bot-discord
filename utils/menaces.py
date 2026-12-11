@@ -80,6 +80,17 @@ _ACTES_GRAVES = re.compile(
     re.IGNORECASE,
 )
 
+#: 11/12/2026 : « g besoin de faire une purge des enfants » ne levait rien : la
+#: cible est un GROUPE, sans « jte ». L'IA tranche (bannir des mineurs du serveur
+#: est anodin, s'en prendre à des enfants ne l'est pas).
+_VIOLENCE_GROUPE = re.compile(
+    r"\b(?:purge\w*|massacre\w*|tue\w*|bute\w*|extermin\w*|genocid\w*|"
+    r"egorge\w*|gaze\w*|brule\w*|abat\w*)\s+(?:\w+\s+){0,2}?"
+    r"(?:des|les|ces|tous\s+les|toutes\s+les)\s+(?:\w+\s+)?"
+    r"(?:enfants?|gosses?|gamins?|gamines?|mioches?|bebes?|mineurs?|kids?)\b",
+    re.IGNORECASE,
+)
+
 _MENACE_CIBLEE = re.compile(rf"\b{_CIBLE}\s*{_VIOLENCE}", re.IGNORECASE)
 
 #: « jte viol » sans espace après la cible, très courant en SMS.
@@ -143,7 +154,7 @@ def menace_probable(texte: str) -> str | None:
         if _ACTES_GRAVES.search(plat):
             return "menace_dox"
     for plat in candidats:
-        if _MENACE_CIBLEE.search(plat) or _MENACE_COLLEE.search(plat):
+        if _MENACE_CIBLEE.search(plat) or _MENACE_COLLEE.search(plat) or _VIOLENCE_GROUPE.search(plat):
             return "menace_violence"
     return None
 
