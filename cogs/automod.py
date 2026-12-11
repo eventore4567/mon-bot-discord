@@ -5324,6 +5324,9 @@ class AutoMod(commands.Cog, name="Automod"):
                 "Une menace de violence physique, de viol, ou de divulgation de données "
                 "personnelles (dox, swat, adresse, IP) est TOUJOURS offensante, même « pour "
                 "rire », même entre gens qui se connaissent.\n"
+                "Un appel à tuer, massacrer ou « purger » un groupe (enfants…) est OFFENSANT, "
+                "sauf si la conversation montre clairement qu'il s'agit d'exclure ou bannir "
+                "des membres du serveur.\n"
                 "Réponds par un seul mot : OFFENSANT ou ANODIN."
             )
             entree = (

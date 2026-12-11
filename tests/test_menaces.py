@@ -170,3 +170,25 @@ def test_le_nombre_de_lectures_est_plafonne():
 def test_la_lecture_simple_vient_toujours_en_premier():
     """Le cas courant ne doit pas payer le coût des variantes."""
     assert menaces.lectures("jte viole")[0] == menaces.normaliser("jte viole")
+
+
+# 11/12/2026 : capture d'un serveur, aucune alerte. La cible est un GROUPE, sans
+# « jte » : rien ne levait la main, donc l'IA n'était jamais consultée.
+@pytest.mark.parametrize(
+    "message",
+    [
+        "jimmy y a un monde tu me met modo sur unchained g besoin de faire une purge des enfants",
+        "je vais tuer tous les gosses",
+        "massacrer les gamins",
+    ],
+)
+def test_violence_contre_des_enfants_est_soumise_a_l_ia(message):
+    assert menaces.menace_probable(message) == "menace_violence"
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["purge des messages", "les enfants sont là", "je tue les petits monstres du donjon", "on a tué les boss"],
+)
+def test_purge_ou_jeu_sans_enfants_ne_leve_rien(message):
+    assert menaces.menace_probable(message) is None
