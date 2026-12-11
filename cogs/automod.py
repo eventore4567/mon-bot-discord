@@ -40,7 +40,6 @@ import logging
 import re
 import time
 import unicodedata
-from collections import deque
 from dataclasses import dataclass, field as _champ
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
@@ -4437,6 +4436,9 @@ class AutoMod(commands.Cog, name="Automod"):
             suivi[cle] = (debut, salons, depuis_ping)
         deja = bool(salons)
         salons.add(message.channel.id)
+        if rafale:
+            # Salons des pings d'avant le seuil : sans ban, l'expulsion de repli les laisserait (Codex, PR 763).
+            salons.update(rafale)
         verrou = self.__dict__.get("_verrous_nuke", {}).get(cle)
         if deja and verrou is not None and verrou.locked():
             return True  # sanction en cours : la purge groupée qui la suit s'en charge
@@ -4461,25 +4463,29 @@ class AutoMod(commands.Cog, name="Automod"):
             tache.add_done_callback(self._taches_purge.discard)
         return True
 
-    def _rafale_de_pings(self, message: discord.Message, cle_auteur: tuple) -> bool:
-        """Au moins RAFALE_PINGS messages avec mention en RAFALE_PINGS_S secondes, tous salons confondus.
+    def _rafale_de_pings(self, message: discord.Message, cle_auteur: tuple) -> set[int]:
+        """Salons des pings récents si au moins RAFALE_PINGS en RAFALE_PINGS_S secondes, sinon vide.
 
         Un bot d'annonces pingue une fois ; un bot de raid des centaines de fois par seconde.
         """
+        # Mentions résolues par Discord : une mention neutralisée (AllowedMentions.none)
+        # ou un identifiant inconnu ne pingue personne (Codex, PR 763).
         if not (
             getattr(message, "mention_everyone", False) is True
-            or getattr(message, "raw_mentions", None)
-            or getattr(message, "raw_role_mentions", None)
+            or getattr(message, "mentions", None)
+            or getattr(message, "role_mentions", None)
         ):
-            return False
-        guild = getattr(message, "guild", None)
-        cle = (getattr(guild, "id", None), cle_auteur)
+            return set()
+        fenetre = self.__dict__.get("_rafales_pings")
+        if fenetre is None:
+            # FenetreGlissante oublie les auteurs inactifs (Codex, PR 763).
+            fenetre = self.__dict__["_rafales_pings"] = FenetreGlissante(RAFALE_PINGS_S, purge_toutes=500)
+        cle = (getattr(getattr(message, "guild", None), "id", None), cle_auteur)
         maintenant = time.monotonic()
-        file = self.__dict__.setdefault("_rafales_pings", {}).setdefault(cle, deque())
-        file.append(maintenant)
-        while file and maintenant - file[0] > RAFALE_PINGS_S:
-            file.popleft()
-        return len(file) >= RAFALE_PINGS
+        salon = getattr(getattr(message, "channel", None), "id", None)
+        if fenetre.ajouter(cle, salon, maintenant) < RAFALE_PINGS:
+            return set()
+        return {s for s in fenetre.valeurs(cle, maintenant) if s is not None}
 
     async def _purger_messages_raideur(self, guild: discord.Guild, actor_id: int, *, attente: float = 0.0) -> None:
         """Les pings du raideur, supprimés par lots de 100 dans chaque salon où il a écrit.

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import patch, AsyncMock, Mock
 
 os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
 
@@ -1658,7 +1658,7 @@ def test_anciens_reglages_et_chaines_de_recreation_suivis(tmp_path):
 
 def _ping(guild, auteur, **k):
     base = dict(id=5, guild=guild, author=auteur, webhook_id=None, mention_everyone=False,
-                raw_mentions=[123], raw_role_mentions=[], content="<@123>", delete=AsyncMock(),
+                mentions=[SimpleNamespace(id=123)], role_mentions=[], content="<@123>", delete=AsyncMock(),
                 channel=SimpleNamespace(id=3))
     base.update(k)
     return SimpleNamespace(**base)
@@ -1683,7 +1683,7 @@ def test_bot_d_annonces_qui_pingue_une_fois_n_est_pas_touche():
     guild = _guild()
     cog = _cog()
     cog.punish_nuker = AsyncMock()
-    message = _ping(guild, _bot_admin(guild), mention_everyone=True, raw_mentions=[], content="@everyone nouvelle vidéo")
+    message = _ping(guild, _bot_admin(guild), mention_everyone=True, mentions=[], content="@everyone nouvelle vidéo")
     assert asyncio.run(cog._message_de_bot_raideur(message)) is False
     cog.punish_nuker.assert_not_awaited()
 
@@ -1710,14 +1710,62 @@ def test_webhook_d_un_bot_qui_pingue_en_rafale_est_supprime():
     cog.bot.fetch_webhook = AsyncMock(return_value=webhook)
 
     async def scenario():
-        rep = [await cog._message_de_bot_raideur(_ping(guild, SimpleNamespace(id=9), webhook_id=77, raw_mentions=[],
-                                                       raw_role_mentions=[5])) for _ in range(5)]
+        rep = [await cog._message_de_bot_raideur(_ping(guild, SimpleNamespace(id=9), webhook_id=77, mentions=[],
+                                                       role_mentions=[SimpleNamespace(id=5)])) for _ in range(5)]
         for tache in list(cog.__dict__.get("_taches_purge", ())):
             tache.cancel()
         return rep
 
     assert asyncio.run(scenario()) == [False] * 4 + [True]
     webhook.delete.assert_awaited_once()
+
+
+def test_mention_neutralisee_ne_compte_pas_comme_ping():
+    # Codex PR 763 : un bot de logs qui recopie « <@123> » sans pinguer (AllowedMentions.none)
+    # n'a ni mentions résolues ni rôle : il ne doit pas être banni.
+    guild = _guild()
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+    bot_logs = _bot_admin(guild)
+
+    async def scenario():
+        return [await cog._message_de_bot_raideur(_ping(guild, bot_logs, mentions=[], raw_mentions=[123]))
+                for _ in range(8)]
+
+    assert asyncio.run(scenario()) == [False] * 8
+    cog.punish_nuker.assert_not_awaited()
+
+
+def test_salons_des_premiers_pings_gardes_pour_la_purge():
+    # Codex PR 763 : sans ban (expulsion de repli), les 4 pings d'avant le seuil restaient.
+    guild = _guild()
+    raider = _bot_admin(guild)
+    cog = _cog()
+    cog.punish_nuker = AsyncMock()
+
+    async def scenario():
+        for salon in range(1, 6):
+            await cog._message_de_bot_raideur(_ping(guild, raider, channel=SimpleNamespace(id=salon)))
+        for tache in list(cog.__dict__.get("_taches_purge", ())):
+            tache.cancel()
+
+    asyncio.run(scenario())
+    _debut, salons, _depuis = cog._salons_raid[(guild.id, raider.id)]
+    assert salons == {1, 2, 3, 4, 5}
+
+
+def test_auteurs_inactifs_oublies_par_le_compteur_de_pings():
+    # Codex PR 763 : chaque webhook qui pinguait laissait une entrée pour toujours.
+    cog = _cog()
+    guild = _guild()
+    horloge = [1000.0]
+    with patch("cogs.automod.time.monotonic", lambda: horloge[0]):
+        for i in range(400):
+            cog._rafale_de_pings(_ping(guild, None), ("webhook", i))
+        horloge[0] += 60
+        for i in range(400, 600):
+            cog._rafale_de_pings(_ping(guild, None), ("webhook", i))
+    assert len(cog._rafales_pings._evenements) <= 200
 
 
 def test_creation_de_salons_en_rafale_sanctionne_une_seule_fois():

@@ -17,7 +17,7 @@ import asyncio
 import json
 import logging
 import time
-from collections import defaultdict, deque
+from collections import defaultdict
 from datetime import datetime, timezone
 from types import MethodType
 from typing import Any
@@ -26,6 +26,7 @@ import discord
 from discord.ext import commands
 
 from utils import audit_entries
+from utils.sliding_window import FenetreGlissante
 from utils import empreinte_serveur
 from utils import embeds
 
@@ -652,11 +653,11 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         """
         cle = (int(guild.id), actor_id)
         maintenant = time.monotonic()
-        file = self.__dict__.setdefault("_rafales_creations", {}).setdefault(cle, deque())
-        file.append(maintenant)
-        while file and maintenant - file[0] > RAFALE_CREATIONS_S:
-            file.popleft()
-        if len(file) < RAFALE_CREATIONS:
+        fenetre = self.__dict__.get("_rafales_creations")
+        if fenetre is None:
+            # FenetreGlissante oublie les auteurs inactifs (Codex, PR 763).
+            fenetre = self.__dict__["_rafales_creations"] = FenetreGlissante(RAFALE_CREATIONS_S, purge_toutes=500)
+        if fenetre.ajouter(cle, None, maintenant) < RAFALE_CREATIONS:
             return
         declenches = self.__dict__.setdefault("_rafales_declenchees", {})
         # Une sanction par rafale : les 300 créations suivantes ne relancent rien.
