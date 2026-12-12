@@ -76,3 +76,23 @@ def test_une_sanction_ratee_part_tout_de_suite():
             tache.cancel()
 
     asyncio.run(scenario())
+
+
+def test_un_long_raid_garde_les_dernieres_issues(monkeypatch):
+    """Codex PR 766 : au-delà de 1 000 caractères, la fin du déroulé (sanctions, restauration) disparaissait."""
+    monkeypatch.setattr(automod_mod, "RAPPORT_RAID_CALME_S", 0.1)
+    cog = automod_mod.AutoMod.__new__(automod_mod.AutoMod)
+    cog.log_action = AsyncMock()
+    guild = SimpleNamespace(id=3, name="Serveur")
+
+    async def scenario():
+        for i in range(12):
+            cog.noter_rapport_raid(guild, f"Étape {i} " + "x" * 120, compte=1000 + i)
+        cog.noter_rapport_raid(guild, "Restauration terminée : 41 salon(s) recréés", compte=1)
+        await asyncio.sleep(0.4)
+
+    asyncio.run(scenario())
+    champs = {f.name: f.value for f in cog.log_action.await_args.args[1].fields}
+    texte = " ".join(v for n, v in champs.items() if n.startswith("Déroulé"))
+    assert "Restauration terminée : 41 salon(s) recréés" in texte
+    assert all(len(v) <= 1024 for v in champs.values())

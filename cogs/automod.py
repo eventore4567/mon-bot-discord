@@ -6958,9 +6958,22 @@ class AutoMod(commands.Cog, name="Automod"):
                 break
             await asyncio.sleep(attente)
         rapport = rapports.pop(guild.id)
-        lignes = rapport["lignes"]
+        lignes = [ligne[:300] for ligne in rapport["lignes"]]
         if len(lignes) > RAPPORT_RAID_LIGNES:
-            lignes = lignes[:RAPPORT_RAID_LIGNES - 1] + [f"… et {len(lignes) - RAPPORT_RAID_LIGNES + 1} autres étapes"]
+            # Les dernières étapes (sanctions, restauration) comptent le plus : on
+            # garde le début et la fin, on résume le milieu (Codex, PR 766).
+            garder = RAPPORT_RAID_LIGNES - 4
+            lignes = lignes[:3] + [f"… {len(lignes) - 3 - garder} étape(s) intermédiaire(s)"] + lignes[-garder:]
+        # Un champ fait 1 024 caractères au plus : le déroulé s'étale sur plusieurs, sans rien couper.
+        morceaux, courant = [], ""
+        for ligne in lignes:
+            if courant and len(courant) + 1 + len(ligne) > 1000:
+                morceaux.append(courant)
+                courant = ligne
+            else:
+                courant = f"{courant}\n{ligne}" if courant else ligne
+        morceaux.append(courant)
+        deroule = {("Déroulé" if i == 0 else f"Déroulé (suite {i})"): m for i, m in enumerate(morceaux)}
         e = embeds.log_entry("Rapport de raid", config.COLOR_ERROR, extra={
             "Statut": "Échec — au moins une action n'a pas pu être appliquée" if rapport["echec"] else "Action réussie",
             "Compte": ", ".join(f"<@{i}> · `{i}`" for i in rapport["comptes"])
@@ -6968,7 +6981,7 @@ class AutoMod(commands.Cog, name="Automod"):
             "Protection": "Anti-nuke",
             "Date": f"<t:{rapport['debut']}:F> → <t:{int(time.time())}:T>",
             "Action": f"Rapport de raid : {len(rapport['comptes'])} auteur(s), {len(rapport['lignes'])} étape(s)",
-            "Déroulé": "\n".join(lignes)[:1000],
+            **deroule,
         })
         try:
             await self.log_action(guild, e)
