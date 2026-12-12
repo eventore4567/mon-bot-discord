@@ -100,3 +100,48 @@ def _vide():
         return
         yield  # pragma: no cover
     return gen()
+
+
+def test_une_entree_sans_cible_ne_sert_qu_une_fois():
+    """Codex PR 767 : un modo déconnecte A, B part seul juste après ; B n'est pas « déconnecté par le modo »."""
+    voice_logs_v2._UNITES_CONSOMMEES.clear()
+    entree = SimpleNamespace(
+        id=77, created_at=discord.utils.utcnow() - timedelta(seconds=1), user=SimpleNamespace(id=MODO),
+        extra=SimpleNamespace(count=1),
+    )
+
+    def audit_logs(**_k):
+        async def gen():
+            yield entree
+        return gen()
+
+    guild = SimpleNamespace(id=5, audit_logs=audit_logs)
+    action = discord.AuditLogAction.member_disconnect
+    assert asyncio.run(voice_logs_v2._auteur_vocal(guild, action, MEMBRE)).id == MODO
+    assert asyncio.run(voice_logs_v2._auteur_vocal(guild, action, MEMBRE + 1)) is None
+    entree.extra.count = 2  # le modo en déconnecte un deuxième
+    assert asyncio.run(voice_logs_v2._auteur_vocal(guild, action, MEMBRE + 2)).id == MODO
+
+
+def test_entree_dont_la_cible_leve_ne_casse_pas_le_log():
+    """Codex PR 767 : ``target`` lève TypeError sur certaines entrées ; le log doit partir quand même."""
+    voice_logs_v2._UNITES_CONSOMMEES.clear()
+
+    class Entree:
+        id = 78
+        created_at = discord.utils.utcnow()
+        user = SimpleNamespace(id=MODO)
+        extra = SimpleNamespace(count=1)
+
+        @property
+        def target(self):
+            raise TypeError("cible illisible")
+
+    def audit_logs(**_k):
+        async def gen():
+            yield Entree()
+        return gen()
+
+    guild = SimpleNamespace(id=6, audit_logs=audit_logs)
+    par = asyncio.run(voice_logs_v2._auteur_vocal(guild, discord.AuditLogAction.member_disconnect, MEMBRE))
+    assert par.id == MODO

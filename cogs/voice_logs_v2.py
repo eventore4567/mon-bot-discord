@@ -16,7 +16,7 @@ from datetime import datetime
 import discord
 from discord.ext import commands
 
-from utils import log_service
+from utils import audit_entries, log_service
 
 logger = logging.getLogger("bot.voice-logs-v2")
 
@@ -30,6 +30,10 @@ def _format_duration(seconds: float) -> str:
     if minutes:
         return f"{minutes} min {secs} s"
     return f"{secs} s"
+
+
+#: (serveur, action) -> {id d'entrée d'audit : unités déjà attribuées}.
+_UNITES_CONSOMMEES: dict[tuple[int, str], dict[int, int]] = {}
 
 
 async def _auteur_vocal(guild, action, membre_id: int, *, salon_id: int | None = None):
@@ -46,12 +50,27 @@ async def _auteur_vocal(guild, action, membre_id: int, *, salon_id: int | None =
             auteur = getattr(entree, "user", None)
             if auteur is None or auteur.id == membre_id:
                 continue
-            cible = getattr(entree, "target", None)
-            if cible is not None and getattr(cible, "id", None) not in (None, membre_id):
-                continue
-            salon = getattr(getattr(entree, "extra", None), "channel", None)
+            # Accesseur sûr : la propriété ``target`` lève TypeError sur certaines entrées (Codex, PR 767).
+            cible_id = getattr(audit_entries.cible(entree), "id", None)
+            extra = getattr(entree, "extra", None)
+            salon = getattr(extra, "channel", None)
             if salon_id is not None and salon is not None and getattr(salon, "id", None) != salon_id:
                 continue
+            if cible_id is not None:
+                if cible_id != membre_id:
+                    continue
+                return auteur
+            # Déplacement/déconnexion : entrée SANS cible, que Discord cumule par
+            # modérateur (``count`` augmente). Chaque unité ne sert qu'à UN
+            # événement, sinon un départ volontaire juste après passait pour
+            # l'œuvre du modérateur (Codex, PR 767).
+            vus = _UNITES_CONSOMMEES.setdefault((getattr(guild, "id", 0), str(action)), {})
+            entree_id = getattr(entree, "id", None) or id(entree)
+            if vus.get(entree_id, 0) >= int(getattr(extra, "count", 1) or 1):
+                continue
+            vus[entree_id] = vus.get(entree_id, 0) + 1
+            if len(vus) > 200:
+                vus.pop(next(iter(vus)))
             return auteur
     except (discord.HTTPException, AttributeError):
         return None
