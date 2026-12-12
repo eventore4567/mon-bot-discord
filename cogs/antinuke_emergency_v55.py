@@ -51,6 +51,8 @@ AUDIT_LOOKBACK_SECONDS = 90
 AUDIT_SCAN_LIMIT = 100
 AUDIT_CACHE_TTL = 18.0
 AUDIT_RETRY_DELAYS = (0.0, 0.18, 0.45, 0.85, 1.35)
+#: Une lecture d'audit plus récente que ça sert à tous les appelants (le cache est rempli).
+AUDIT_LECTURE_PARTAGEE_S = 0.15
 
 # Après le ban, plusieurs passes récupèrent les listeners/audits encore en vol.
 RESTORE_DRAIN_DELAYS = (0.45, 0.90, 1.60, 2.40)
@@ -237,6 +239,8 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
 
     cache: dict[tuple[int, int | str, int], tuple[float, discord.abc.User]] = {}
     locks: dict[tuple[int, int | str], asyncio.Lock] = defaultdict(asyncio.Lock)
+    derniere_lecture: dict[tuple[int, int | str], float] = {}
+    bloque_jusqu_a: dict[int, float] = {}
 
     cacheable_actions = {
         discord.AuditLogAction.channel_delete,
@@ -274,17 +278,33 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
         if cached:
             cache.pop(lookup_key, None)
 
-        lock = locks[(guild.id, action_key)]
-        async with lock:
-            now = time.monotonic()
-            cached = None if jamais_en_cache else cache.get(lookup_key)
-            if cached and cached[0] > now:
-                return cached[1]
-
-            retries = AUDIT_RETRY_DELAYS if target_id is not None else (0.0, 0.25)
-            for delay in retries:
-                if delay:
-                    await asyncio.sleep(delay)
+        # 12/12/2026 (raid Saturn) : 41 salons supprimés, et chaque écouteur
+        # attendait le verrou PUIS refaisait ses 5 essais, attentes comprises,
+        # verrou tenu. Avec Discord en 429 global, la file a mis environ 90 s à se
+        # vider : sanction et restauration en retard d'autant. Désormais l'attente
+        # se fait hors verrou, une lecture récente sert à tous, et un 429 coupe
+        # court au lieu d'être réessayé par chaque appelant.
+        cle_verrou = (guild.id, action_key)
+        retries = AUDIT_RETRY_DELAYS if target_id is not None else (0.0, 0.25)
+        for essai, delay in enumerate(retries):
+            # Après un 429, on attend la fin du blocage hors verrou au lieu de
+            # rendre « aucun auteur » : sans auteur, personne n'est sanctionné.
+            attente = max(delay, bloque_jusqu_a.get(guild.id, 0.0) - time.monotonic())
+            if attente > 0:
+                await asyncio.sleep(attente)
+            debut_essai = time.monotonic()
+            async with locks[cle_verrou]:
+                now = time.monotonic()
+                cached = None if jamais_en_cache else cache.get(lookup_key)
+                if cached and cached[0] > now:
+                    return cached[1]
+                if bloque_jusqu_a.get(guild.id, 0.0) > now:
+                    continue  # un autre appelant vient de prendre un 429 : on attend sa fin
+                lue_recemment = derniere_lecture.get(cle_verrou, -1e9)
+                # Dernier essai : on ne se fie qu'à une lecture faite PENDANT cet essai.
+                seuil = debut_essai if essai == len(retries) - 1 else now - AUDIT_LECTURE_PARTAGEE_S
+                if action in cacheable_actions and lue_recemment >= seuil:
+                    continue  # lue à l'instant par un autre appelant : le cache dit tout
                 try:
                     chosen = None
                     async for entry in guild.audit_logs(limit=AUDIT_SCAN_LIMIT, action=action):
@@ -319,11 +339,15 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
                         elif entry_target_id == int(target_id):
                             chosen = entry_actor
 
+                    derniere_lecture[cle_verrou] = time.monotonic()
                     if chosen is not None:
                         if not jamais_en_cache:
                             cache[lookup_key] = (time.monotonic() + AUDIT_CACHE_TTL, chosen)
                         return chosen
                 except discord.HTTPException as exc:
+                    if getattr(exc, "status", None) == 429:
+                        attente = float(getattr(exc, "retry_after", 0) or 1.0)
+                        bloque_jusqu_a[guild.id] = time.monotonic() + min(max(attente, 0.5), 5.0)
                     logger.warning(
                         "Anti-nuke V55: audit log indisponible pour %s sur %s (%s): %s",
                         action,
@@ -338,7 +362,7 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
                         guild.id,
                     )
                     continue
-            return None
+        return None
 
     automod.get_audit_actor = MethodType(robust_get_audit_actor, automod)
     automod._sentrix_audit_actor_v55 = True
@@ -1319,6 +1343,17 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         if now - self._last_summary.get(key, 0.0) < PUNISH_COOLDOWN_SECONDS:
             return
         self._last_summary[key] = now
+        noter = getattr(automod, "noter_rapport_raid", None)
+        if callable(noter):
+            # 12/12/2026 : dans le rapport de raid unique, plus une carte par auteur.
+            noter(
+                guild,
+                f"Restauration terminée ({reason}) : {result['channels_restored']} salon(s) et "
+                f"{result['roles_restored']} rôle(s) recréés, {result['channels_deleted']} salon(s) du raid "
+                f"retirés, {result['failed']} échec(s)",
+                compte=int(actor_id), echec=bool(result["failed"]),
+            )
+            return
         try:
             e = embeds.log_entry(
                 "ANTI-NUKE V55 — restauration terminée",
