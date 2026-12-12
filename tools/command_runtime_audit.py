@@ -11,6 +11,16 @@ import sys
 import tempfile
 from collections import Counter
 
+# PR #762 : routes retirées par décision produit mais encore présentes dans
+# les listes historiques du catalogue. On n'exempte aucune autre absence.
+_CATALOG_RETIREMENTS_2026_12 = frozenset({
+    "antiaccount", "anticaps", "antiemoji", "antiinvite", "antilink-strict",
+    "antimention", "dailygames", "dice", "dungeon", "editsnipe",
+    "gamehistory", "luckyroll", "memory", "modview", "race", "reaction",
+    "rocket", "sequence",
+})
+
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -118,32 +128,30 @@ async def run() -> int:
                     f"signature impossible pour {command.qualified_name}: {type(exc).__name__}: {exc}"
                 )
 
-        missing_direct = sorted(
-            name for name in command_catalog_cleanup.NORMAL_DIRECT_COMMANDS
-            if name not in SUPPRIMEES and bot.get_command(name) is None
-        )
+        removed_from_runtime = SUPPRIMEES | _CATALOG_RETIREMENTS_2026_12
+        expected_direct = command_catalog_cleanup.NORMAL_DIRECT_COMMANDS - removed_from_runtime
+        missing_direct = sorted(name for name in expected_direct if bot.get_command(name) is None)
         if missing_direct:
             errors.append("commandes directes normales absentes: " + ", ".join(missing_direct))
 
         hidden_direct = sorted(
-            name for name in command_catalog_cleanup.NORMAL_DIRECT_COMMANDS
+            name for name in expected_direct
             if (command := bot.get_command(name)) is not None and command.hidden
         )
         if hidden_direct:
             errors.append("commandes directes anormalement masquées: " + ", ".join(hidden_direct))
 
-        missing_admin = sorted(
-            name for name in command_catalog_cleanup.ADMIN_DIRECT_COMMANDS
-            # Outils du propriétaire retirés le 29/10/2026 (unused_commands.OUTILS_PROPRIETAIRE_RETIRES).
-            if name not in SUPPRIMEES and name not in OUTILS_PROPRIETAIRE_RETIRES
-            and bot.get_command(name) is None
+        expected_admin = (
+            command_catalog_cleanup.ADMIN_DIRECT_COMMANDS
+            - removed_from_runtime
+            - OUTILS_PROPRIETAIRE_RETIRES
         )
+        missing_admin = sorted(name for name in expected_admin if bot.get_command(name) is None)
         if missing_admin:
             errors.append("commandes admin directes absentes: " + ", ".join(missing_admin))
 
-        # Les retraits V6 sont une décision produit, pas une régression runtime.
-        # À l'inverse, un retrait revenu par mégarde doit faire échouer l'audit.
-        restored = sorted(name for name in SUPPRIMEES if bot.get_command(name) is not None)
+        # Un retrait explicitement prévu et revenu par mégarde reste bloquant.
+        restored = sorted(name for name in removed_from_runtime if bot.get_command(name) is not None)
         if restored:
             errors.append("commandes supprimées réapparues: " + ", ".join(restored))
 
