@@ -286,17 +286,24 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
         # court au lieu d'être réessayé par chaque appelant.
         cle_verrou = (guild.id, action_key)
         retries = AUDIT_RETRY_DELAYS if target_id is not None else (0.0, 0.25)
-        for delay in retries:
-            if delay:
-                await asyncio.sleep(delay)
+        for essai, delay in enumerate(retries):
+            # Après un 429, on attend la fin du blocage hors verrou au lieu de
+            # rendre « aucun auteur » : sans auteur, personne n'est sanctionné.
+            attente = max(delay, bloque_jusqu_a.get(guild.id, 0.0) - time.monotonic())
+            if attente > 0:
+                await asyncio.sleep(attente)
+            debut_essai = time.monotonic()
             async with locks[cle_verrou]:
                 now = time.monotonic()
                 cached = None if jamais_en_cache else cache.get(lookup_key)
                 if cached and cached[0] > now:
                     return cached[1]
                 if bloque_jusqu_a.get(guild.id, 0.0) > now:
-                    return None  # Discord limite : la passe différée réessaiera
-                if action in cacheable_actions and now - derniere_lecture.get(cle_verrou, -1e9) < AUDIT_LECTURE_PARTAGEE_S:
+                    continue  # un autre appelant vient de prendre un 429 : on attend sa fin
+                lue_recemment = derniere_lecture.get(cle_verrou, -1e9)
+                # Dernier essai : on ne se fie qu'à une lecture faite PENDANT cet essai.
+                seuil = debut_essai if essai == len(retries) - 1 else now - AUDIT_LECTURE_PARTAGEE_S
+                if action in cacheable_actions and lue_recemment >= seuil:
                     continue  # lue à l'instant par un autre appelant : le cache dit tout
                 try:
                     chosen = None

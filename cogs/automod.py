@@ -6920,7 +6920,9 @@ class AutoMod(commands.Cog, name="Automod"):
         if protection == "Anti-nuke":
             qui = f"<@{auteur_id}>" if auteur_id else "auteur inconnu"
             self.noter_rapport_raid(guild, f"{titre} — {qui} : {action} ({motif})", compte=auteur_id, echec=echec)
-            return e
+            if not echec:
+                return e
+            # Sanction ratée : le staff doit agir tout de suite, la carte part sans attendre le rapport.
         try:
             await self.log_action(guild, e)
         except Exception:

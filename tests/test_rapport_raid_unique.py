@@ -58,3 +58,21 @@ def test_les_autres_protections_gardent_leur_carte():
         guild, titre="Vanity modifié", auteur=5, protection="Vanity", regle="r", motif="m", action="a",
     ))
     cog.log_action.assert_awaited_once()
+
+
+def test_une_sanction_ratee_part_tout_de_suite():
+    """Revue de sécurité : un ban refusé demande une action du staff, sans attendre le rapport."""
+    cog = automod_mod.AutoMod.__new__(automod_mod.AutoMod)
+    cog.log_action = AsyncMock()
+    guild = SimpleNamespace(id=2, name="Serveur")
+
+    async def scenario():
+        await cog._journal_securite(
+            guild, titre="Anti-nuke déclenché", auteur=BOT_A, protection="Anti-nuke",
+            regle="r", motif="m", action="Auteur aucune action possible", echec=True,
+        )
+        assert cog.log_action.await_count == 1
+        for tache in list(cog.__dict__.get("_taches_purge", ())):
+            tache.cancel()
+
+    asyncio.run(scenario())

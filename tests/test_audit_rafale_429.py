@@ -58,10 +58,11 @@ def test_un_429_ne_bloque_pas_la_file_des_ecouteurs():
             for cible in range(100, 141)
         ))
 
-    # Ancien code : 41 × 5 essais en file, plus d'une minute.
-    resultats = asyncio.run(asyncio.wait_for(scenario(), timeout=5))
+    # Ancien code : 41 × 5 essais en file, plus d'une minute. Désormais une
+    # seule lecture par fenêtre de blocage, que tous les appelants attendent.
+    resultats = asyncio.run(asyncio.wait_for(scenario(), timeout=12))
     assert resultats == [None] * 41
-    assert len(appels) <= 3
+    assert len(appels) <= 6
 
 
 def test_auteurs_introuvables_ne_font_pas_la_queue():
@@ -88,7 +89,9 @@ def test_auteurs_introuvables_ne_font_pas_la_queue():
 
     resultats = asyncio.run(asyncio.wait_for(scenario(), timeout=6))
     assert resultats == [None] * 41
-    assert len(appels) <= 15  # lectures partagées, pas 41 × 5
+    # Au plus une lecture finale par appelant (revue de sécurité : le dernier
+    # essai relit toujours), sans attente sous verrou : pas 41 × 5 en file.
+    assert len(appels) <= 41 + 10
 
 
 def test_une_lecture_sert_a_toute_la_rafale():
@@ -114,3 +117,32 @@ def test_une_lecture_sert_a_toute_la_rafale():
     resultats = asyncio.run(asyncio.wait_for(scenario(), timeout=5))
     assert all(getattr(r, "id", None) == RAIDER for r in resultats)
     assert len(appels) <= 2
+
+
+def test_apres_un_429_l_auteur_est_retrouve_pas_abandonne():
+    """Revue de sécurité : rendre None pendant un 429 = aucun auteur = aucune sanction."""
+    appels = []
+
+    def audit_logs(**_k):
+        appels.append(time.monotonic())
+        premier = len(appels) == 1
+
+        async def gen():
+            if premier:
+                raise discord.HTTPException(SimpleNamespace(status=429, reason="Too Many Requests"), "rate limited")
+            for e in [_entree(c) for c in range(100, 141)]:
+                yield e
+
+        return gen()
+
+    automod, guild = _resolver(audit_logs)
+
+    async def scenario():
+        return await asyncio.gather(*(
+            automod.get_audit_actor(guild, discord.AuditLogAction.channel_delete, cible)
+            for cible in range(100, 141)
+        ))
+
+    resultats = asyncio.run(asyncio.wait_for(scenario(), timeout=6))
+    assert all(getattr(r, "id", None) == RAIDER for r in resultats)
+    assert len(appels) <= 3
