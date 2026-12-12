@@ -104,6 +104,7 @@ Chaque module peut être **ACTIF** ou **INACTIF** depuis `/setup`. Un module ina
 - **Sanction :** l'auteur est banni ou perd ses rôles, sauf s'il est whitelisté, propriétaire du serveur ou propriétaire global.
 - **Réparation :**
   - ce qui a été supprimé est recréé à partir des instantanés (filet de sécurité).
+  - chaque salon revient dans sa catégorie d'origine, y compris quand la catégorie a été supprimée avant lui.
 - **Rapport :**
   - **un seul « Rapport de raid »**, envoyé quand le calme revient (20 s sans nouvelle étape, au plus 180 s après le début) ;
   - il contient les comptes en cause, la chronologie avec l'heure de chaque étape et le résultat de chaque sanction ;
@@ -317,7 +318,6 @@ Un changement est accepté quand **toutes** ces conditions sont remplies :
 | Cause exacte du retard de l'anti-nuke lors du raid du 12/12/2026 | Cause plausible corrigée (file d'audit bloquée par les erreurs 429), non prouvée |
 | Logs AutoMod, tickets, jeux et économie | Pas encore revus pour la lisibilité |
 | MP au propriétaire pendant un raid | Encore un MP par bot sanctionné, à regrouper si besoin |
-| Salons de logs recréés après un nuke : les remettre dans leur catégorie d'origine | En attente |
 | Kicks en masse : pas encore surveillés par l'anti-nuke | À décider |
 | Bannière et republication des autres types de panels | En attente |
 

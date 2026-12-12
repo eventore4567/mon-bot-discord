@@ -1320,13 +1320,44 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         role_map: dict[int, discord.Role],
         channel_snapshots: dict[int, dict[str, Any]],
     ) -> None:
+        # 12/12/2026 : « tiki brr n'a pas remis les salons dans leur catégorie ».
+        # Supprimer une catégorie sort ses salons à la racine ; supprimés ensuite,
+        # leur instantané dit « aucune catégorie » et ils revenaient à la racine.
+        # La catégorie, elle, a noté ses enfants (child_ids) : c'est la référence.
+        parents = {
+            int(enfant): int(ancien_parent)
+            for ancien_parent, instantane in channel_snapshots.items()
+            if instantane.get("kind") == "category"
+            for enfant in instantane.get("child_ids") or []
+        }
         for old_id, snapshot in sorted(
             channel_snapshots.items(), key=lambda item: int(item[1].get("position") or 0)
         ):
             channel = channel_map.get(old_id)
             if channel is None:
                 continue
+            if not snapshot.get("category_id") and old_id in parents:
+                snapshot = dict(snapshot, category_id=parents[old_id])
             await self._restore_channel_state(guild, snapshot, channel_map, role_map)
+        # Enfants jamais supprimés, seulement sortis de leur catégorie par sa suppression.
+        for enfant_id, parent_id in parents.items():
+            if enfant_id in channel_snapshots:
+                continue
+            enfant = channel_map.get(enfant_id) or guild.get_channel(enfant_id)
+            categorie = channel_map.get(parent_id) or guild.get_channel(parent_id)
+            if (
+                enfant is None
+                or not isinstance(categorie, discord.CategoryChannel)
+                or getattr(enfant, "category_id", None) is not None
+            ):
+                continue
+            try:
+                await enfant.edit(
+                    category=categorie,
+                    reason="SentriX anti-nuke V55 : salon remis dans sa catégorie restaurée",
+                )
+            except (discord.Forbidden, discord.HTTPException):
+                logger.warning("Anti-nuke V55 : salon %s non remis dans sa catégorie.", enfant_id)
 
     async def _send_summary(
         self,
