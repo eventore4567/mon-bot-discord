@@ -170,6 +170,25 @@ _BUDGET_PERMS = 900
 _MAX_PERMS_PAR_CIBLE = 60
 
 
+_TYPES_SALON = {
+    "text": "textuel", "voice": "vocal", "news": "d'annonces", "stage_voice": "de conférence",
+    "forum": "forum", "media": "média",
+}
+
+
+def _salon_lisible(salon) -> str:
+    """« vocal <#id> dans **Catégorie** » : ce qu'il faut pour retrouver le salon d'un coup d'œil.
+
+    12/12/2026 : « les salons ne sont pas bien @ » — le log ne donnait que le nom
+    brut, sans lien, sans type, sans catégorie.
+    """
+    type_ = _TYPES_SALON.get(getattr(getattr(salon, "type", None), "name", ""), "")
+    categorie = getattr(getattr(salon, "category", None), "name", None)
+    return " ".join(p for p in (
+        type_, f"<#{salon.id}>", f"dans **{categorie}**" if categorie else "",
+    ) if p)
+
+
 def _est_categorie(salon) -> bool:
     """Le type déclaré, pas un isinstance.
 
@@ -1466,6 +1485,9 @@ class Logs(commands.Cog, name="Logs"):
             fields = [("Membre", _user_ref(after.id), True)]
             if actor:
                 fields.append(("Modérateur", _user_ref(actor.id), True))
+            raison = getattr(audit, "reason", None)
+            if raison:
+                fields.append(("Raison", str(raison)[:500], False))
             fin = _active_timeout(after)
             if fin:
                 duree = _timeout_duration_label(fin)
@@ -1670,6 +1692,8 @@ class Logs(commands.Cog, name="Logs"):
         # 05/11/2026 : « <#id> » était lu comme un membre par le rendu large, et le
         # log sortait « Le salon Un salon a été créé ». Le nom, comme à la suppression.
         fields = [(nom, f"`{channel.name}`", True), ("Type", str(channel.type), True)]
+        if not est_categorie:
+            fields.append(("Emplacement", _salon_lisible(channel), False))
         if actor:
             fields.append(("Responsable", _user_ref(actor.id), True))
         panel = self._embed("Catégorie créée" if est_categorie else "Salon créé", fields=fields)
@@ -1715,6 +1739,9 @@ class Logs(commands.Cog, name="Logs"):
         )
         est_categorie = _est_categorie(channel)
         fields = [("Catégorie" if est_categorie else "Salon", f"`{channel.name}`", True)]
+        if not est_categorie:
+            # Le lien mènerait à « #salon-supprimé » : le type et la catégorie seuls.
+            fields.append(("Emplacement", _salon_lisible(channel).replace(f"<#{channel.id}>", f"**{channel.name}**"), False))
         if actor:
             fields.append(("Responsable", _user_ref(actor.id), True))
         panel = self._embed(
@@ -1824,6 +1851,8 @@ class Logs(commands.Cog, name="Logs"):
 
         if len(fields) == 1:
             return
+        # Ajouté après les tests « rien n'a changé », qui comptent les champs.
+        avec_emplacement = [] if est_categorie else [("Emplacement", _salon_lisible(after), False)]
         if len(fields) > 2 or not change_perms:
             actor, audit = await self._audit_actor(
                 after.guild, discord.AuditLogAction.channel_update, after.id
@@ -1856,6 +1885,7 @@ class Logs(commands.Cog, name="Logs"):
             _user_ref(actor.id) if actor else "Introuvable dans le journal d'audit",
             True,
         ))
+        fields[1:1] = avec_emplacement
         panel = self._embed(
             "Catégorie modifiée" if est_categorie else "Salon modifié", fields=fields
         )

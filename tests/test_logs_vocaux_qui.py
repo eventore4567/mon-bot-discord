@@ -145,3 +145,18 @@ def test_entree_dont_la_cible_leve_ne_casse_pas_le_log():
     guild = SimpleNamespace(id=6, audit_logs=audit_logs)
     par = asyncio.run(voice_logs_v2._auteur_vocal(guild, discord.AuditLogAction.member_disconnect, MEMBRE))
     assert par.id == MODO
+
+
+def test_salon_cree_lien_type_et_categorie():
+    """« Les salons ne sont pas bien @ » : nom brut, sans lien, sans type ni catégorie."""
+    from cogs import logs as logs_mod
+
+    salon = SimpleNamespace(id=SALON_A, name="vocal", type=discord.ChannelType.voice,
+                            category=SimpleNamespace(name="Serveur"))
+    emplacement = logs_mod._salon_lisible(salon)
+    assert emplacement == f"vocal <#{SALON_A}> dans **Serveur**"
+    texte = _rendu("Salon créé", (
+        ("Salon", "`vocal`", True), ("Type", "voice", True), ("Emplacement", emplacement, False),
+        ("Responsable", f"<@{MODO}>", True),
+    ), "channel_create")
+    assert f"Le salon vocal <#{SALON_A}> dans **Serveur** a été créé par <@{MODO}>" in texte

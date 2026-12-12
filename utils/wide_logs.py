@@ -697,12 +697,17 @@ def narrative_body(
         # Une catégorie passe par le même événement. L'annoncer comme « Le salon »
         # envoyait chercher un salon qui n'existe pas.
         categorie = "catégorie" in (embed.title or "").casefold()
-        lines.append(
-            f"{'La catégorie' if categorie else 'Le salon'} **{entity}** a été "
-            + (verb + "e" if categorie and verb.endswith("é") else verb)
-            + (f" par {actor}" if actor else "")
-            + "."
-        )
+        emplacement = _field_value_exact(embed, "Emplacement")
+        if emplacement and not categorie:
+            # 12/12/2026 : « Le salon vocal #lien dans **Catégorie** » plutôt qu'un nom brut.
+            lines.append(f"Le salon {emplacement} a été {verb}" + (f" par {actor}" if actor else "") + ".")
+        else:
+            lines.append(
+                f"{'La catégorie' if categorie else 'Le salon'} **{entity}** a été "
+                + (verb + "e" if categorie and verb.endswith("é") else verb)
+                + (f" par {actor}" if actor else "")
+                + "."
+            )
         if event_type == "channel_update":
             # Mêmes raisons que role_update : compact_fields() écarte les valeurs
             # courtes, donc « Salon modifié » ne disait jamais CE QUI avait changé.
