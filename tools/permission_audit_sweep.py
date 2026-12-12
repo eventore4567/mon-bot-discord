@@ -400,6 +400,17 @@ async def audit(
 
     bot = await harness.boot()
     guild = await harness.setup_world(bot)
+    # Les modules obligatoires n'ont pas d'état « désactivé » supporté. Vérifier
+    # leur protection séparément, puis continuer à tester leurs permissions.
+    for module in sorted(core.ALWAYS_ON_MODULES):
+        try:
+            await core.set_module_enabled(bot, harness.GID, module, False)
+        except core.ModuleAlwaysOn:
+            pass
+        else:
+            raise AssertionError(f"Le module obligatoire {module} a pu être désactivé")
+        if not await core.module_enabled(bot, harness.GID, module):
+            raise AssertionError(f"Le module obligatoire {module} n'est pas actif")
     # Le scenario module-on inclut la configuration metier obligatoire.
     # Sans salon, /suggestions submit refuse legitiment tous les membres.
     from services import suggestions as suggestion_service
@@ -433,7 +444,7 @@ async def audit(
             from cogs.permission_setup_hardening_v65 import CATEGORY_REQUIRED_PERMISSION
             required_permission = access_matrix.permission_label(CATEGORY_REQUIRED_PERMISSION.get(tier.split(":", 1)[1], "manage_guild"))
         states = [("module-on", None)]
-        if module:
+        if module and module not in core.ALWAYS_ON_MODULES:
             states.append(("module-off", None))
         if bot_perms:
             states.append(("bot-sans-" + bot_perms[0], bot_perms[0]))
