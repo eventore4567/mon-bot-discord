@@ -660,6 +660,11 @@ NUKE_PUNISH_COOLDOWN_SECONDS = 20.0
 #: Pings d'un bot ou d'un webhook : 5 messages avec mention en 5 s = raid (07/12/2026).
 RAFALE_PINGS = 5
 RAFALE_PINGS_S = 5.0
+#: 12/12/2026 : une carte par sanction et par restauration noyait le salon de
+#: logs pendant un raid. Un seul rapport, envoyé quand le calme est revenu.
+RAPPORT_RAID_CALME_S = 20.0
+RAPPORT_RAID_MAX_S = 180.0
+RAPPORT_RAID_LIGNES = 15
 #: Une fois l'une de ces issues atteinte, un incident n'escalade plus message par message.
 SANCTIONS_D_INCIDENT = frozenset({"mute", "mute_failed", "derank"})
 
@@ -6912,11 +6917,61 @@ class AutoMod(commands.Cog, name="Automod"):
         }
         e = embeds.log_entry(titre, config.COLOR_ERROR, cible=auteur if hasattr(auteur, "id") else None,
                              cible_label="Membre", extra=champs)
+        if protection == "Anti-nuke":
+            qui = f"<@{auteur_id}>" if auteur_id else "auteur inconnu"
+            self.noter_rapport_raid(guild, f"{titre} — {qui} : {action} ({motif})", compte=auteur_id, echec=echec)
+            return e
         try:
             await self.log_action(guild, e)
         except Exception:
             logger.exception("Journal de sécurité impossible guild=%s", guild.id)
         return e
+
+    def noter_rapport_raid(self, guild: discord.Guild, ligne: str, *, compte: int | None = None,
+                           echec: bool = False) -> None:
+        """Ajoute une étape au rapport de raid du serveur ; le premier appel programme l'envoi."""
+        rapports = self.__dict__.setdefault("_rapports_raid", {})
+        rapport = rapports.get(guild.id)
+        if rapport is None:
+            rapport = rapports[guild.id] = {
+                "debut": int(time.time()), "debut_mono": time.monotonic(),
+                "lignes": [], "comptes": [], "echec": False,
+            }
+            tache = asyncio.create_task(self._envoyer_rapport_raid(guild))
+            self.__dict__.setdefault("_taches_purge", set()).add(tache)
+            tache.add_done_callback(self._taches_purge.discard)
+        rapport["lignes"].append(f"<t:{int(time.time())}:T> {ligne}")
+        rapport["dernier"] = time.monotonic()
+        rapport["echec"] = rapport["echec"] or echec
+        if compte and int(compte) not in rapport["comptes"]:
+            rapport["comptes"].append(int(compte))
+
+    async def _envoyer_rapport_raid(self, guild: discord.Guild) -> None:
+        rapports = self.__dict__["_rapports_raid"]
+        while True:
+            rapport = rapports[guild.id]
+            attente = min(rapport["dernier"] + RAPPORT_RAID_CALME_S,
+                          rapport["debut_mono"] + RAPPORT_RAID_MAX_S) - time.monotonic()
+            if attente <= 0:
+                break
+            await asyncio.sleep(attente)
+        rapport = rapports.pop(guild.id)
+        lignes = rapport["lignes"]
+        if len(lignes) > RAPPORT_RAID_LIGNES:
+            lignes = lignes[:RAPPORT_RAID_LIGNES - 1] + [f"… et {len(lignes) - RAPPORT_RAID_LIGNES + 1} autres étapes"]
+        e = embeds.log_entry("Rapport de raid", config.COLOR_ERROR, extra={
+            "Statut": "Échec — au moins une action n'a pas pu être appliquée" if rapport["echec"] else "Action réussie",
+            "Compte": ", ".join(f"<@{i}> · `{i}`" for i in rapport["comptes"])
+                      or "Auteur introuvable dans le journal d'audit",
+            "Protection": "Anti-nuke",
+            "Date": f"<t:{rapport['debut']}:F> → <t:{int(time.time())}:T>",
+            "Action": f"Rapport de raid : {len(rapport['comptes'])} auteur(s), {len(rapport['lignes'])} étape(s)",
+            "Déroulé": "\n".join(lignes)[:1000],
+        })
+        try:
+            await self.log_action(guild, e)
+        except Exception:
+            logger.exception("Rapport de raid impossible guild=%s", guild.id)
 
     async def _journal_arrivee(self, member: discord.Member, *, titre: str, protection: str, regle: str,
                                motif: str, action: str, erreur: str = "", extra: dict | None = None) -> None:
