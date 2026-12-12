@@ -690,7 +690,9 @@ def narrative_body(
         )
     elif event_type in {"channel_create", "channel_delete", "channel_update"}:
         verb = {"channel_create": "créé", "channel_delete": "supprimé", "channel_update": "modifié"}[event_type]
-        entity = identity_name or channel or "Un salon"
+        # 12/12/2026 : sans identité dans l'en-tête, « Le salon **Un salon** a été créé ».
+        nom_brut = _field_value_exact(embed, "Salon", "Catégorie").strip("`")
+        entity = identity_name or channel or nom_brut or "Un salon"
         actor = _first_user_ref(moderator) or moderator
         # Une catégorie passe par le même événement. L'annoncer comme « Le salon »
         # envoyait chercher un salon qui n'existe pas.
@@ -836,9 +838,29 @@ def narrative_body(
     elif event_type == "voice_join":
         lines.append(f"{member or 'Un membre'} a rejoint {channel or 'un salon vocal'}.")
     elif event_type == "voice_leave":
-        lines.append(f"{member or 'Un membre'} a quitté {channel or 'un salon vocal'}" + (f", après **{duration}**" if duration else "") + ".")
+        par = _first_user_ref(_field_value_exact(embed, "Déconnecté par"))
+        lines.append(
+            f"{member or 'Un membre'} " + (f"a été déconnecté de {channel or 'un salon vocal'} par {par}" if par
+                                           else f"a quitté {channel or 'un salon vocal'}")
+            + (f", après **{duration}**" if duration else "") + "."
+        )
     elif event_type == "voice_move":
-        lines.append(_strip_identity_prelude(_clean_lines(embed.description), identity_name, identity_id) or f"{member or 'Un membre'} a été déplacé en vocal.")
+        # 12/12/2026 : « a été déplacé en vocal » même quand le membre changeait
+        # de salon lui-même, et jamais par qui.
+        avant, apres = _first_channel_ref(before), _first_channel_ref(after)
+        par = _first_user_ref(_field_value_exact(embed, "Déplacé par"))
+        trajet = f"de {avant or 'un salon'} à {apres or 'un autre salon'}"
+        lines.append(
+            f"{member or 'Un membre'} a été déplacé {trajet} par {par}." if par
+            else f"{member or 'Un membre'} est passé {trajet}."
+        )
+    elif event_type == "voice_state":
+        par = _first_user_ref(_field_value_exact(embed, "Par"))
+        changement = _field_value_exact(embed, "Changement") or "a changé d'état vocal"
+        lines.append(
+            f"{member or 'Un membre'} : {changement} dans {channel or 'un salon vocal'}"
+            + (f" par {par}" if par else "") + "."
+        )
     elif event_type in _PHRASES_TICKET:
         # Les quatorze événements de ticket passent ici. Avant, seuls
         # ticket_open et ticket_close avaient leur branche ; les douze autres
@@ -1148,6 +1170,9 @@ def narrative_body(
                 continue
             body = block.split("\n", 1)[1] if block.startswith("**") and "\n" in block else block
             if body.strip() and body.strip() in existing:
+                continue
+            # « > #salon » cité alors que la phrase le nomme déjà (déplacement vocal).
+            if body.strip().startswith("> ") and body.strip()[2:].strip() in existing:
                 continue
             # « **Nom :** valeur » sur une ligne : la valeur déjà narrée ne sort pas deux fois.
             if block.startswith("**") and ":** " in block:

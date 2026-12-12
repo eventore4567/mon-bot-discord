@@ -1,0 +1,102 @@
+"""Logs vocaux et salons créés lisibles (12/12/2026).
+
+« Ça montre pas qui a move ou qui a mute, il manque des infos importantes. »
+Le déplacement disait « a été déplacé en vocal » même quand le membre changeait
+de salon lui-même, jamais par qui ; un mute imposé par un modérateur n'était
+pas journalisé ; un salon créé sortait « Le salon **Un salon** a été créé ».
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
+
+import discord  # noqa: E402
+
+from cogs import voice_logs_v2  # noqa: E402
+from cogs.logs import Logs  # noqa: E402
+from utils import wide_logs  # noqa: E402
+
+MEMBRE, MODO = 1580931108109819936, 1580732372926730385
+SALON_A, SALON_B = 1554271560326578236, 1554271560326578237
+
+
+def _rendu(titre, champs, type_):
+    logs = Logs.__new__(Logs)
+    return wide_logs.narrative_body(logs._embed(titre, fields=champs), log_type=type_)
+
+
+def test_deplacement_par_un_modo_le_nomme():
+    texte = _rendu("Activité vocale — Déplacement", (
+        ("Membre", f"<@{MEMBRE}>", False), ("Avant", f"<#{SALON_A}>", False),
+        ("Après", f"<#{SALON_B}>", False), ("Déplacé par", f"<@{MODO}>", False),
+    ), "voice_move")
+    assert f"a été déplacé de <#{SALON_A}> à <#{SALON_B}> par <@{MODO}>" in texte
+    assert "**Avant**" not in texte
+
+
+def test_changer_de_salon_soi_meme_n_est_pas_un_deplacement():
+    texte = _rendu("Activité vocale — Déplacement", (
+        ("Membre", f"<@{MEMBRE}>", False), ("Avant", f"<#{SALON_A}>", False), ("Après", f"<#{SALON_B}>", False),
+    ), "voice_move")
+    assert f"est passé de <#{SALON_A}> à <#{SALON_B}>" in texte
+    assert "déplacé" not in texte
+
+
+def test_mute_et_salon_cree_lisibles():
+    mute = _rendu("Activité vocale — Micro/casque", (
+        ("Membre", f"<@{MEMBRE}>", False), ("Salon", f"<#{SALON_A}>", False),
+        ("Changement", "rendu muet", False), ("Par", f"<@{MODO}>", False),
+    ), "voice_state")
+    assert f"rendu muet dans <#{SALON_A}> par <@{MODO}>" in mute
+    cree = _rendu("Salon créé", (("Salon", "`général`", True), ("Type", "text", True)), "channel_create")
+    assert "**général**" in cree
+
+
+def test_auteur_vocal_lu_dans_le_journal_d_audit():
+    entree = SimpleNamespace(
+        created_at=discord.utils.utcnow() - timedelta(seconds=2), user=SimpleNamespace(id=MODO),
+        target=None, extra=SimpleNamespace(channel=SimpleNamespace(id=SALON_B)),
+    )
+
+    def audit_logs(**_k):
+        async def gen():
+            yield entree
+        return gen()
+
+    guild = SimpleNamespace(audit_logs=audit_logs)
+    par = asyncio.run(voice_logs_v2._auteur_vocal(guild, discord.AuditLogAction.member_move, MEMBRE, salon_id=SALON_B))
+    assert par.id == MODO
+    # Autre salon de destination : ce n'est pas ce déplacement-là.
+    assert asyncio.run(voice_logs_v2._auteur_vocal(guild, discord.AuditLogAction.member_move, MEMBRE, salon_id=SALON_A)) is None
+
+
+def test_un_mute_impose_par_un_modo_est_journalise():
+    logs = SimpleNamespace(_send=AsyncMock(), _embed=Logs.__new__(Logs)._embed)
+    salon = SimpleNamespace(id=SALON_A, mention=f"<#{SALON_A}>")
+    bot = SimpleNamespace(
+        get_cog=lambda nom: logs if nom == "Logs" else None, guilds=[], extra_events={},
+        add_listener=lambda f, nom: setattr(bot, nom, f), remove_listener=lambda *a: None,
+        user=SimpleNamespace(id=1),
+    )
+    voice_logs_v2.install(bot)
+    membre = SimpleNamespace(
+        id=MEMBRE, mention=f"<@{MEMBRE}>",
+        guild=SimpleNamespace(id=9, audit_logs=lambda **_k: _vide()),
+    )
+    avant = SimpleNamespace(channel=salon, mute=False, deaf=False)
+    apres = SimpleNamespace(channel=salon, mute=True, deaf=False)
+    asyncio.run(bot.on_voice_state_update(membre, avant, apres))
+    logs._send.assert_awaited_once()
+    assert logs._send.await_args.args[1] == "voice_state"
+
+
+def _vide():
+    async def gen():
+        return
+        yield  # pragma: no cover
+    return gen()

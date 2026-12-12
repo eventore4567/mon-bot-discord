@@ -3,7 +3,8 @@
 Remplace uniquement le listener vocal du cog Logs :
 - connexion -> membre + salon ;
 - déconnexion -> membre + salon quitté + durée connue ;
-- déplacement -> membre + avant/après ;
+- déplacement -> membre + avant/après + modérateur qui l'a déplacé ;
+- mute/sourdine imposés par un modérateur -> membre + salon + qui ;
 - les changements micro/casque/caméra sans changement de salon ne polluent plus log_voice.
 """
 from __future__ import annotations
@@ -29,6 +30,32 @@ def _format_duration(seconds: float) -> str:
     if minutes:
         return f"{minutes} min {secs} s"
     return f"{secs} s"
+
+
+async def _auteur_vocal(guild, action, membre_id: int, *, salon_id: int | None = None):
+    """Le modérateur qui a déplacé, déconnecté ou rendu muet le membre, s'il y en a un.
+
+    12/12/2026 : « ça montre pas qui a move ou qui a mute ». Discord ne note au
+    journal d'audit que les actions faites par un AUTRE compte : sans entrée
+    récente, le membre a agi lui-même.
+    """
+    try:
+        async for entree in guild.audit_logs(limit=3, action=action):
+            if (discord.utils.utcnow() - entree.created_at).total_seconds() > 10:
+                break
+            auteur = getattr(entree, "user", None)
+            if auteur is None or auteur.id == membre_id:
+                continue
+            cible = getattr(entree, "target", None)
+            if cible is not None and getattr(cible, "id", None) not in (None, membre_id):
+                continue
+            salon = getattr(getattr(entree, "extra", None), "channel", None)
+            if salon_id is not None and salon is not None and getattr(salon, "id", None) != salon_id:
+                continue
+            return auteur
+    except (discord.HTTPException, AttributeError):
+        return None
+    return None
 
 
 def _seed_existing_sessions(bot: commands.Bot, sessions: dict[tuple[int, int], datetime | None]) -> None:
@@ -78,8 +105,10 @@ def install(bot: commands.Bot) -> bool:
         before: discord.VoiceState,
         after: discord.VoiceState,
     ) -> None:
-        # Mute/deaf/stream/caméra ne sont pas des déplacements vocaux.
+        # Micro/casque coupés PAR LE MEMBRE, stream, caméra : pas journalisés.
+        # Un mute ou une sourdine imposés par un modérateur, si.
         if before.channel == after.channel:
+            await _mute_serveur(member, before, after)
             return
         # Les reconnexions de SentriX lui-même (musique persistante, coupures
         # 1006 de Discord) postaient une paire départ/arrivée dans les logs du
@@ -111,6 +140,9 @@ def install(bot: commands.Bot) -> bool:
                 fields_list.append(
                     ("Durée", _format_duration((now - started_at).total_seconds()), False)
                 )
+            par = await _auteur_vocal(member.guild, discord.AuditLogAction.member_disconnect, member.id)
+            if par is not None:
+                fields_list.append(("Déconnecté par", par.mention, False))
             title = "Activité vocale — Déconnexion"
             fields = tuple(fields_list)
             event_type = "voice_leave"
@@ -119,10 +151,14 @@ def install(bot: commands.Bot) -> bool:
             # Si SentriX a démarré pendant la session, garde l'état "durée inconnue".
             sessions.setdefault(key_id, None)
             title = "Activité vocale — Déplacement"
+            par = await _auteur_vocal(
+                member.guild, discord.AuditLogAction.member_move, member.id, salon_id=after_channel.id,
+            )
             fields = (
                 ("Membre", member.mention, False),
                 ("Avant", before_channel.mention, False),
                 ("Après", after_channel.mention, False),
+                *((("Déplacé par", par.mention, False),) if par is not None else ()),
             )
             event_type = "voice_move"
         else:
@@ -149,6 +185,30 @@ def install(bot: commands.Bot) -> bool:
             event_type,
             panel,
             event_key=event_key,
+        )
+
+    async def _mute_serveur(member, before, after) -> None:
+        changements = []
+        if bool(before.mute) != bool(after.mute):
+            changements.append("rendu muet" if after.mute else "n'est plus muet")
+        if bool(before.deaf) != bool(after.deaf):
+            changements.append("mis en sourdine" if after.deaf else "n'est plus en sourdine")
+        if not changements or after.channel is None:
+            return
+        par = await _auteur_vocal(member.guild, discord.AuditLogAction.member_update, member.id)
+        fields = (
+            ("Membre", member.mention, False),
+            ("Salon", after.channel.mention, False),
+            ("Changement", " et ".join(changements), False),
+            *((("Par", par.mention, False),) if par is not None else ()),
+        )
+        event_type = "voice_state"  # type précis, jamais l'alias de catégorie « log_voice »
+        await logs_cog._send(
+            member.guild, event_type, logs_cog._embed("Activité vocale — Micro/casque", fields=fields),
+            event_key=log_service.make_event_key(
+                member.guild.id, "voice_state", target_id=member.id,
+                discriminator=f"{int(bool(after.mute))}{int(bool(after.deaf))}:{int(time.time() // 2)}",
+            ),
         )
 
     bot.add_listener(on_ready, "on_ready")
