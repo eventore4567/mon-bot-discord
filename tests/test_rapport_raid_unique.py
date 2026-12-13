@@ -48,8 +48,29 @@ def test_un_raid_a_deux_bots_donne_un_seul_rapport(monkeypatch):
     champs = {f.name: f.value for f in cog.log_action.await_args.args[1].fields}
     texte = " ".join(champs.values())
     assert str(BOT_A) in champs["Compte"] and str(BOT_B) in champs["Compte"]
-    assert texte.count("Auteur banni du serveur") == 2
-    assert "41 salon(s)" in texte and "300 salon(s) du raid" in texte
+    # 14/12/2026 : le déroulé étape par étape n'apparaît plus quand tout a réussi
+    # (« trop de trucs ») ; la carte donne le bilan additionné des deux restaurations.
+    assert "Déroulé" not in champs
+    assert "2 raideur(s) banni(s)" in texte
+    assert "82 salon(s) recréé(s)" in texte and "600 salon(s) du raid supprimé(s)" in texte
+
+
+def test_un_raid_rate_garde_le_deroule(monkeypatch):
+    """Un échec doit rester compréhensible : le déroulé reste affiché."""
+    monkeypatch.setattr(automod_mod, "RAPPORT_RAID_CALME_S", 0.1)
+    cog = automod_mod.AutoMod.__new__(automod_mod.AutoMod)
+    cog.bot = SimpleNamespace(get_cog=lambda _nom: None)
+    cog.log_action = AsyncMock()
+    guild = SimpleNamespace(id=4, name="Serveur")
+
+    async def scenario():
+        cog.noter_rapport_raid(guild, "Restauration terminée : 2 échec(s)", compte=BOT_A, echec=True,
+                               bilan={"channels_restored": 3, "failed": 2})
+        await asyncio.sleep(0.4)
+
+    asyncio.run(scenario())
+    champs = {f.name: f.value for f in cog.log_action.await_args.args[1].fields}
+    assert "2 échec(s)" in champs["Déroulé"] and "2 échec(s)" in champs["Action"]
 
 
 def test_les_autres_protections_gardent_leur_carte():

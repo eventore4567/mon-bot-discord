@@ -1403,7 +1403,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 f"Restauration terminée ({reason}) : {result['channels_restored']} salon(s) et "
                 f"{result['roles_restored']} rôle(s) recréés, {result['channels_deleted']} salon(s) du raid "
                 f"retirés, {result['failed']} échec(s)",
-                compte=int(actor_id), echec=bool(result["failed"]),
+                compte=int(actor_id), echec=bool(result["failed"]), bilan=result,
             )
             return
         try:
