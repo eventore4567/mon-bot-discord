@@ -1833,3 +1833,54 @@ def test_salons_du_raid_supprimes_en_parallele():
     resultat = asyncio.run(r._rollback_once(guild, RAIDER, {}, {}, {}, depuis=0))
     assert resultat["channels_deleted"] == 20
     assert 1 < pic[0] <= 8
+
+
+# ---------------------------------------------------------------- test réel, 13/12/2026 16:23 UTC
+# Deux détections (créations puis suppressions) arrivées pendant la même rafale : la
+# seconde attendait le verrou pendant la restauration de la première (48 s), puis,
+# le délai de 20 s passé, relançait sanction, restauration et carte d'incident.
+
+
+def test_detection_en_file_pendant_la_restauration_ne_relance_rien(monkeypatch):
+    import cogs.automod as automod_mod
+    import cogs.security_v2_runtime as sv2
+
+    monkeypatch.setattr(automod_mod, "NUKE_PUNISH_COOLDOWN_SECONDS", 0.0)  # restauration > délai
+    guild = _guild()
+    present = {"oui": True}
+    raider = _bot_admin(guild)
+    guild.get_member = Mock(side_effect=lambda _i: raider if present["oui"] else None)
+    cog = _cog()
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+
+    async def bannir(*_a):
+        await asyncio.sleep(0.01)  # la seconde détection arrive pendant la sanction
+        cog.__dict__.setdefault("_nukers_bannis", {})[(guild.id, RAIDER)] = __import__("time").monotonic()
+        present["oui"] = False
+        return True
+
+    cog._sanctionner_nuker = AsyncMock(side_effect=bannir)
+    cog._deranker_inviteur = AsyncMock()
+    cog._neutraliser_webhooks = AsyncMock()
+    cog._purger_messages_raideur = AsyncMock()
+    cog._restaurer_identite_serveur = AsyncMock()
+    cog.nuke_tracker = SimpleNamespace(reinitialiser=lambda _c: None)
+
+    async def restaurer(*_a, **_k):
+        await asyncio.sleep(0.05)
+
+    restaurateur = SimpleNamespace(restore_burst=AsyncMock(side_effect=restaurer))
+    cog.bot.get_cog = lambda nom: restaurateur if nom == "AntiNukeEmergencyV55" else None
+    journal = AsyncMock()
+    monkeypatch.setattr(sv2, "_write_incident", journal)
+
+    async def deux_detections():
+        await asyncio.gather(
+            cog.punish_nuker(guild, RAIDER, "Création de salons en rafale"),
+            cog.punish_nuker(guild, RAIDER, "Suppression massive de salons"),
+        )
+
+    asyncio.run(deux_detections())
+    assert cog._sanctionner_nuker.await_count == 1
+    assert restaurateur.restore_burst.await_count == 1
+    assert journal.await_count == 1

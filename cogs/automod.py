@@ -7362,6 +7362,12 @@ class AutoMod(commands.Cog, name="Automod"):
                 maintenant = time.monotonic()
                 if maintenant - derniers.get(cle, -1e9) < NUKE_PUNISH_COOLDOWN_SECONDS:
                     return None
+                # 13/12/2026 : une détection en file pendant la restauration (48 s) passait
+                # le délai de 20 s et relançait sanction, restauration et carte. Revérifié ici.
+                if guild.get_member(actor_id) is None and maintenant - self.__dict__.get(
+                    "_nukers_bannis", {}
+                ).get(cle_banni, -1e9) < 600:
+                    return None
                 derniers[cle] = maintenant
                 sanction_tentee = True
 
