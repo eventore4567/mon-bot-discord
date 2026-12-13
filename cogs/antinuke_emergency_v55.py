@@ -1509,15 +1509,19 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         return bilan
 
     async def _appliquer_ecrasements(
-        self, guild: discord.Guild, ecrasements: dict[tuple[int, int], dict[str, tuple]]
+        self, guild: discord.Guild, ecrasements: dict[tuple[int, int], dict[str, tuple]],
+        channel_map: dict[int, discord.abc.GuildChannel] | None = None,
+        role_map: dict[int, discord.Role] | None = None,
     ) -> dict[str, int]:
         """Remet les permissions de salon relues dans l'audit log, en dernier :
         rien ne repasse derrière avec un état intermédiaire."""
         bilan = {"channels_reverted": 0, "failed": 0}
         raison = "SentriX anti-nuke V55 : permissions du salon d'avant le raid"
         for (salon_id, visee_id), plan in ecrasements.items():
-            salon = guild.get_channel(salon_id)
-            visee = guild.get_role(visee_id) or guild.get_member(visee_id)
+            # Salon ouvert par le raideur PUIS supprimé : son instantané de suppression porte
+            # les permissions du raid ; on corrige aussi le salon recréé (revue de sécurité, 13/12/2026).
+            salon = guild.get_channel(salon_id) or (channel_map or {}).get(salon_id)
+            visee = guild.get_role(visee_id) or (role_map or {}).get(visee_id) or guild.get_member(visee_id)
             if salon is None or visee is None or not plan:
                 continue
             premier = min(t for t, _v in plan.values())
@@ -1642,14 +1646,17 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     total[field] += int(current.get(field, 0))
 
             await self._reconcile_restored_channels(guild, channel_map, role_map, channel_snapshots)
-            for champ, valeur in (await self._appliquer_ecrasements(guild, ecrasements)).items():
-                total[champ] += valeur
 
             filet = await self._restaurer_depuis_empreinte(
                 guild, channel_map, role_map, channel_snapshots
             )
             for champ, valeur in filet.items():
                 total[champ] = total.get(champ, 0) + valeur
+            # Après le filet, dont la réconciliation réapplique les instantanés de suppression.
+            for champ, valeur in (await self._appliquer_ecrasements(
+                guild, ecrasements, channel_map, role_map
+            )).items():
+                total[champ] += valeur
 
             cutoff = depuis if depuis is not None else int(time.time()) - DAMAGE_WINDOW_SECONDS
             try:
