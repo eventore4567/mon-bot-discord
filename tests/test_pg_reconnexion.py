@@ -94,6 +94,71 @@ def test_une_transaction_perdue_n_est_jamais_validee_a_moitie():
         assert neuve.requetes == [], "rien ne doit être écrit après la coupure"
 
         await conn.rollback()
-        assert conn._tx_perdue is None
+        assert asyncio.current_task() not in conn._tx_perdues
 
     asyncio.run(scenario())
+
+
+def test_deux_coupures_gardent_chaque_transaction_perdue():
+    """Codex PR 770 (1) : la seconde coupure écrasait le marqueur de la première tâche."""
+    import sqlite3
+
+    async def scenario():
+        conn = PgConnection(main=_Main(ferme=True), pool=None, schema="public")
+        neuves = [_Main(ferme=True), _Main()]
+
+        async def rouvrir():
+            return neuves.pop(0)
+
+        conn._rouvrir = rouvrir
+        a_reprendre = asyncio.Event()
+        resultat = {}
+
+        async def tache_a():
+            conn._tx, conn._tx_proprio = object(), asyncio.current_task()
+            await a_reprendre.wait()
+            try:
+                await conn.commit()
+                resultat["a"] = "validé"
+            except sqlite3.OperationalError:
+                resultat["a"] = "refusé"
+
+        a = asyncio.create_task(tache_a())
+        await asyncio.sleep(0)
+        async with conn._lock:
+            await conn._rouvrir_si_fermee()  # coupure 1 : la transaction de A est perdue
+        conn._tx, conn._tx_proprio = object(), asyncio.current_task()
+        async with conn._lock:
+            await conn._rouvrir_si_fermee()  # coupure 2 : celle de cette tâche aussi
+        a_reprendre.set()
+        await a
+        return resultat["a"]
+
+    assert asyncio.run(scenario()) == "refusé"
+
+
+def test_commit_reverifie_sous_le_verrou():
+    """Codex PR 770 (2) : une lecture en file avant le commit constate la coupure."""
+    import sqlite3
+
+    async def scenario():
+        conn = PgConnection(main=_Main(ferme=True), pool=None, schema="public")
+
+        async def rouvrir():
+            return _Main()
+
+        conn._rouvrir = rouvrir
+        conn._tx = object()
+        await conn._lock.acquire()  # une lecture tient le verrou
+        commit = asyncio.create_task(conn.commit())
+        conn._tx_proprio = commit   # la tâche du commit possède la transaction
+        await asyncio.sleep(0)      # le commit passe le premier contrôle et attend le verrou
+        await conn._rouvrir_si_fermee()  # la lecture constate la coupure
+        conn._lock.release()
+        try:
+            await commit
+            return "validé"
+        except sqlite3.OperationalError:
+            return "refusé"
+
+    assert asyncio.run(scenario()) == "refusé"
