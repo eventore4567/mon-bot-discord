@@ -251,8 +251,10 @@ class PgConnection:
 
     row_factory = None  # compatibilité : Database pose aiosqlite.Row, ignoré ici
 
-    def __init__(self, main, pool, schema: str):
+    def __init__(self, main, pool, schema: str, *, rouvrir=None):
         self._main = main
+        # Rouvre la connexion principale (même URL, même search_path).
+        self._rouvrir = rouvrir
         self._pool = pool
         self.schema = schema
         self._lock = asyncio.Lock()
@@ -291,7 +293,7 @@ class PgConnection:
         pool = await asyncpg.create_pool(
             url, min_size=min(4, max(1, pool_size)), max_size=max(1, pool_size), server_settings=settings
         )
-        self = cls(main, pool, schema)
+        self = cls(main, pool, schema, rouvrir=lambda: asyncpg.connect(url, server_settings=settings))
         await main.execute(
             """
             CREATE OR REPLACE VIEW sqlite_master AS
@@ -443,6 +445,7 @@ class PgConnection:
             return await self._ecrire_sur_le_pool(translated, params)
         if translated.kind in ("dml", "other") and self._tx is None:
             async with self._lock:
+                await self._rouvrir_si_fermee()
                 if self._tx is None:
                     return await self._run(self._main, translated, params)
         cursor = await self.execute(sql, params)
@@ -508,9 +511,29 @@ class PgConnection:
             await asyncio.sleep(0.02)
             attente += 0.02
         try:
+            await self._rouvrir_si_fermee()
             yield
         finally:
             self._lock.release()
+
+    async def _rouvrir_si_fermee(self) -> None:
+        """À appeler sous ``self._lock`` : rouvre la connexion principale si elle est morte.
+
+        13/12/2026 : coupée côté Postgres ou réseau, elle restait fermée pour
+        toujours ; chaque écriture échouait « connection is closed » (production,
+        depuis 11:41 au moins). Le pool, lui, se reconnecte seul.
+        """
+        if self._rouvrir is None or not self._main.is_closed():
+            return
+        if self._tx is not None:
+            # La transaction vivait sur la connexion morte : Postgres l'a déjà annulée.
+            logger.error("Postgres : connexion principale coupée, transaction en cours perdue.")
+            self._tx = None
+            self._tx_proprio = None
+        self._main = await self._rouvrir()
+        # Les requêtes préparées appartenaient à l'ancienne connexion.
+        self._statements.clear()
+        logger.warning("Postgres : connexion principale rouverte.")
 
     async def _begin(self) -> None:
         self._tx_proprio = asyncio.current_task()
@@ -597,6 +620,7 @@ class PgConnection:
         if self._tx is None:
             return await self._pool.fetch(sql, *args)
         async with self._lock:
+            await self._rouvrir_si_fermee()
             return await self._main.fetch(sql, *args)
 
     async def _pragma(self, sql: str) -> PgCursor:
