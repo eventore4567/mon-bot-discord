@@ -78,3 +78,17 @@ async def test_salon_deja_recree_par_le_filet_n_est_pas_compte_deux_fois():
         etats_initiaux={}, noms_audit={},
     )
     assert bilan["channels_restored"] == 0
+
+
+@pytest.mark.asyncio
+async def test_permissions_reglees_apres_l_empreinte_sont_gardees():
+    # Salon rendu privé après la dernière capture, puis supprimé tel quel (Codex, PR 771).
+    prive = [{"id": 1, "type": "role", "allow": 0, "deny": 1024}]
+    supprime = dict(PENDANT, name="général", category_id=None, overwrites=prive)
+    cog = _cog([_ligne(2, "channel_delete", supprime)])
+    instantanes = {SALON: {**{k: v for k, v in AVANT.items() if k != "_t"}, "overwrites": []}}
+    await cog._rollback_once(
+        SimpleNamespace(id=10), RAIDER, {}, {}, instantanes, depuis=0, etats_initiaux={}, noms_audit={}
+    )
+    assert instantanes[SALON]["overwrites"] == prive
+    assert instantanes[SALON]["category_id"] == CATEGORIE

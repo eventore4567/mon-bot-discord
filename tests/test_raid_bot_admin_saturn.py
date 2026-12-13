@@ -1884,3 +1884,5 @@ def test_detection_en_file_pendant_la_restauration_ne_relance_rien(monkeypatch):
     assert cog._sanctionner_nuker.await_count == 1
     assert restaurateur.restore_burst.await_count == 1
     assert journal.await_count == 1
+    # Webhooks pas marqués neutralisés : la détection en file retente leur nettoyage.
+    assert cog._neutraliser_webhooks.await_count == 2

@@ -1176,8 +1176,13 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             if row["action_type"] == "channel_delete":
                 old_id = int(row["target_id"] or payload.get("id") or 0)
                 if old_id:
-                    # L'empreinte posée par le filet, d'avant le raid, n'est pas écrasée.
-                    channel_snapshots.setdefault(old_id, payload)
+                    # De l'empreinte posée par le filet, on garde ce que le raideur change
+                    # avant de supprimer (nom, place) ; le reste, dont les permissions
+                    # réglées depuis la dernière capture, vient de la suppression (Codex, PR 771).
+                    connu = channel_snapshots.get(old_id) or {}
+                    channel_snapshots[old_id] = {
+                        **payload, **{k: connu[k] for k in ("name", "category_id", "position") if k in connu}
+                    }
 
         # L'état d'AVANT le raid gagne pour chaque salon/rôle modifié, même si
         # ses modifications arrivent en plusieurs passes (Codex, PR 754) : sinon
