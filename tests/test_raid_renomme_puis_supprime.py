@@ -92,3 +92,21 @@ async def test_permissions_reglees_apres_l_empreinte_sont_gardees():
     )
     assert instantanes[SALON]["overwrites"] == prive
     assert instantanes[SALON]["category_id"] == CATEGORIE
+
+
+@pytest.mark.asyncio
+async def test_salon_ouvert_par_le_raideur_puis_supprime_redevient_prive():
+    # Revue de sécurité (13/12/2026) : l'instantané de suppression porte les permissions
+    # ouvertes par le raideur ; celles lues dans l'audit log doivent corriger le salon recréé.
+    import discord
+
+    role = SimpleNamespace(id=9)
+    recree = SimpleNamespace(id=901, set_permissions=AsyncMock())
+    guild = SimpleNamespace(get_channel=lambda _i: None, get_role=lambda i: role if i == 9 else None,
+                            get_member=lambda _i: None)
+    plan = {(SALON, 9): {"allow": (1, discord.Permissions.none()),
+                         "deny": (1, discord.Permissions(view_channel=True))}}
+    cog = AntiNukeEmergencyV55.__new__(AntiNukeEmergencyV55)
+    bilan = await cog._appliquer_ecrasements(guild, plan, {SALON: recree}, {})
+    assert bilan["channels_reverted"] == 1
+    assert recree.set_permissions.await_args.kwargs["overwrite"].view_channel is False

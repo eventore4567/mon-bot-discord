@@ -23,6 +23,8 @@ BOT_A, BOT_B = 1580931108109819936, 1580732372926730385
 def test_un_raid_a_deux_bots_donne_un_seul_rapport(monkeypatch):
     monkeypatch.setattr(automod_mod, "RAPPORT_RAID_CALME_S", 0.2)
     cog = automod_mod.AutoMod.__new__(automod_mod.AutoMod)
+    # Le rapport attend la fin d'une restauration en cours (13/12/2026) : aucune ici.
+    cog.bot = SimpleNamespace(get_cog=lambda _nom: None)
     cog.log_action = AsyncMock()
     guild = SimpleNamespace(id=1, name="Serveur", get_member=lambda _i: None)
     restaurateur = AntiNukeEmergencyV55.__new__(AntiNukeEmergencyV55)
@@ -52,6 +54,8 @@ def test_un_raid_a_deux_bots_donne_un_seul_rapport(monkeypatch):
 
 def test_les_autres_protections_gardent_leur_carte():
     cog = automod_mod.AutoMod.__new__(automod_mod.AutoMod)
+    # Le rapport attend la fin d'une restauration en cours (13/12/2026) : aucune ici.
+    cog.bot = SimpleNamespace(get_cog=lambda _nom: None)
     cog.log_action = AsyncMock()
     guild = SimpleNamespace(id=1, name="Serveur")
     asyncio.run(cog._journal_securite(
@@ -63,6 +67,8 @@ def test_les_autres_protections_gardent_leur_carte():
 def test_une_sanction_ratee_part_tout_de_suite():
     """Revue de sécurité : un ban refusé demande une action du staff, sans attendre le rapport."""
     cog = automod_mod.AutoMod.__new__(automod_mod.AutoMod)
+    # Le rapport attend la fin d'une restauration en cours (13/12/2026) : aucune ici.
+    cog.bot = SimpleNamespace(get_cog=lambda _nom: None)
     cog.log_action = AsyncMock()
     guild = SimpleNamespace(id=2, name="Serveur")
 
@@ -82,6 +88,8 @@ def test_un_long_raid_garde_les_dernieres_issues(monkeypatch):
     """Codex PR 766 : au-delà de 1 000 caractères, la fin du déroulé (sanctions, restauration) disparaissait."""
     monkeypatch.setattr(automod_mod, "RAPPORT_RAID_CALME_S", 0.1)
     cog = automod_mod.AutoMod.__new__(automod_mod.AutoMod)
+    # Le rapport attend la fin d'une restauration en cours (13/12/2026) : aucune ici.
+    cog.bot = SimpleNamespace(get_cog=lambda _nom: None)
     cog.log_action = AsyncMock()
     guild = SimpleNamespace(id=3, name="Serveur")
 
