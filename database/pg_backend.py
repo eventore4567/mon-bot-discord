@@ -25,6 +25,7 @@ reste le défaut.
 from __future__ import annotations
 
 import asyncio
+import weakref
 import contextlib
 import decimal
 import logging
@@ -251,13 +252,19 @@ class PgConnection:
 
     row_factory = None  # compatibilité : Database pose aiosqlite.Row, ignoré ici
 
-    def __init__(self, main, pool, schema: str):
+    def __init__(self, main, pool, schema: str, *, rouvrir=None):
         self._main = main
+        # Rouvre la connexion principale (même URL, même search_path).
+        self._rouvrir = rouvrir
         self._pool = pool
         self.schema = schema
         self._lock = asyncio.Lock()
         self._tx = None
         self._tx_proprio = None  # tâche qui a ouvert self._tx
+        # Tâches dont la transaction est morte avec la connexion principale : leurs
+        # écritures suivantes échouent jusqu'à leur rollback (jamais à moitié validées).
+        # Un marqueur PAR tâche (Codex, PR 770) : une seconde coupure écrasait le premier.
+        self._tx_perdues: weakref.WeakSet = weakref.WeakSet()
         self._tables: dict[str, TableInfo] = {}
         self._param_types: dict[str, list[str]] = {}
         self._statements: dict[str, Any] = {}
@@ -291,7 +298,7 @@ class PgConnection:
         pool = await asyncpg.create_pool(
             url, min_size=min(4, max(1, pool_size)), max_size=max(1, pool_size), server_settings=settings
         )
-        self = cls(main, pool, schema)
+        self = cls(main, pool, schema, rouvrir=lambda: asyncpg.connect(url, server_settings=settings))
         await main.execute(
             """
             CREATE OR REPLACE VIEW sqlite_master AS
@@ -429,6 +436,7 @@ class PgConnection:
         aller-retour au lieu de trois (BEGIN, instruction, COMMIT). Mesuré : sous
         une rafale de spam, c'était la différence entre 0,3 s et 4 s de réaction.
         """
+        self._refuser_si_tx_perdue()  # sinon la suite partirait en autocommit sur le pool
         params = tuple(parameters or ())
         translated = pg_dialect.translate(sql, self._catalog)
         if translated.kind == "dml" and self._pool is not None and (
@@ -443,6 +451,8 @@ class PgConnection:
             return await self._ecrire_sur_le_pool(translated, params)
         if translated.kind in ("dml", "other") and self._tx is None:
             async with self._lock:
+                await self._rouvrir_si_fermee()
+                self._refuser_si_tx_perdue()
                 if self._tx is None:
                     return await self._run(self._main, translated, params)
         cursor = await self.execute(sql, params)
@@ -508,9 +518,41 @@ class PgConnection:
             await asyncio.sleep(0.02)
             attente += 0.02
         try:
+            await self._rouvrir_si_fermee()
+            self._refuser_si_tx_perdue()
             yield
         finally:
             self._lock.release()
+
+    async def _rouvrir_si_fermee(self) -> None:
+        """À appeler sous ``self._lock`` : rouvre la connexion principale si elle est morte.
+
+        13/12/2026 : coupée côté Postgres ou réseau, elle restait fermée pour
+        toujours ; chaque écriture échouait « connection is closed » (production,
+        depuis 11:41 au moins). Le pool, lui, se reconnecte seul.
+        """
+        if self._rouvrir is None or not self._main.is_closed():
+            return
+        if self._tx is not None:
+            # La transaction vivait sur la connexion morte : Postgres l'a déjà annulée.
+            # Sa tâche est marquée : la suite de ses écritures (un achat : débiter
+            # après réserver) ne doit pas partir en autocommit, validée à moitié.
+            logger.error("Postgres : connexion principale coupée, transaction en cours perdue.")
+            if self._tx_proprio is not None:
+                self._tx_perdues.add(self._tx_proprio)
+            self._tx = None
+            self._tx_proprio = None
+        self._main = await self._rouvrir()
+        # Les requêtes préparées appartenaient à l'ancienne connexion.
+        self._statements.clear()
+        logger.warning("Postgres : connexion principale rouverte.")
+
+    def _refuser_si_tx_perdue(self) -> None:
+        tache = asyncio.current_task()
+        if tache is not None and tache in self._tx_perdues:
+            raise sqlite3.OperationalError(
+                "transaction perdue : connexion Postgres coupée, faites un rollback"
+            )
 
     async def _begin(self) -> None:
         self._tx_proprio = asyncio.current_task()
@@ -597,6 +639,7 @@ class PgConnection:
         if self._tx is None:
             return await self._pool.fetch(sql, *args)
         async with self._lock:
+            await self._rouvrir_si_fermee()
             return await self._main.fetch(sql, *args)
 
     async def _pragma(self, sql: str) -> PgCursor:
@@ -633,14 +676,22 @@ class PgConnection:
     # ------------------------------------------------------------ transactions
 
     async def commit(self) -> None:
+        self._refuser_si_tx_perdue()
         if self._tx is None or self._tx_etrangere():
             return
         async with self._lock:
+            # Re-vérifié sous le verrou (Codex, PR 770) : une lecture passée avant
+            # nous a pu constater la coupure et marquer notre transaction perdue.
+            self._refuser_si_tx_perdue()
             tx, self._tx = self._tx, None
             if tx is not None:
                 await tx.commit()
 
     async def rollback(self) -> None:
+        tache = asyncio.current_task()
+        if tache is not None and tache in self._tx_perdues:
+            self._tx_perdues.discard(tache)  # Postgres l'avait déjà annulée
+            return
         if self._tx is None or self._tx_etrangere():
             return
         async with self._lock:
