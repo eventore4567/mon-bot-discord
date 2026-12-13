@@ -1176,7 +1176,13 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             if row["action_type"] == "channel_delete":
                 old_id = int(row["target_id"] or payload.get("id") or 0)
                 if old_id:
-                    channel_snapshots[old_id] = payload
+                    # De l'empreinte posée par le filet, on garde ce que le raideur change
+                    # avant de supprimer (nom, place) ; le reste, dont les permissions
+                    # réglées depuis la dernière capture, vient de la suppression (Codex, PR 771).
+                    connu = channel_snapshots.get(old_id) or {}
+                    channel_snapshots[old_id] = {
+                        **payload, **{k: connu[k] for k in ("name", "category_id", "position") if k in connu}
+                    }
 
         # L'état d'AVANT le raid gagne pour chaque salon/rôle modifié, même si
         # ses modifications arrivent en plusieurs passes (Codex, PR 754) : sinon
@@ -1197,6 +1203,17 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 (row, etats_initiaux.get((row["action_type"], int(row["target_id"] or 0)), payload))
                 for row, payload in parsed
             ]
+
+        # 13/12/2026 (test Saturn) : renommé « me » puis supprimé, l'instantané de
+        # suppression porte l'état du raid ; la réconciliation finale le réappliquait
+        # et des salons « me » restaient à la racine. L'état d'avant le raid gagne.
+        for old_id in list(channel_snapshots):
+            avant = (etats_initiaux or {}).get(("channel_update", old_id))
+            nom = (noms_audit or {}).get(old_id)
+            if avant or nom:
+                channel_snapshots[old_id] = {
+                    **channel_snapshots[old_id], **(avant or {}), **({"name": nom} if nom else {})
+                }
 
         handled_ids: set[int] = set()
 
@@ -1267,9 +1284,13 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             )
         )
         for row, payload in channel_deletes:
-            restored = await self._restore_deleted_channel(guild, payload, channel_map, role_map)
+            old_id = int(row["target_id"] or payload.get("id") or 0)
+            deja_recree = old_id in channel_map  # par le filet : ne compte pas deux fois
+            restored = await self._restore_deleted_channel(
+                guild, channel_snapshots.get(old_id, payload), channel_map, role_map
+            )
             if restored is not None:
-                result["channels_restored"] += 1
+                result["channels_restored"] += 0 if deja_recree else 1
                 handled_ids.add(int(row["id"]))
             else:
                 result["failed"] += 1
@@ -1595,8 +1616,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             # 05/12/2026 (5e test) : un audit log en 429 privait les passes des
             # suppressions de salons ; seul le filet final les recréait, 2 min après
             # les permissions. L'empreinte ne dépend pas de l'audit log : salons d'abord.
-            # Sans doublon : chaque passe consulte channel_map avant de recréer, et la
-            # réconciliation finale réapplique l'instantané de suppression, plus récent.
+            # Sans doublon : chaque passe consulte channel_map avant de recréer. La
+            # réconciliation finale réapplique l'état d'avant le raid (empreinte, premier
+            # « avant » de modification), pas celui de la suppression (13/12/2026).
             # Salons seulement : un rôle recréé depuis l'empreinte masquerait son
             # instantané de suppression, que rien ne réappliquerait (Codex, PR 759).
             for champ, valeur in (await self._restaurer_depuis_empreinte(

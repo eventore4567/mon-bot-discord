@@ -7362,6 +7362,16 @@ class AutoMod(commands.Cog, name="Automod"):
                 maintenant = time.monotonic()
                 if maintenant - derniers.get(cle, -1e9) < NUKE_PUNISH_COOLDOWN_SECONDS:
                     return None
+                # 13/12/2026 : une détection en file pendant la restauration (48 s) passait
+                # le délai de 20 s et relançait sanction, restauration et carte. Revérifié ici.
+                if guild.get_member(actor_id) is None and maintenant - self.__dict__.get(
+                    "_nukers_bannis", {}
+                ).get(cle_banni, -1e9) < 600:
+                    # Nettoyage des webhooks raté au premier passage : retenté ici aussi (Codex, PR 771).
+                    if cle_banni not in self.__dict__.setdefault("_webhooks_neutralises", set()):
+                        derniers[cle] = maintenant
+                        await self._neutraliser_webhooks(guild, actor_id)
+                    return None
                 derniers[cle] = maintenant
                 sanction_tentee = True
 
