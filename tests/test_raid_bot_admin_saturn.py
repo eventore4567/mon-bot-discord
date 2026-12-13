@@ -1286,6 +1286,7 @@ def test_succes_ancien_efface_si_le_nouveau_nettoyage_echoue():
     guild = _guild()
     guild.webhooks = AsyncMock(side_effect=discord.HTTPException(SimpleNamespace(status=503, reason="x"), "x"))
     cog = _cog()
+    cog._RETENTES_WEBHOOKS_S = ()  # depuis le 13/12/2026 les refus sont retentés : sans attente ici
     cog._webhooks_neutralises = {(guild.id, RAIDER)}
     asyncio.run(cog._neutraliser_webhooks(guild, RAIDER))
     assert (guild.id, RAIDER) not in cog._webhooks_neutralises
@@ -1886,3 +1887,79 @@ def test_detection_en_file_pendant_la_restauration_ne_relance_rien(monkeypatch):
     assert journal.await_count == 1
     # Webhooks pas marqués neutralisés : la détection en file retente leur nettoyage.
     assert cog._neutraliser_webhooks.await_count == 2
+
+
+# ---------------------------------------------------------------- test réel, 13/12/2026 22:05 UTC
+# Saturn banni 3 s après le début du raid, mais 206 pings : la suppression de son
+# webhook a pris un 429 et n'a jamais été retentée. La restauration attendait aussi
+# webhooks et purge : 77 s entre le ban et les salons.
+
+
+def test_webhook_refuse_en_429_est_retente():
+    guild = _guild()
+    refus = discord.HTTPException(SimpleNamespace(status=429, reason="x"), "x")
+    webhook = SimpleNamespace(id=50, channel_id=7, user=SimpleNamespace(id=RAIDER),
+                              delete=AsyncMock(side_effect=[refus, None]))
+    guild.webhooks = AsyncMock(side_effect=[[webhook], [webhook]])
+    guild.get_channel = Mock(return_value=None)
+    cog = _cog()
+    cog._RETENTES_WEBHOOKS_S = (0.0,)
+    asyncio.run(cog._neutraliser_webhooks(guild, RAIDER))
+    assert webhook.delete.await_count == 2
+    assert (guild.id, RAIDER) in cog._webhooks_neutralises
+
+
+def test_la_restauration_n_attend_pas_le_nettoyage_des_webhooks():
+    import cogs.security_v2_runtime as sv2
+
+    guild = _guild()
+    guild.get_member = Mock(return_value=None)
+    cog = _cog()
+    cog.is_antinuke_exempt = AsyncMock(return_value=False)
+    cog._sanctionner_nuker = AsyncMock(return_value=True)
+    cog._restaurer_identite_serveur = AsyncMock()
+    cog._purger_messages_raideur = AsyncMock()
+    bloque = asyncio.Event()
+
+    async def webhooks_en_429(*_a):
+        await bloque.wait()
+
+    cog._neutraliser_webhooks = webhooks_en_429
+    restaurateur = SimpleNamespace(restore_burst=AsyncMock(), differer_restauration=Mock())
+    cog.bot.get_cog = lambda nom: restaurateur if nom == "AntiNukeEmergencyV55" else None
+    ancien, sv2._write_incident = sv2._write_incident, AsyncMock()
+
+    async def scenario():
+        await asyncio.wait_for(cog.punish_nuker(guild, RAIDER, "raid"), timeout=2)
+        bloque.set()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        sv2._write_incident = ancien
+    restaurateur.restore_burst.assert_awaited_once()
+
+
+def test_un_seul_rapport_tant_qu_une_restauration_tourne(monkeypatch):
+    import cogs.automod as automod_mod
+
+    monkeypatch.setattr(automod_mod, "RAPPORT_RAID_CALME_S", 0.01)
+    guild = _guild()
+    cog = _cog()
+    verrou = asyncio.Lock()
+    restaurateur = SimpleNamespace(_restore_locks={guild.id: verrou})
+    cog.bot.get_cog = lambda nom: restaurateur if nom == "AntiNukeEmergencyV55" else None
+    cog.log_action = AsyncMock()
+
+    async def scenario():
+        await verrou.acquire()  # restauration du premier bot en cours
+        cog.noter_rapport_raid(guild, "Restauration terminée (bot 1)", compte=1)
+        await asyncio.sleep(0.05)
+        cog.noter_rapport_raid(guild, "Restauration terminée (bot 2)", compte=2)
+        verrou.release()
+        await asyncio.sleep(1.2)
+
+    asyncio.run(scenario())
+    assert cog.log_action.await_count == 1
+    champs = {f.name: f.value for f in cog.log_action.await_args.args[1].fields}
+    assert "bot 1" in str(champs) and "bot 2" in str(champs)

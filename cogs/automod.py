@@ -4578,6 +4578,8 @@ class AutoMod(commands.Cog, name="Automod"):
         except discord.HTTPException:
             logger.warning("Anti-nuke : spam du webhook %s non purgé salon=%s.", webhook_id, getattr(salon, "id", None))
 
+    _RETENTES_WEBHOOKS_S = (1.0, 2.0, 4.0, 8.0, 15.0)
+
     async def _neutraliser_webhooks(self, guild: discord.Guild, actor_id: int) -> None:
         """Supprime les webhooks créés par le raideur et le spam qu'ils ont posté.
 
@@ -4585,22 +4587,29 @@ class AutoMod(commands.Cog, name="Automod"):
         """
         # Un succès d'une tentative précédente ne couvre pas les webhooks créés depuis (Codex, PR 759).
         self.__dict__.setdefault("_webhooks_neutralises", set()).discard((int(guild.id), int(actor_id)))
-        try:
-            webhooks = await guild.webhooks()
-        except discord.HTTPException:
-            logger.warning("Anti-nuke : webhooks illisibles guild=%s.", guild.id)
-            return
-        complet = True
         par_salon: dict[int, set[int]] = {}
-        for webhook in webhooks:
-            if getattr(getattr(webhook, "user", None), "id", None) != actor_id:
-                continue
+        # 13/12/2026 (test Saturn, 206 pings) : un seul refus 429 et les webhooks du raideur,
+        # banni en 3 s, ont pingué tout le raid. Retentés jusqu'à ce qu'ils soient tous partis.
+        for attente in (0.0, *self._RETENTES_WEBHOOKS_S):
+            await asyncio.sleep(attente)
+            complet = True
             try:
-                await webhook.delete(reason=f"SentriX anti-nuke : webhook du raideur {actor_id}")
-                par_salon.setdefault(webhook.channel_id, set()).add(webhook.id)
+                webhooks = await guild.webhooks()
             except discord.HTTPException:
+                logger.warning("Anti-nuke : webhooks illisibles guild=%s.", guild.id)
                 complet = False
-                logger.warning("Anti-nuke : webhook %s non supprimé guild=%s.", webhook.id, guild.id)
+                continue
+            for webhook in webhooks:
+                if getattr(getattr(webhook, "user", None), "id", None) != actor_id:
+                    continue
+                try:
+                    await webhook.delete(reason=f"SentriX anti-nuke : webhook du raideur {actor_id}")
+                    par_salon.setdefault(webhook.channel_id, set()).add(webhook.id)
+                except discord.HTTPException:
+                    complet = False
+                    logger.warning("Anti-nuke : webhook %s non supprimé guild=%s.", webhook.id, guild.id)
+            if complet:
+                break
         if complet:
             self.__dict__.setdefault("_webhooks_neutralises", set()).add((int(guild.id), int(actor_id)))
         for channel_id, ids in par_salon.items():
@@ -6954,6 +6963,12 @@ class AutoMod(commands.Cog, name="Automod"):
             rapport = rapports[guild.id]
             attente = min(rapport["dernier"] + RAPPORT_RAID_CALME_S,
                           rapport["debut_mono"] + RAPPORT_RAID_MAX_S) - time.monotonic()
+            # 13/12/2026 : deux bots de raid, deux restaurations à la suite, deux rapports.
+            verrou = getattr(self.bot.get_cog("AntiNukeEmergencyV55"), "_restore_locks", {}).get(guild.id)
+            if attente <= 0 and verrou is not None and verrou.locked() and (
+                time.monotonic() < rapport["debut_mono"] + RAPPORT_RAID_MAX_S
+            ):
+                attente = 1.0
             if attente <= 0:
                 break
             await asyncio.sleep(attente)
@@ -7382,8 +7397,14 @@ class AutoMod(commands.Cog, name="Automod"):
                     tache = asyncio.create_task(self._deranker_inviteur(guild, actor_id, reason))
                     self.__dict__.setdefault("_taches_purge", set()).add(tache)
                     tache.add_done_callback(self._taches_purge.discard)
-                await self._neutraliser_webhooks(guild, actor_id)
-                await self._purger_messages_raideur(guild, actor_id)
+                # En tâche de fond (13/12/2026) : 77 s entre le ban et la restauration des salons.
+                async def nettoyer():
+                    await self._neutraliser_webhooks(guild, actor_id)
+                    await self._purger_messages_raideur(guild, actor_id)
+
+                tache = asyncio.create_task(nettoyer())
+                self.__dict__.setdefault("_taches_purge", set()).add(tache)
+                tache.add_done_callback(self._taches_purge.discard)
                 # En tâche de fond : ce PATCH très limité bloquait la restauration des salons (6e test).
                 tache = asyncio.create_task(self._restaurer_identite_serveur(guild, actor_id))
                 self.__dict__.setdefault("_taches_purge", set()).add(tache)
