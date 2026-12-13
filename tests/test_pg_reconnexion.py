@@ -63,3 +63,37 @@ def test_une_connexion_vivante_n_est_pas_remplacee():
 
     assert conn._main is vivante
     assert autre.requetes == []
+
+
+def test_une_transaction_perdue_n_est_jamais_validee_a_moitie():
+    """Revue de sécurité : un achat coupé entre « réserver » et « débiter ».
+
+    Après la coupure, la suite de l'achat ne doit pas partir en autocommit : elle
+    échoue jusqu'au rollback, puis la tâche peut recommencer proprement.
+    """
+    import sqlite3
+
+    async def scenario():
+        morte, neuve = _Main(ferme=True), _Main()
+
+        async def rouvrir():
+            return neuve
+
+        conn = PgConnection(main=morte, pool=None, schema="public")
+        conn._rouvrir = rouvrir
+        conn._tx = object()
+        conn._tx_proprio = asyncio.current_task()  # la tâche de l'achat
+
+        refus = []
+        for appel in (lambda: conn.execute("UPDATE balances SET cash = cash - 10"), conn.commit):
+            try:
+                await appel()
+            except sqlite3.OperationalError as exc:
+                refus.append(str(exc))
+        assert len(refus) == 2 and all("transaction perdue" in r for r in refus)
+        assert neuve.requetes == [], "rien ne doit être écrit après la coupure"
+
+        await conn.rollback()
+        assert conn._tx_perdue is None
+
+    asyncio.run(scenario())

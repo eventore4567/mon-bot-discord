@@ -260,6 +260,9 @@ class PgConnection:
         self._lock = asyncio.Lock()
         self._tx = None
         self._tx_proprio = None  # tâche qui a ouvert self._tx
+        # Tâche dont la transaction est morte avec la connexion principale : ses
+        # écritures suivantes échouent jusqu'à son rollback (jamais à moitié validées).
+        self._tx_perdue = None
         self._tables: dict[str, TableInfo] = {}
         self._param_types: dict[str, list[str]] = {}
         self._statements: dict[str, Any] = {}
@@ -431,6 +434,7 @@ class PgConnection:
         aller-retour au lieu de trois (BEGIN, instruction, COMMIT). Mesuré : sous
         une rafale de spam, c'était la différence entre 0,3 s et 4 s de réaction.
         """
+        self._refuser_si_tx_perdue()  # sinon la suite partirait en autocommit sur le pool
         params = tuple(parameters or ())
         translated = pg_dialect.translate(sql, self._catalog)
         if translated.kind == "dml" and self._pool is not None and (
@@ -446,6 +450,7 @@ class PgConnection:
         if translated.kind in ("dml", "other") and self._tx is None:
             async with self._lock:
                 await self._rouvrir_si_fermee()
+                self._refuser_si_tx_perdue()
                 if self._tx is None:
                     return await self._run(self._main, translated, params)
         cursor = await self.execute(sql, params)
@@ -512,6 +517,7 @@ class PgConnection:
             attente += 0.02
         try:
             await self._rouvrir_si_fermee()
+            self._refuser_si_tx_perdue()
             yield
         finally:
             self._lock.release()
@@ -527,13 +533,28 @@ class PgConnection:
             return
         if self._tx is not None:
             # La transaction vivait sur la connexion morte : Postgres l'a déjà annulée.
+            # Sa tâche est marquée : la suite de ses écritures (un achat : débiter
+            # après réserver) ne doit pas partir en autocommit, validée à moitié.
             logger.error("Postgres : connexion principale coupée, transaction en cours perdue.")
+            self._tx_perdue = self._tx_proprio
             self._tx = None
             self._tx_proprio = None
         self._main = await self._rouvrir()
         # Les requêtes préparées appartenaient à l'ancienne connexion.
         self._statements.clear()
         logger.warning("Postgres : connexion principale rouverte.")
+
+    def _refuser_si_tx_perdue(self) -> None:
+        perdue = self._tx_perdue
+        if perdue is None:
+            return
+        if perdue.done():
+            self._tx_perdue = None
+            return
+        if perdue is asyncio.current_task():
+            raise sqlite3.OperationalError(
+                "transaction perdue : connexion Postgres coupée, faites un rollback"
+            )
 
     async def _begin(self) -> None:
         self._tx_proprio = asyncio.current_task()
@@ -657,6 +678,7 @@ class PgConnection:
     # ------------------------------------------------------------ transactions
 
     async def commit(self) -> None:
+        self._refuser_si_tx_perdue()
         if self._tx is None or self._tx_etrangere():
             return
         async with self._lock:
@@ -665,6 +687,9 @@ class PgConnection:
                 await tx.commit()
 
     async def rollback(self) -> None:
+        if self._tx_perdue is asyncio.current_task():
+            self._tx_perdue = None  # Postgres l'avait déjà annulée
+            return
         if self._tx is None or self._tx_etrangere():
             return
         async with self._lock:
