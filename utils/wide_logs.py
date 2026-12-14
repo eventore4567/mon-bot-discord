@@ -1914,8 +1914,10 @@ def fiche_body(
     phrase = _strip_identity_prelude(_clean_lines(embed.description), None, identity_id)
     phrase = re.sub(r"^\s*[—–-]\s*", "", phrase or "").strip()
     # Le préambule « **Pseudo** / ID : `…` » redit la ligne d'identité : on l'enlève.
+    # Un vrai ID Discord seulement : un compte comme « 17 » n'est pas une identité.
+    vrai_id = identity_id if identity_id and len(str(identity_id)) >= 15 else None
     restes = phrase.splitlines()
-    while restes and not re.sub(rf"\*\*[^*]*\*\*|ID\s*:|`?{identity_id or 'x'}`?", "", restes[0]).strip(" ·•"):
+    while vrai_id and restes and not re.sub(rf"\*\*[^*]*\*\*|ID\s*:|`?{vrai_id}`?", "", restes[0]).strip(" ·•"):
         restes.pop(0)
     phrase = "\n".join(restes).strip()
     if phrase and phrase not in "\n".join(lignes):
