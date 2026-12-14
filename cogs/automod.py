@@ -6671,6 +6671,11 @@ class AutoMod(commands.Cog, name="Automod"):
         ):
             return
 
+        # 14/12/2026 : réinviter un bot banni lève son ban côté Discord ; le bot de raid
+        # revenait et repassait à l'attaque. Banni par l'anti-nuke = rebanni à l'arrivée.
+        if member.bot and conf.get("antinuke") and await self._bot_rebanni(member):
+            return
+
         # 07/11/2026 : mode raid. Pendant un raid confirmé, chaque arrivant suspect
         # (bot non autorisé, compte récent, avatar par défaut) est expulsé aussitôt.
         #
@@ -7014,6 +7019,33 @@ class AutoMod(commands.Cog, name="Automod"):
             await self.log_action(guild, e)
         except Exception:
             logger.exception("Rapport de raid impossible guild=%s", guild.id)
+
+    async def _bot_rebanni(self, member: discord.Member) -> bool:
+        """Rebannit un bot que l'anti-nuke a déjà banni (journal d'audit, 45 jours), sauf bot autorisé."""
+        guild = member.guild
+        if self.bot.user is None or await self._bot_is_allowlisted(guild.id, member.id):
+            return False
+        try:
+            async for entree in guild.audit_logs(limit=100, action=discord.AuditLogAction.ban, user=self.bot.user):
+                if audit_entries.cible_id(entree) == member.id and str(entree.reason or "").startswith("AutoMod anti-nuke"):
+                    break
+            else:
+                return False
+        except discord.HTTPException:
+            logger.warning("Anti-nuke : bans précédents illisibles guild=%s bot=%s.", guild.id, member.id)
+            return False
+        erreur = ""
+        try:
+            await guild.ban(member, reason="AutoMod anti-nuke : bot de raid réinvité après son bannissement",
+                            delete_message_seconds=3600)
+        except discord.HTTPException as exc:
+            erreur = f"Discord a refusé le ban ({exc.status}) : rôle de SentriX trop bas ou permission manquante."
+        await self._journal_arrivee(
+            member, titre="Bot de raid rebanni", protection="Anti-nuke", regle="Bot déjà banni par l'anti-nuke",
+            motif="Réinviter un bot banni lève son ban : SentriX le rebannit (`/protection bot-allow` pour l'autoriser).",
+            action="Bot rebanni", erreur=erreur,
+        )
+        return True
 
     async def _journal_arrivee(self, member: discord.Member, *, titre: str, protection: str, regle: str,
                                motif: str, action: str, erreur: str = "", extra: dict | None = None) -> None:
