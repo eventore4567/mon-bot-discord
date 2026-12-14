@@ -18,10 +18,11 @@ from cogs import automod as automod_mod  # noqa: E402
 SATURN, SENTRIX = 1580931108109819936, 42
 
 
-def _cog(raison: str, autorise: bool = False):
+def _cog(raison: str, autorise: bool = False, exempte: bool = False):
     cog = automod_mod.AutoMod.__new__(automod_mod.AutoMod)
     cog.bot = SimpleNamespace(user=SimpleNamespace(id=SENTRIX))
     cog._bot_is_allowlisted = AsyncMock(return_value=autorise)
+    cog.is_antinuke_exempt = AsyncMock(return_value=exempte)
     cog._journal_arrivee = AsyncMock()
     vus = {}
 
@@ -50,3 +51,10 @@ def test_bot_banni_pour_autre_chose_ou_autorise_n_est_pas_rebanni():
     assert asyncio.run(cog._bot_rebanni(membre)) is False
     guild.ban.assert_not_awaited()
     guild2.ban.assert_not_awaited()
+
+
+def test_bot_remis_en_confiance_depuis_le_ban_n_est_pas_rebanni():
+    """Codex PR 774 : liste blanche anti-nuke ou membre de confiance /setup ajoutés après le ban."""
+    cog, guild, membre, _ = _cog("AutoMod anti-nuke : rafale", exempte=True)
+    assert asyncio.run(cog._bot_rebanni(membre)) is False
+    guild.ban.assert_not_awaited()

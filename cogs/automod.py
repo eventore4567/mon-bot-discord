@@ -7025,6 +7025,9 @@ class AutoMod(commands.Cog, name="Automod"):
         guild = member.guild
         if self.bot.user is None or await self._bot_is_allowlisted(guild.id, member.id):
             return False
+        # Confiance rendue depuis le ban (liste blanche anti-nuke, /setup) : elle prime (Codex, PR 774).
+        if await self.is_antinuke_exempt(guild, member):
+            return False
         try:
             async for entree in guild.audit_logs(limit=100, action=discord.AuditLogAction.ban, user=self.bot.user):
                 if audit_entries.cible_id(entree) == member.id and str(entree.reason or "").startswith("AutoMod anti-nuke"):
