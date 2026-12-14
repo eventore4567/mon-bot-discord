@@ -77,3 +77,18 @@ def test_arrivee_montre_les_roles_donnes(monkeypatch):
     guild.get_member = lambda _i: membre
     asyncio.run(cog.on_member_join(membre))
     assert ("Rôles donnés", "<@&20>", False) in vus["fields"]
+
+
+def test_contenu_qui_cite_le_membre_reste():
+    # Revue Codex : un message qui contient la mention de son auteur ne doit pas disparaître.
+    e = embeds.log_entry("Message supprimé", 0, extra={"Auteur": "<@4>", "Contenu": "<@4> salut"})
+    assert "salut" in _texte(wide_logs.WideLogView(e, "", log_type="message_delete", identity_id=4))
+
+
+def test_phrase_du_producteur_gardee_avec_des_champs():
+    # Revue Codex : la vérification met score et seuil seulement dans la description.
+    e = discord.Embed(title="Vérification", description="<@4> (`4`) — **12.00/20** • seuil **14/20** • **9 signaux**")
+    for nom, val in (("Décision", "Refusé"), ("Signal", "Compte récent"), ("Autre", "x")):
+        e.add_field(name=nom, value=val)
+    texte = _texte(wide_logs.WideLogView(e, "", log_type="verification", identity_id=4))
+    assert "12.00/20" in texte and "14/20" in texte

@@ -1881,9 +1881,13 @@ def fiche_body(
             continue
         if bas in _CHAMPS_BRUIT and not (bas == "statut" and ("échec" in valeur.casefold() or "echec" in valeur.casefold())):
             continue
-        # L'identité est déjà sur sa propre ligne, juste au-dessus.
+        # L'identité est déjà sur sa propre ligne : on ne saute qu'un champ qui ne dit rien
+        # d'autre (mention, ID, nom). Un contenu ou une raison qui cite le membre reste.
         if identity_id and str(identity_id) in valeur and len(valeur) < 120:
-            continue
+            reste = re.sub(rf"<@!?{identity_id}>|`?{identity_id}`?|\bID\s*:?", "", valeur)
+            reste = re.sub(r"\*\*[^*]*\*\*", "", reste).strip(" ·•\n")
+            if not reste:
+                continue
         if identity_display and bas == _normalise_field_name(identity_label):
             continue
         if bas in {"action", "sanction"} and valeur.casefold() in titre_bas:
@@ -1905,11 +1909,12 @@ def fiche_body(
             # ou à la suppression du salon (« logs : ID toujours affiché »).
             seule = re.fullmatch(r"<(?:@[!&]?|#)(\d{15,22})>", valeur)
             lignes.append(ligne(icone, f"**{nom} :** {traduire(valeur)}{_id_chip(int(seule.group(1))) if seule else ''}"))
-    # Rien d'autre qu'un titre : la phrase du producteur porte l'information.
-    if len(lignes) <= 2:
-        phrase = _strip_identity_prelude(_clean_lines(embed.description), None, identity_id)
-        if phrase:
-            lignes.append(traduire(couper_a_la_phrase(phrase, 1500)))
+    # La phrase du producteur : seule information s'il n'y a pas de champ, sinon elle
+    # porte parfois ce qu'aucun champ ne dit (score et seuil de la vérification…).
+    phrase = _strip_identity_prelude(_clean_lines(embed.description), None, identity_id)
+    phrase = re.sub(r"^\s*[—–-]\s*", "", phrase or "").strip()
+    if phrase and phrase not in "\n".join(lignes):
+        lignes.append(traduire(couper_a_la_phrase(phrase, 1500 if len(lignes) <= 2 else 400)))
     texte = "\n".join(lignes)
     if "rôles déplacés" in titre.casefold() or "roles moved" in titre.casefold():
         texte = _clean_role_positions(texte)
