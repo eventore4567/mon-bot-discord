@@ -6939,14 +6939,14 @@ class AutoMod(commands.Cog, name="Automod"):
         return e
 
     def noter_rapport_raid(self, guild: discord.Guild, ligne: str, *, compte: int | None = None,
-                           echec: bool = False) -> None:
+                           echec: bool = False, bilan: dict | None = None) -> None:
         """Ajoute une étape au rapport de raid du serveur ; le premier appel programme l'envoi."""
         rapports = self.__dict__.setdefault("_rapports_raid", {})
         rapport = rapports.get(guild.id)
         if rapport is None:
             rapport = rapports[guild.id] = {
                 "debut": int(time.time()), "debut_mono": time.monotonic(),
-                "lignes": [], "comptes": [], "echec": False,
+                "lignes": [], "comptes": [], "echec": False, "bilan": {},
             }
             tache = asyncio.create_task(self._envoyer_rapport_raid(guild))
             self.__dict__.setdefault("_taches_purge", set()).add(tache)
@@ -6956,6 +6956,8 @@ class AutoMod(commands.Cog, name="Automod"):
         rapport["echec"] = rapport["echec"] or echec
         if compte and int(compte) not in rapport["comptes"]:
             rapport["comptes"].append(int(compte))
+        for cle, valeur in (bilan or {}).items():
+            rapport["bilan"][cle] = rapport["bilan"].get(cle, 0) + int(valeur or 0)
 
     async def _envoyer_rapport_raid(self, guild: discord.Guild) -> None:
         rapports = self.__dict__["_rapports_raid"]
@@ -6989,14 +6991,24 @@ class AutoMod(commands.Cog, name="Automod"):
                 courant = f"{courant}\n{ligne}" if courant else ligne
         morceaux.append(courant)
         deroule = {("Déroulé" if i == 0 else f"Déroulé (suite {i})"): m for i, m in enumerate(morceaux)}
-        e = embeds.log_entry("Rapport de raid", config.COLOR_ERROR, extra={
+        # 14/12/2026 : « trop de trucs, on s'en fout ». Un raid réussi tient en une ligne ;
+        # le déroulé reste seulement quand il faut comprendre un échec (ou sans bilan chiffré).
+        b = rapport["bilan"]
+        # Libellé neutre : un compte peut avoir été expulsé, rendu muet ou dérangé plutôt que banni (Codex, PR 773).
+        resume = [f"{len(rapport['comptes'])} compte(s) {'détecté(s)' if rapport['echec'] else 'sanctionné(s)'}"]
+        for cle, texte in (("channels_restored", "salon(s) recréé(s)"), ("roles_restored", "rôle(s) recréé(s)"),
+                           ("channels_deleted", "salon(s) du raid supprimé(s)"),
+                           ("roles_deleted", "rôle(s) du raid supprimé(s)"), ("failed", "échec(s)")):
+            if b.get(cle):
+                resume.append(f"{b[cle]} {texte}")
+        e = embeds.log_entry("Raid bloqué", config.COLOR_ERROR, extra={
             "Statut": "Échec — au moins une action n'a pas pu être appliquée" if rapport["echec"] else "Action réussie",
             "Compte": ", ".join(f"<@{i}> · `{i}`" for i in rapport["comptes"])
                       or "Auteur introuvable dans le journal d'audit",
             "Protection": "Anti-nuke",
             "Date": f"<t:{rapport['debut']}:F> → <t:{int(time.time())}:T>",
-            "Action": f"Rapport de raid : {len(rapport['comptes'])} auteur(s), {len(rapport['lignes'])} étape(s)",
-            **deroule,
+            "Action": " · ".join(resume),
+            **(deroule if rapport["echec"] or not b else {}),
         })
         try:
             await self.log_action(guild, e)
