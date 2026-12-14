@@ -751,6 +751,7 @@ class Logs(commands.Cog, name="Logs"):
 
         # Les écritures du journal d'audit arrivent parfois après l'événement
         # Gateway. Dernière lecture décalée pour éviter les faux "inconnus".
+        douteux = False  # une entrée de ce membre dans ce salon, non rattachable à ce message
         for delay in (0.15, 0.45, 0.85, 1.35):
             if delay:
                 await asyncio.sleep(delay)
@@ -776,6 +777,7 @@ class Logs(commands.Cog, name="Logs"):
                     if extra_channel_id is None or int(extra_channel_id) != int(channel_id):
                         continue
                     entry_id = getattr(entry, "id", None)
+                    douteux = True
                     if entry_id is None:
                         continue
                     key = (int(guild.id), int(entry_id))
@@ -820,9 +822,9 @@ class Logs(commands.Cog, name="Logs"):
                     return entry.user, entry
             except (discord.Forbidden, discord.HTTPException):
                 return None, None
-        # Journal lu sans entrée correspondante : l'auteur a supprimé son message
-        # (False ≠ None : None veut dire « journal illisible », rien n'est sûr).
-        return None, False
+        # Journal lu sans AUCUNE entrée pour ce membre dans ce salon : l'auteur a supprimé
+        # son message. None = illisible ou entrée non rattachable (revue Codex, PR 777).
+        return None, (None if douteux else False)
 
     async def _bulk_delete_actor(self, guild: discord.Guild, channel_id: int, nombre: int):
         """Qui a supprimé un LOT de messages (27/11/2026).

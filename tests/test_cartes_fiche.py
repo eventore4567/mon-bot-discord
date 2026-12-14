@@ -144,3 +144,12 @@ def test_boutons_copier_l_id_presents_et_supprime_par_en_mention():
     assert "Copier l'ID de l'auteur" in libelles and "Copier l'ID du message" in libelles
     assert logs.Logs._delete_actor_text(None, auteur_id=5) == "<@5>"
     assert "ID" not in logs.Logs._delete_actor_text(SimpleNamespace(id=6, mention="<@6>", display_name="x"))
+
+
+def test_supprime_par_l_auteur_reste_sur_la_carte():
+    """Revue Codex (PR 777) : « Supprimé par <@auteur> » était effacé comme doublon d'identité."""
+    uid = 1355855757991481475
+    e = embeds.canonical_log_embed("Message supprimé", fields=[
+        ("Auteur", f"<@{uid}>", True), ("Supprimé par", f"<@{uid}>", True), ("Contenu", "W", False)])
+    texte = _texte(wide_logs.WideLogView(e, "", log_type="message_delete", identity_id=uid, identity_name="Co"))
+    assert f"**Supprimé par :** <@{uid}>" in texte

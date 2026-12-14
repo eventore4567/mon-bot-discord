@@ -196,3 +196,21 @@ async def test_journal_illisible_ne_designe_pas_l_auteur(monkeypatch):
     lisible = SimpleNamespace(id=12, me=SimpleNamespace(guild_permissions=SimpleNamespace(view_audit_log=True)), audit_logs=vide)
     acteur, audit = await cog._message_delete_actor(lisible, 222, 333)
     assert acteur is None and audit is False
+
+
+@pytest.mark.asyncio
+async def test_entree_regroupee_non_rattachable_reste_inconnue(monkeypatch):
+    """Revue Codex (PR 777) : une entrée regroupée (compteur 3, sans référence) d'un
+    modérateur pour ce membre dans ce salon ne prouve pas une auto-suppression."""
+    monkeypatch.setattr("cogs.logs.asyncio.sleep", AsyncMock())
+    entry = SimpleNamespace(
+        id=9003, user=SimpleNamespace(id=55), created_at=discord.utils.utcnow(),
+        target=SimpleNamespace(id=222),
+        extra=SimpleNamespace(count=3, channel=SimpleNamespace(id=333)),
+    )
+
+    async def audit_logs(**kwargs):
+        yield entry
+    guild = SimpleNamespace(id=13, me=SimpleNamespace(guild_permissions=SimpleNamespace(view_audit_log=True)), audit_logs=audit_logs)
+    acteur, audit = await Logs(SimpleNamespace(user=SimpleNamespace(id=111)))._message_delete_actor(guild, 222, 333)
+    assert acteur is None and audit is None

@@ -1887,7 +1887,8 @@ def fiche_body(
             continue
         # L'identité est déjà sur sa propre ligne : on ne saute qu'un champ qui ne dit rien
         # d'autre (mention, ID, nom). Un contenu ou une raison qui cite le membre reste.
-        if identity_id and str(identity_id) in valeur and len(valeur) < 120:
+        # « Supprimé par @auteur » dit qui a agi : ce n'est pas une répétition (revue Codex, PR 777).
+        if identity_id and str(identity_id) in valeur and len(valeur) < 120 and not bas.endswith(" par"):
             reste = re.sub(rf"<@!?{identity_id}>|`?{identity_id}`?|\bID\s*:?", "", valeur)
             reste = re.sub(r"\*\*[^*]*\*\*", "", reste).strip(" ·•\n")
             if not reste:
