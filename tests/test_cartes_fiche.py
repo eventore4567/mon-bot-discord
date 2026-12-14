@@ -153,3 +153,11 @@ def test_supprime_par_l_auteur_reste_sur_la_carte():
         ("Auteur", f"<@{uid}>", True), ("Supprimé par", f"<@{uid}>", True), ("Contenu", "W", False)])
     texte = _texte(wide_logs.WideLogView(e, "", log_type="message_delete", identity_id=uid, identity_name="Co"))
     assert f"**Supprimé par :** <@{uid}>" in texte
+
+
+def test_arrivee_sans_phrase_qui_redit_le_titre():
+    """14/12/2026 : « Toxic a rejoint le serveur. » répétait « Membre arrivé »."""
+    e = embeds.canonical_log_embed("Membre arrivé", fields=[("Membre", "<@111111111111111111>", True)],
+                                   description="**Toxic**\nID : `111111111111111111`\n\nToxic a rejoint le serveur.")
+    texte = _texte(wide_logs.WideLogView(e, "", log_type="member_join", identity_id=111111111111111111, identity_name="Toxic"))
+    assert "a rejoint le serveur" not in texte
