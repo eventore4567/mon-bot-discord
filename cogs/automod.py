@@ -7008,11 +7008,11 @@ class AutoMod(commands.Cog, name="Automod"):
                 resume.append(f"{b[cle]} {texte}")
         e = embeds.log_entry("Raid bloqué", config.COLOR_ERROR, extra={
             "Statut": "Échec — au moins une action n'a pas pu être appliquée" if rapport["echec"] else "Action réussie",
-            "Compte": ", ".join(f"<@{i}> · `{i}`" for i in rapport["comptes"])
-                      or "Auteur introuvable dans le journal d'audit",
+            "Raideurs": ", ".join(f"<@{i}> · `{i}`" for i in rapport["comptes"])
+                        or "Auteur introuvable dans le journal d'audit",
             "Protection": "Anti-nuke",
             "Date": f"<t:{rapport['debut']}:F> → <t:{int(time.time())}:T>",
-            "Action": " · ".join(resume),
+            "Bilan": " · ".join(resume),
             **(deroule if rapport["echec"] or not b else {}),
         })
         try:

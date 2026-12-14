@@ -5,6 +5,8 @@ du panneau, sans ajouter de bouton transcript ou supprimer les actions utiles.
 """
 from __future__ import annotations
 
+import re
+
 from unittest.mock import AsyncMock
 
 import discord
@@ -125,7 +127,8 @@ def test_other_message_and_moderation_logs_keep_their_original_render_path():
         # Les événements hors tickets gardent leur narrateur métier : un
         # message supprimé sans cache affiche son fallback au lieu de reprendre
         # la description de test, ce qui est le comportement attendu.
-        assert f"### {wide_logs._trace_title(event)}" in body
+        # 14/12/2026 (refonte des cartes en fiche) : le titre porte une icône avant son texte.
+        assert re.search(rf"^### .*{re.escape(wide_logs._trace_title(event))}", body, re.M)
         assert "Dossier du ticket" not in body
         assert "Horaires & durée" not in body
 

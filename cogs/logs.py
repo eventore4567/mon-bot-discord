@@ -584,6 +584,9 @@ def _stay_of(member) -> int | None:
     return int(joined.timestamp() * 1000) if joined is not None else None
 
 
+#: Délai avant de lire les rôles d'un arrivant (autorôles donnés juste après l'arrivée).
+ROLES_ARRIVEE_DELAI_S = 3.0
+
 class Logs(commands.Cog, name="Logs"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -1318,6 +1321,12 @@ class Logs(commands.Cog, name="Logs"):
                 memory = ""
             if memory:
                 fields.append(("Mémoire", memory, False))
+        # 14/12/2026 : « les rôles quand il arrive ». Les rôles automatiques (autorôle,
+        # vérification) sont donnés juste après l'arrivée : on les lit quelques secondes plus tard.
+        await asyncio.sleep(ROLES_ARRIVEE_DELAI_S)
+        present = member.guild.get_member(member.id) or member
+        roles = [r.mention for r in getattr(present, "roles", []) if r.id != member.guild.default_role.id]
+        fields.append(("Rôles donnés", ", ".join(roles)[:990] or "Aucun", False))
         panel = self._embed("Membre arrivé", identity=member, fields=fields)
         view = log_service.log_actions(ids=[("Copier l'ID du membre", member.id)])
         # Chaque séjour a sa propre date d'arrivée Discord : un même événement reçu

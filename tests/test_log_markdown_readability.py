@@ -45,7 +45,8 @@ def test_role_reorder_card_has_unbroken_labels_and_clean_positions():
         identity_name="17", identity_id=17,
     )
     text = texts(view)
-    assert "## Rôles déplacés" in text
+    # 14/12/2026 (refonte des cartes en fiche) : le titre porte une icône avant son texte.
+    assert "Rôles déplacés" in text.split("\n")[0]
     assert "Élément · 17" not in text
     assert "**Positions modifiées :**" in text
     assert "<@&123456789012345678> : 4 → 17" in text
@@ -63,8 +64,10 @@ def test_member_role_log_preserves_clickable_mentions_and_bold():
         identity_id=123456789012345678,
     )
     text = texts(view)
-    assert "## Rôle ajouté au membre" in text
-    assert "**Membre** · <@123456789012345678>" in text
+    # 14/12/2026 (refonte des cartes en fiche) : le titre porte une icône avant son texte.
+    assert "Rôle ajouté au membre" in text.split("\n")[0]
+    # 14/12/2026 (refonte en fiche) : libellé « Nom : » au lieu de « Nom · ».
+    assert "**Membre :** <@123456789012345678>" in text
     assert "`Membre`" not in text
 
 
@@ -78,8 +81,10 @@ def test_message_delete_content_is_not_rewritten_as_badges():
         identity_id=123456789012345678,
     )
     text = texts(view)
-    assert "## Message supprimé" in text
-    assert "**Auteur** · <@123456789012345678>" in text
+    # 14/12/2026 (refonte des cartes en fiche) : le titre porte une icône avant son texte.
+    assert "Message supprimé" in text.split("\n")[0]
+    # 14/12/2026 (refonte en fiche) : libellé « Nom : » au lieu de « Nom · ».
+    assert "**Auteur :** <@123456789012345678>" in text
     assert "tout le monde" in text
     assert "`tout le monde`" not in text
 
