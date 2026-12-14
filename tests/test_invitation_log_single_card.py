@@ -159,10 +159,12 @@ def test_formatted_log_is_a_readable_card_without_quoted_bar_or_repeated_identit
     container = view.children[0]
     displays = [item.content for item in container.children if isinstance(item, discord.ui.TextDisplay)]
     combined = "\n".join(displays)
-    assert "🔗 Ressources" in combined
+    # 14/12/2026 (refonte des cartes en fiche) : la famille passe dans le pied de carte, l'icône dans le titre.
+    assert "### 🔗 Invitation créée" in combined and "SentriX · Ressources" in combined
     # 04/11/2026 : nom en clair devant la mention (« @utilisateur-inconnu » sinon).
-    assert "**Créateur** · **Toxic** · <@111111111111111111>" in combined
-    assert "## Invitation créée" in combined
+    # 14/12/2026 (refonte en fiche) : libellé « Nom : » au lieu de « Nom · ».
+    assert "**Créateur :** **Toxic** · <@111111111111111111>" in combined
+    assert "Invitation créée" in combined.split("\n")[0] or "### 🔗 Invitation créée" in combined
     assert "Item" not in combined
     assert "> " not in combined
     assert combined.count("https://discord.gg/SmeMEFNH") == 1

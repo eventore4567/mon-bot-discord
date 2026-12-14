@@ -48,7 +48,8 @@ def test_compact_voice_log_has_ultrathin_strip_and_side_avatar_without_repeated_
     assert sum(isinstance(item, discord.ui.MediaGallery) for item in items) == 1
     content = "\n".join(str(getattr(item, "content", "")) for item in items)
     assert content.count(f"<@{USER_ID}>") == 1
-    assert "A rejoint" in content
+    # 14/12/2026 (refonte des cartes en fiche) : plus de phrase « A rejoint » : le titre « Entrée en vocal » et la ligne Salon le disent.
+    assert "Entrée en vocal" in content and "**Salon :**" in content
     assert "\n> " not in content
     assert "legacy-banner.webp" not in content
 

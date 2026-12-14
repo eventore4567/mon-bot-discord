@@ -1791,6 +1791,136 @@ def _add_ticket_log_content(
                     logger.exception("Le composant du transcript ticket est indisponible.")
 
 
+
+# ---------------------------------------------------------------- 14/12/2026
+# Refonte demandée par Jayden (« les cartes sont dégueulasses, trop de trucs,
+# pas d'emojis personnalisés ») : une carte = un titre et une info par ligne,
+# icône SentriX + libellé en gras + valeur, comme une fiche. Les tickets gardent
+# leur mise en page dédiée.
+
+#: Libellé (normalisé, sous-chaîne) → icône SentriX. Le premier qui correspond gagne.
+_ICONES_LIBELLES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("supprimé par", "supprime par", "modérateur", "moderateur", "responsable", "créé par", "cree par",
+      "invité par", "invite par", "par", "staff", "auteur de l'action", "exécuteur", "executeur"), "admin"),
+    (("raison", "motif", "note", "pourquoi"), "note"),
+    (("rôle", "rôles", "role", "roles"), "role"),
+    (("contenu", "message", "avant", "après", "apres"), "message"),
+    (("salon", "catégorie", "categorie", "fil"), "channel"),
+    (("durée", "duree", "resté", "reste", "présence", "presence", "compte créé", "compte cree",
+      "expire", "fin", "délai", "delai", "heure"), "clock"),
+    (("sanction", "action", "mesure"), "ban"),
+    (("règle", "regle", "protection", "niveau", "infraction", "récidive", "recidive"), "security"),
+    (("mémoire", "memoire", "historique"), "logs"),
+    (("supprimés", "supprimes", "nombre", "total", "recréés", "recrees"), "trash"),
+    (("membre", "utilisateur", "auteur", "compte", "cible", "joueur", "raideur", "bot"), "user"),
+    (("échec", "echec", "problème", "probleme", "erreur"), "error"),
+    (("à faire", "a faire", "conseil"), "warning"),
+)
+
+#: Champs qui ne disent rien de plus que le titre, la couleur ou le pied de carte.
+_CHAMPS_BRUIT = frozenset({
+    "statut", "protection", "date", "arrivée", "arrivee", "id", "identifiant", "user id", "member id",
+    "role id", "channel id", "message id", "guild id", "audit log id", "référence", "reference",
+})
+
+#: Contenu rapporté : cité tel quel, jamais traduit en icônes. Avant/Après ne sont
+#: du contenu que pour un message ; un nom de salon ou un pseudo reste en ligne.
+_CHAMPS_CITES = ("contenu", "message", "nouveau contenu", "ancien contenu")
+_CHAMPS_CITES_MESSAGE = ("avant", "après", "apres")
+
+
+def _icone_libelle(libelle: str) -> str:
+    from utils.sentrix_emojis import emoji
+
+    bas = _normalise_field_name(libelle)
+    for mots, nom in _ICONES_LIBELLES:
+        if any(bas == m or bas.startswith(m + " ") or f" {m}" in f" {bas}" for m in mots):
+            return emoji(nom)
+    return emoji("info")
+
+
+def couleur_fiche(event_type: str) -> int:
+    """Couleur du liseré : la gravité se lit avant le texte."""
+    e = canonical_event_type(event_type)
+    if any(m in e for m in ("ban", "raid", "nuke", "automod", "spam", "scam")) and "unban" not in e:
+        return 0xE24B4A
+    if any(m in e for m in ("kick", "timeout", "warn", "mute")) and "untimeout" not in e:
+        return 0xEF9F27
+    if any(m in e for m in ("create", "join", "add", "unban", "untimeout", "open", "reward")):
+        return 0x1D9E75
+    if any(m in e for m in ("update", "edit", "move", "rename", "claim", "transfer")):
+        return 0x378ADD
+    return 0x888780
+
+
+def fiche_body(
+    embed: discord.Embed,
+    *,
+    event_type: str,
+    titre: str,
+    identity_label: str,
+    identity_display: str,
+    identity_id: int | None,
+) -> str:
+    """Titre + une ligne par information utile ; les longs contenus sont cités."""
+    from utils.sentrix_emojis import emoji, traduire
+
+    icone_titre = traduire(marqueur_evenement(event_type) or "").strip()
+    lignes = [f"### {icone_titre} {titre_court(titre)}".replace("###  ", "### ")]
+    def ligne(icone: str, texte: str) -> str:
+        return f"{icone} {texte}" if icone else texte
+
+    if identity_display:
+        lignes.append(ligne(emoji("user"), f"**{identity_label} :** {identity_display}"))
+    vus: set[str] = set()
+    titre_bas = titre.casefold()
+    for nom, valeur in _field_map(embed):
+        bas = _normalise_field_name(nom)
+        valeur = str(valeur or "").strip()
+        if not valeur or bas in vus or bas.startswith("contenu suite"):
+            continue
+        if bas in _CHAMPS_BRUIT and not (bas == "statut" and ("échec" in valeur.casefold() or "echec" in valeur.casefold())):
+            continue
+        # L'identité est déjà sur sa propre ligne : on ne saute qu'un champ qui ne dit rien
+        # d'autre (mention, ID, nom). Un contenu ou une raison qui cite le membre reste.
+        if identity_id and str(identity_id) in valeur and len(valeur) < 120:
+            reste = re.sub(rf"<@!?{identity_id}>|`?{identity_id}`?|\bID\s*:?", "", valeur)
+            reste = re.sub(r"\*\*[^*]*\*\*", "", reste).strip(" ·•\n")
+            if not reste:
+                continue
+        if identity_display and bas == _normalise_field_name(identity_label):
+            continue
+        if bas in {"action", "sanction"} and valeur.casefold() in titre_bas:
+            continue
+        vus.add(bas)
+        icone = _icone_libelle(nom)
+        cites = _CHAMPS_CITES + (_CHAMPS_CITES_MESSAGE if event_type.startswith("message_") else ())
+        if bas in cites or bas.startswith(("contenu ", "nouveau contenu", "ancien contenu")):
+            # Un long message arrive découpé en « Contenu (suite N) », quel que soit le nom du 1er champ.
+            racine = "contenu" if bas in {"contenu", "message"} else bas
+            suites = [v for n, v in _field_map(embed) if _normalise_field_name(n).startswith(racine + " suite")]
+            texte = "\n".join([valeur, *suites])
+            cite = texte if texte.startswith(">") or texte.startswith("```") else _message_quote(texte)
+            lignes.append(ligne(icone, f"**{nom} :**\n{cite}"))
+        elif "\n" in valeur or len(valeur) > 160:
+            lignes.append(ligne(icone, f"**{nom} :**\n{traduire(valeur)}"))
+        else:
+            # Une mention seule garde son ID copiable : elle ne survit pas au départ du membre
+            # ou à la suppression du salon (« logs : ID toujours affiché »).
+            seule = re.fullmatch(r"<(?:@[!&]?|#)(\d{15,22})>", valeur)
+            lignes.append(ligne(icone, f"**{nom} :** {traduire(valeur)}{_id_chip(int(seule.group(1))) if seule else ''}"))
+    # La phrase du producteur : seule information s'il n'y a pas de champ, sinon elle
+    # porte parfois ce qu'aucun champ ne dit (score et seuil de la vérification…).
+    phrase = _strip_identity_prelude(_clean_lines(embed.description), None, identity_id)
+    phrase = re.sub(r"^\s*[—–-]\s*", "", phrase or "").strip()
+    if phrase and phrase not in "\n".join(lignes):
+        lignes.append(traduire(couper_a_la_phrase(phrase, 1500 if len(lignes) <= 2 else 400)))
+    texte = "\n".join(lignes)
+    if "rôles déplacés" in titre.casefold() or "roles moved" in titre.casefold():
+        texte = _clean_role_positions(texte)
+    return texte[:3800]
+
+
 class WideLogView(discord.ui.LayoutView):
     """SentriX Trace V7 — une lecture en trois zones : identité, événement, actions."""
 
@@ -1898,6 +2028,17 @@ class WideLogView(discord.ui.LayoutView):
         if context_bits:
             header_lines.append(" · ".join(context_bits))
 
+        fiche_mode = not event_type.startswith("ticket_")
+        if fiche_mode:
+            texte = fiche_body(
+                embed, event_type=event_type, titre=title, identity_label=identity_label,
+                identity_display=identity_display, identity_id=identity_id,
+            )
+            # Couleur par gravité sur toutes les cartes (le liseré d'incident garde la priorité).
+            if not getattr(container, "_sentrix_liseré_voulu", False):
+                container.accent_colour = discord.Colour(couleur_fiche(event_type))
+                container._sentrix_liseré_voulu = True
+            header_lines = [texte]
         header = _bold_log_labels_as_badges("\n".join(header_lines))
         placed_header = False
         if identity_icon:
@@ -1914,20 +2055,21 @@ class WideLogView(discord.ui.LayoutView):
         if not placed_header:
             container.add_item(discord.ui.TextDisplay(header))
 
-        try:
-            container.add_item(_sep())
-        except Exception:
-            logger.exception("SENTRIX TRACE V7 separator")
+        if not fiche_mode:
+            try:
+                container.add_item(_sep())
+            except Exception:
+                logger.exception("SENTRIX TRACE V7 separator")
 
         # 3 — résumé d'abord, détails secondaires ensuite. Plus de titre « Détails »
         # vide ou répétitif lorsqu'une seule phrase suffit.
-        body = narrative_body(
+        body = "" if fiche_mode else narrative_body(
             embed,
             log_type=event_type,
             identity_name=identity_name,
             identity_id=identity_id,
         )
-        summary, details = _trace_body_parts(body)
+        summary, details = _trace_body_parts(body) if body else ("", "")
         # L'auteur est déjà visible juste à côté de sa photo de profil :
         # ne pas le répéter en début de phrase pour les événements vocaux.
         if event_type in {"voice_join", "voice_leave"} and identity_id and summary:
@@ -2041,6 +2183,12 @@ class WideLogView(discord.ui.LayoutView):
         footer_text = _trace_footer(event_type, footer)
         if time_text:
             footer_text = f"{time_text} · {footer_text}"
+        if fiche_mode:
+            from utils.sentrix_emojis import emoji as _emoji
+
+            famille = CATEGORIES.get(category_for(event_type), "")
+            heure = time_text or re.sub(r"^SentriX\s*[·•]?\s*", "", _trace_footer(event_type, footer))
+            footer_text = " · ".join(x for x in (f"{_emoji('security')} SentriX".strip(), famille, heure) if x)
         # Plus de référence technique SX/BAN dans les logs visibles.
         # Les numéros internes restent accessibles à la base de données.
         container.add_item(discord.ui.TextDisplay(f"-# {footer_text}"))

@@ -440,6 +440,10 @@ async def boot(*, quiet: bool = True):
     from discord.webhook import async_ as _wh
     _wh.AsyncWebhookAdapter.request = fake_webhook_request
     _cut_outbound_http()
+    # Carte d'arrivée : la prod attend 3 s les autorôles avant de lister les rôles ;
+    # les parcours n'ont pas de passerelle qui les donnerait entre-temps. Après le
+    # chargement : load_extension crée son propre objet module « cogs.logs ».
+    sys.modules["cogs.logs"].ROLES_ARRIVEE_DELAI_S = 0
     return bot
 
 

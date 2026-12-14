@@ -57,7 +57,8 @@ def test_expired_external_media_not_rendered_as_broken_gallery():
     text = _text(view)
     assert "Aperçu non conservé" in text
     assert "Ouvrir photo-0.png" in text
-    assert "## Message supprimé" in text
+    # 14/12/2026 (refonte des cartes en fiche) : le titre porte une icône avant son texte.
+    assert "Message supprimé" in text
 
 
 def test_only_attached_local_media_appear_in_gallery():

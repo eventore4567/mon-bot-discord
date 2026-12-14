@@ -47,11 +47,12 @@ def test_un_raid_a_deux_bots_donne_un_seul_rapport(monkeypatch):
     assert cog.log_action.await_count == 1
     champs = {f.name: f.value for f in cog.log_action.await_args.args[1].fields}
     texte = " ".join(champs.values())
-    assert str(BOT_A) in champs["Compte"] and str(BOT_B) in champs["Compte"]
+    # 14/12/2026 (refonte des cartes) : « Compte » → « Raideurs », « Action » → « Bilan ».
+    assert str(BOT_A) in champs["Raideurs"] and str(BOT_B) in champs["Raideurs"]
     # 14/12/2026 : le déroulé étape par étape n'apparaît plus quand tout a réussi
     # (« trop de trucs ») ; la carte donne le bilan additionné des deux restaurations.
     assert "Déroulé" not in champs
-    assert "2 compte(s) sanctionné(s)" in texte and "banni" not in champs["Action"]
+    assert "2 compte(s) sanctionné(s)" in texte and "banni" not in champs["Bilan"]
     assert "82 salon(s) recréé(s)" in texte and "600 salon(s) du raid supprimé(s)" in texte
 
 
@@ -70,7 +71,7 @@ def test_un_raid_rate_garde_le_deroule(monkeypatch):
 
     asyncio.run(scenario())
     champs = {f.name: f.value for f in cog.log_action.await_args.args[1].fields}
-    assert "2 échec(s)" in champs["Déroulé"] and "2 échec(s)" in champs["Action"]
+    assert "2 échec(s)" in champs["Déroulé"] and "2 échec(s)" in champs["Bilan"]
 
 
 def test_les_autres_protections_gardent_leur_carte():
