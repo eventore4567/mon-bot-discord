@@ -1903,18 +1903,23 @@ def fiche_body(
             cite = texte if texte.startswith(">") or texte.startswith("```") else _message_quote(texte)
             lignes.append(ligne(icone, f"**{nom} :**\n{cite}"))
         elif "\n" in valeur or len(valeur) > 160:
-            lignes.append(ligne(icone, f"**{nom} :**\n{traduire(valeur)}"))
+            lignes.append(ligne(icone, f"**{nom} :**\n{valeur}"))
         else:
             # Une mention seule garde son ID copiable : elle ne survit pas au départ du membre
             # ou à la suppression du salon (« logs : ID toujours affiché »).
             seule = re.fullmatch(r"<(?:@[!&]?|#)(\d{15,22})>", valeur)
-            lignes.append(ligne(icone, f"**{nom} :** {traduire(valeur)}{_id_chip(int(seule.group(1))) if seule else ''}"))
+            lignes.append(ligne(icone, f"**{nom} :** {valeur}{_id_chip(int(seule.group(1))) if seule else ''}"))
     # La phrase du producteur : seule information s'il n'y a pas de champ, sinon elle
     # porte parfois ce qu'aucun champ ne dit (score et seuil de la vérification…).
     phrase = _strip_identity_prelude(_clean_lines(embed.description), None, identity_id)
     phrase = re.sub(r"^\s*[—–-]\s*", "", phrase or "").strip()
+    # Le préambule « **Pseudo** / ID : `…` » redit la ligne d'identité : on l'enlève.
+    restes = phrase.splitlines()
+    while restes and not re.sub(rf"\*\*[^*]*\*\*|ID\s*:|`?{identity_id or 'x'}`?", "", restes[0]).strip(" ·•"):
+        restes.pop(0)
+    phrase = "\n".join(restes).strip()
     if phrase and phrase not in "\n".join(lignes):
-        lignes.append(traduire(couper_a_la_phrase(phrase, 1500 if len(lignes) <= 2 else 400)))
+        lignes.append((couper_a_la_phrase(phrase, 1500 if len(lignes) <= 2 else 400)))
     texte = "\n".join(lignes)
     if "rôles déplacés" in titre.casefold() or "roles moved" in titre.casefold():
         texte = _clean_role_positions(texte)
