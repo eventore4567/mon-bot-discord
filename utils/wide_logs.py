@@ -1219,6 +1219,10 @@ def build_rows(old_view: discord.ui.View | None) -> list[discord.ui.ActionRow]:
         return []
     buttons: list[discord.ui.Button] = []
     for item in old_view.children:
+        # « Copier l'ID » est un DynamicItem, pas un Button : il était jeté ici.
+        if isinstance(item, discord.ui.DynamicItem):
+            buttons.append(item)
+            continue
         if not isinstance(item, discord.ui.Button):
             continue
         button = _clone_button(item)
@@ -1907,8 +1911,8 @@ def fiche_body(
         else:
             # Une mention seule garde son ID copiable : elle ne survit pas au départ du membre
             # ou à la suppression du salon (« logs : ID toujours affiché »).
-            seule = re.fullmatch(r"<(?:@[!&]?|#)(\d{15,22})>", valeur)
-            lignes.append(ligne(icone, f"**{nom} :** {valeur}{_id_chip(int(seule.group(1))) if seule else ''}"))
+            # Les IDs sont dans les boutons « Copier l'ID » : la ligne garde la mention seule.
+            lignes.append(ligne(icone, f"**{nom} :** {valeur}"))
     # La phrase du producteur : seule information s'il n'y a pas de champ, sinon elle
     # porte parfois ce qu'aucun champ ne dit (score et seuil de la vérification…).
     phrase = _strip_identity_prelude(_clean_lines(embed.description), None, identity_id)
@@ -2006,6 +2010,7 @@ class WideLogView(discord.ui.LayoutView):
             rf"<@!?{int(identity_id)}>", str(embed.description or "")
         ):
             identity_ref, identity_label = f"<@{int(identity_id)}>", "Membre"
+        mention_seule = identity_ref
         if identity_ref:
             identity_ref += _id_chip(identity_id)
         identity_display = identity_ref or (safe_text(identity_name)[:80] if identity_name else "")
@@ -2039,7 +2044,9 @@ class WideLogView(discord.ui.LayoutView):
         if fiche_mode:
             texte = fiche_body(
                 embed, event_type=event_type, titre=title, identity_label=identity_label,
-                identity_display=identity_display, identity_id=identity_id,
+                identity_display=(
+                    identity_display if event_type in {"member_join", "member_leave"} else mention_seule or identity_display
+                ).replace(_id_chip(identity_id), ""), identity_id=identity_id,
             )
             # Couleur par gravité sur toutes les cartes (le liseré d'incident garde la priorité).
             if not getattr(container, "_sentrix_liseré_voulu", False):

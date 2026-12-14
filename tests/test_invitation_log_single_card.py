@@ -163,7 +163,8 @@ def test_formatted_log_is_a_readable_card_without_quoted_bar_or_repeated_identit
     assert "### 🔗 Invitation créée" in combined and "SentriX · Ressources" in combined
     # 04/11/2026 : nom en clair devant la mention (« @utilisateur-inconnu » sinon).
     # 14/12/2026 (refonte en fiche) : libellé « Nom : » au lieu de « Nom · ».
-    assert "**Créateur :** **Toxic** · <@111111111111111111>" in combined
+    # 14/12/2026 (« le nom puis le @ puis l'ID, ça sert à rien ») : mention seule hors arrivée/départ.
+    assert "**Créateur :** <@111111111111111111>" in combined
     assert "Invitation créée" in combined.split("\n")[0] or "### 🔗 Invitation créée" in combined
     assert "Item" not in combined
     assert "> " not in combined

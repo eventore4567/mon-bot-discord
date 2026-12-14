@@ -116,3 +116,31 @@ def test_depart_roles_sans_nom_en_double():
     from cogs import logs
     src = inspect.getsource(logs.Logs.on_member_remove)
     assert "({role.name})" not in src
+
+
+def test_boutons_copier_l_id_presents_et_supprime_par_en_mention():
+    """14/12/2026 : « mets juste en bas copier l'ID du message, de la personne, accéder
+    au salon ; supprimé par même si c'est la même personne, mets son @ »."""
+    from utils import log_service
+    from cogs import logs
+    vue_old = log_service.log_actions(
+        ids=[("Copier l'ID de l'auteur", 1355855757991481475), ("Copier l'ID du message", 1355855757991481476)],
+        links=[("Accéder au salon", "https://discord.com/channels/1/2")],
+    )
+    e = embeds.canonical_log_embed("Message supprimé", fields=[("Contenu", "W", False)])
+    vue = wide_logs.WideLogView(e, "", old_view=vue_old, log_type="message_delete")
+    libelles = []
+
+    def labels(noeud):
+        if isinstance(noeud, dict):
+            libelles.append(noeud.get("label"))
+            for v in noeud.values():
+                labels(v)
+        elif isinstance(noeud, list):
+            for v in noeud:
+                labels(v)
+
+    labels(vue.to_components())
+    assert "Copier l'ID de l'auteur" in libelles and "Copier l'ID du message" in libelles
+    assert logs.Logs._delete_actor_text(None, auteur_id=5) == "<@5>"
+    assert "ID" not in logs.Logs._delete_actor_text(SimpleNamespace(id=6, mention="<@6>", display_name="x"))
