@@ -1892,7 +1892,9 @@ def fiche_body(
         icone = _icone_libelle(nom)
         cites = _CHAMPS_CITES + (_CHAMPS_CITES_MESSAGE if event_type.startswith("message_") else ())
         if bas in cites or bas.startswith(("contenu ", "nouveau contenu", "ancien contenu")):
-            suites = [v for n, v in _field_map(embed) if _normalise_field_name(n).startswith(bas + " suite")]
+            # Un long message arrive découpé en « Contenu (suite N) », quel que soit le nom du 1er champ.
+            racine = "contenu" if bas in {"contenu", "message"} else bas
+            suites = [v for n, v in _field_map(embed) if _normalise_field_name(n).startswith(racine + " suite")]
             texte = "\n".join([valeur, *suites])
             cite = texte if texte.startswith(">") or texte.startswith("```") else _message_quote(texte)
             lignes.append(ligne(icone, f"**{nom} :**\n{cite}"))

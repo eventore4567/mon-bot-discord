@@ -64,7 +64,8 @@ async def main() -> int:
     check(len(cartes) == 1, "12 messages supprimés d'un coup donnent UNE carte", f"{len(cartes)} carte(s)")
     texte = str(cartes[0]) if cartes else ""
     check("Suppression multiple" in texte or "supprimé" in texte, "la carte est une suppression multiple", texte[:200])
-    check("12 message" in texte, "la carte affiche le nombre exact de messages (revue Codex #729)", texte[:300])
+    # 14/12/2026 (refonte en fiche) : le nombre a sa ligne « Messages supprimés : 12 ».
+    check("12 message" in texte or "Messages supprimés :** 12" in texte, "la carte affiche le nombre exact de messages (revue Codex #729)", texte[:300])
     check(f"<@{h.TARGET_ID}>" in texte and f"<@{h.SECOND_ID}>" in texte, "la carte liste les auteurs")
     check("attachment://suppression-" in texte, "le transcript complet est visible dans la carte (revue Codex #729)")
     check("photo-souvenir" in texte, "les pièces jointes du lot restent dans le log (revue Codex #729)")
@@ -90,7 +91,9 @@ async def main() -> int:
     finally:
         discord.Guild.audit_logs = original_audit
     rendu = h.visible_text([("POST", "x", c) for c in cartes])
-    check(f"par <@{AUTRE_BOT_ID}>" in rendu, "un lot supprimé par un autre bot est attribué à ce bot", rendu[:400])
+    # 14/12/2026 (refonte en fiche) : « **Supprimé par :** @bot » au lieu de la phrase « … par @bot ».
+    check(f"par <@{AUTRE_BOT_ID}>" in rendu or f"**Supprimé par :**\n<@{AUTRE_BOT_ID}>" in rendu
+          or f"**Supprimé par :** <@{AUTRE_BOT_ID}>" in rendu, "un lot supprimé par un autre bot est attribué à ce bot", rendu[:400])
 
     def audit_vide(self, *, limit=100, action=None, **kwargs):
         async def generateur():
@@ -104,7 +107,8 @@ async def main() -> int:
     finally:
         discord.Guild.audit_logs = original_audit
     rendu = h.visible_text([("POST", "x", c) for c in cartes])
-    check("auteur lui" not in rendu and "par un bot ou un modérateur" in rendu,
+    # 14/12/2026 (refonte en fiche) : « **Supprimé par :** Un bot ou un modérateur ».
+    check("auteur lui" not in rendu and "un bot ou un modérateur" in rendu.casefold(),
           "sans trace d'audit : « un bot ou un modérateur », jamais « l'auteur lui-même »", rendu[:400])
 
     cartes = await supprimer(await poster(2))

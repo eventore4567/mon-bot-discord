@@ -81,19 +81,22 @@ async def main() -> int:
     def entete_membre(texte: str) -> bool:
         # 04/11/2026 : le nom en clair peut précéder la mention (« @utilisateur-inconnu »).
         import re as _re
-        return bool(_re.search(r"\*\*Membre\*\* · (?:\*\*[^*]+\*\* · )?" + _re.escape(member), texte))
+        # # 14/12/2026 (refonte des cartes en fiche) : « **Membre :** » au lieu de « **Membre** · ».
+        return bool(_re.search(r"\*\*Membre :\*\* (?:\*\*[^*]+\*\* · )?" + _re.escape(member), texte))
 
     cards = await case("+giverole", f"+giverole {member} <@&{h.PING_ROLE_ID}>", roles(plus=[h.PING_ROLE_ID]))
     text = " ".join(cards)
-    check(entete_membre(text) and f"par {mod}" in text,
+    # # 14/12/2026 (refonte des cartes en fiche) : le modérateur a sa ligne « **Modérateur :** @mod » (plus de phrase « par @mod »).
+    par_mod = lambda t: any(f"**{lib} :**{sep}{mod}" in t for lib in ("Modérateur", "Responsable") for sep in (" ", "\n"))
+    check(entete_membre(text) and par_mod(text),
           "+giverole : le membre en en-tête et le vrai modérateur, pas SentriX", text[:200])
 
     cards = await case("+removerole", f"+removerole {member} <@&{h.MEMBER_ROLE_ID}>", roles(minus=[h.MEMBER_ROLE_ID]))
-    check(f"par {mod}" in " ".join(cards), "+removerole : le vrai modérateur")
+    check(par_mod(" ".join(cards)), "+removerole : le vrai modérateur")
 
     cards = await case("+nickname", f"+nickname {member} NouveauPseudo", nick("NouveauPseudo"))
     text = " ".join(cards)
-    check(f"par {mod}" in text and "NouveauPseudo" in text, "+nickname : avant / après et le vrai modérateur", text[:200])
+    check(par_mod(text) and "NouveauPseudo" in text, "+nickname : avant / après et le vrai modérateur", text[:200])
 
     for name, command, echo in (
         ("+slowmode", "+slowmode 30s", channel_change(slowmode_delay=30)),
@@ -102,7 +105,7 @@ async def main() -> int:
     ):
         cards = await case(name, command, echo)
         text = " ".join(cards)
-        check(f"**Salon** · <#{h.CID}>" in text and f"<#{h.ADMIN_ID}>" not in text,
+        check(f"**Salon :** <#{h.CID}>" in text and f"<#{h.ADMIN_ID}>" not in text,
               f"{name} : le salon visé en en-tête, jamais le modérateur", text[:200])
 
     since = len(h.CALLS)

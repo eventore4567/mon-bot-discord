@@ -47,7 +47,8 @@ async def main() -> int:
         return h.visible_text([c for c in h.CALLS[since:] if c[1] == f"/channels/{h.LOGCID}/messages"])
 
     shown = await post(LINK, h.TARGET_ID)
-    check("**Récidive** · 1er incident AutoMod en 30 j" in shown, "premier incident : « 1er incident AutoMod en 30 j »",
+    # 14/12/2026 (refonte en fiche) : « **Récidive :** » au lieu de « **Récidive** · ».
+    check("**Récidive :** 1er incident AutoMod en 30 j" in shown, "premier incident : « 1er incident AutoMod en 30 j »",
           shown[-260:])
     check("sur le serveur depuis" in shown, "la mémoire AutoMod reprend le contexte du membre", shown[-260:])
 
@@ -58,11 +59,13 @@ async def main() -> int:
           "le message supprimé figure sur la carte, lien neutralisé", shown[-400:])
     # 22/11/2026 : la carte s'ouvre sur ce qui a été fait, en titre, et le statut
     # passe en sous-titre ; chaque ligne porte son émoji (« 🛡️ **Protection** · … »).
-    check("### 🗑️ Message supprimé" in shown and "-# Message bloqué — retiré, sans sanction" in shown
-          and "**Protection** · Anti-liens" in shown
-          and "**Action** · Message supprimé" in shown and "**Infractions (1 h)** · 1" in shown
-          and "**Date** · <t:" in shown,
-          "statut, protection, action réelle, date et infractions sont affichés", shown[-500:])
+    # 14/12/2026 (refonte en fiche, « trop de trucs ») : le titre dit ce qui a été bloqué ;
+    # « Action réussie », « Protection » et « Date » (redits par le titre, le liseré et
+    # le pied de carte) disparaissent. Restent la sanction réelle, la règle et les infractions.
+    check("### 🔗 Lien bloqué" in shown and "**Sanction :** Message supprimé" in shown
+          and "**Règle :** Lien hors de la liste blanche" in shown and "**Infractions (1 h) :** 1" in shown
+          and "Protection" not in shown and "-# SentriX · AutoMod · " in shown,
+          "titre, sanction réelle, règle et infractions affichés, sans redites", shown[-500:])
 
     shown = await post(INVITE, h.TARGET_ID)
     check("2e incident AutoMod en 30 j (1 invitation, 1 lien)" in shown,
