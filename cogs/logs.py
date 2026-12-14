@@ -820,7 +820,9 @@ class Logs(commands.Cog, name="Logs"):
                     return entry.user, entry
             except (discord.Forbidden, discord.HTTPException):
                 return None, None
-        return None, None
+        # Journal lu sans entrée correspondante : l'auteur a supprimé son message
+        # (False ≠ None : None veut dire « journal illisible », rien n'est sûr).
+        return None, False
 
     async def _bulk_delete_actor(self, guild: discord.Guild, channel_id: int, nombre: int):
         """Qui a supprimé un LOT de messages (27/11/2026).
@@ -963,7 +965,7 @@ class Logs(commands.Cog, name="Logs"):
         ) if channel_id else (None, None)
         fields = [
             ("Auteur", _user_ref(author_id), True),
-            ("Supprimé par", self._delete_actor_text(actor, auteur_id=author_id), True),
+            ("Supprimé par", self._delete_actor_text(actor, auteur_id=author_id if audit is False else None), True),
             ("Salon", _channel_ref(channel_id) if channel_id else None, True),
             ("Contenu", _short(content, 1024) if content else None, False),
             ("Pièces jointes", _attachment_summary(media_items), False),
@@ -1049,7 +1051,7 @@ class Logs(commands.Cog, name="Logs"):
         contenu = message.content or (f"Sticker : {stickers}" if stickers else "")
         fields = [
             ("Auteur", _user_ref(message.author.id), True),
-            ("Supprimé par", self._delete_actor_text(actor, auteur_id=message.author.id), True),
+            ("Supprimé par", self._delete_actor_text(actor, auteur_id=message.author.id if audit is False else None), True),
             ("Salon", _channel_ref(message.channel.id), True),
             ("Contenu", _short(contenu, 1024) if contenu else None, False),
             ("Pièces jointes", _attachment_summary(media_items), False),
