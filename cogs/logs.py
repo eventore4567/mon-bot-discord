@@ -751,6 +751,7 @@ class Logs(commands.Cog, name="Logs"):
 
         # Les écritures du journal d'audit arrivent parfois après l'événement
         # Gateway. Dernière lecture décalée pour éviter les faux "inconnus".
+        douteux = False  # une entrée de ce membre dans ce salon, non rattachable à ce message
         for delay in (0.15, 0.45, 0.85, 1.35):
             if delay:
                 await asyncio.sleep(delay)
@@ -776,6 +777,7 @@ class Logs(commands.Cog, name="Logs"):
                     if extra_channel_id is None or int(extra_channel_id) != int(channel_id):
                         continue
                     entry_id = getattr(entry, "id", None)
+                    douteux = True
                     if entry_id is None:
                         continue
                     key = (int(guild.id), int(entry_id))
@@ -820,7 +822,9 @@ class Logs(commands.Cog, name="Logs"):
                     return entry.user, entry
             except (discord.Forbidden, discord.HTTPException):
                 return None, None
-        return None, None
+        # Journal lu sans AUCUNE entrée pour ce membre dans ce salon : l'auteur a supprimé
+        # son message. None = illisible ou entrée non rattachable (revue Codex, PR 777).
+        return None, (None if douteux else False)
 
     async def _bulk_delete_actor(self, guild: discord.Guild, channel_id: int, nombre: int):
         """Qui a supprimé un LOT de messages (27/11/2026).
@@ -865,7 +869,10 @@ class Logs(commands.Cog, name="Logs"):
         return None
 
     @staticmethod
-    def _delete_actor_text(actor, *, lot: bool = False) -> str:
+    def _delete_actor_text(actor, *, lot: bool = False, auteur_id: int | None = None) -> str:
+        if actor is None and auteur_id and not lot:
+            # Pas d'entrée d'audit : Discord n'en crée pas quand l'auteur supprime son message.
+            return _user_ref(auteur_id)
         if actor is None:
             if lot:
                 # Un membre ne peut pas supprimer un lot : c'est un bot ou un
@@ -877,7 +884,7 @@ class Logs(commands.Cog, name="Logs"):
         actor_id = getattr(actor, "id", None)
         name = getattr(actor, "display_name", None) or getattr(actor, "name", None) or str(actor)
         if actor_id:
-            return f"{getattr(actor, 'mention', name)}\nID : `{actor_id}`"
+            return getattr(actor, 'mention', None) or _user_ref(actor_id)
         return str(name)
 
     async def _cache_message(self, message: discord.Message) -> None:
@@ -960,7 +967,7 @@ class Logs(commands.Cog, name="Logs"):
         ) if channel_id else (None, None)
         fields = [
             ("Auteur", _user_ref(author_id), True),
-            ("Supprimé par", self._delete_actor_text(actor), True),
+            ("Supprimé par", self._delete_actor_text(actor, auteur_id=author_id if audit is False else None), True),
             ("Salon", _channel_ref(channel_id) if channel_id else None, True),
             ("Contenu", _short(content, 1024) if content else None, False),
             ("Pièces jointes", _attachment_summary(media_items), False),
@@ -1046,7 +1053,7 @@ class Logs(commands.Cog, name="Logs"):
         contenu = message.content or (f"Sticker : {stickers}" if stickers else "")
         fields = [
             ("Auteur", _user_ref(message.author.id), True),
-            ("Supprimé par", self._delete_actor_text(actor), True),
+            ("Supprimé par", self._delete_actor_text(actor, auteur_id=message.author.id if audit is False else None), True),
             ("Salon", _channel_ref(message.channel.id), True),
             ("Contenu", _short(contenu, 1024) if contenu else None, False),
             ("Pièces jointes", _attachment_summary(media_items), False),

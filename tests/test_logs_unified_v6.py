@@ -61,7 +61,8 @@ def test_channel_name_survives_channel_deletion():
     source = read(V6)
     assert "_CHANNEL_NAMES" in source
     assert "_remember_channel(channel)" in source
-    assert 'return f"{channel.mention} • `#{_clean_channel_name(channel.name)}`"' in source
+    # 14/12/2026 : salon existant = mention seule ; le nom mémorisé reste le secours après suppression.
+    assert "return channel.mention" in source
     assert 'return f"`#{known}`"' in source
     assert "# inconnu" not in source.casefold()
 

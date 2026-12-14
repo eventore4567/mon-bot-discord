@@ -101,7 +101,9 @@ def _channel_ref_v6(channel_id: int) -> str:
     channel = _BOT.get_channel(value) if _BOT is not None else None
     if isinstance(channel, discord.abc.GuildChannel):
         _remember_channel(channel)
-        return f"{channel.mention} • `#{_clean_channel_name(channel.name)}`"
+        # Le nom est mémorisé plus haut pour le jour où le salon disparaît ; tant qu'il
+        # existe, la mention seule suffit (« sert à rien », 14/12/2026).
+        return channel.mention
 
     known = _CHANNEL_NAMES.get(value)
     if known:

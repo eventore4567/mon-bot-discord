@@ -173,4 +173,44 @@ async def test_unknown_deleter_is_not_assumed_to_be_message_author(monkeypatch):
     cog = Logs(SimpleNamespace(user=SimpleNamespace(id=111)))
     actor, audit = await cog._message_delete_actor(guild, 222, 333, message_id=888)
     assert actor is None
-    assert audit is None
+    # 14/12/2026 (« supprimé par, même si c'est la même personne, mets son @ ») : un
+    # journal LU sans entrée renvoie False, et la carte nomme alors l'auteur. Un journal
+    # illisible renvoie toujours None (voir test_journal_illisible_ne_designe_pas_l_auteur).
+    assert audit is False
+
+
+@pytest.mark.asyncio
+async def test_journal_illisible_ne_designe_pas_l_auteur(monkeypatch):
+    """14/12/2026 (revue sécurité) : « Supprimé par @auteur » seulement quand le journal
+    d'audit a été LU sans entrée. Sans permission, rien n'est sûr : un modérateur a pu
+    supprimer le message, la carte ne doit pas accuser l'auteur."""
+    monkeypatch.setattr("cogs.logs.asyncio.sleep", AsyncMock())
+    cog = Logs(SimpleNamespace(user=SimpleNamespace(id=111)))
+    sans_droit = SimpleNamespace(id=11, me=SimpleNamespace(guild_permissions=SimpleNamespace(view_audit_log=False)))
+    acteur, audit = await cog._message_delete_actor(sans_droit, 222, 333)
+    assert acteur is None and audit is None
+
+    async def vide(**kwargs):
+        return
+        yield
+    lisible = SimpleNamespace(id=12, me=SimpleNamespace(guild_permissions=SimpleNamespace(view_audit_log=True)), audit_logs=vide)
+    acteur, audit = await cog._message_delete_actor(lisible, 222, 333)
+    assert acteur is None and audit is False
+
+
+@pytest.mark.asyncio
+async def test_entree_regroupee_non_rattachable_reste_inconnue(monkeypatch):
+    """Revue Codex (PR 777) : une entrée regroupée (compteur 3, sans référence) d'un
+    modérateur pour ce membre dans ce salon ne prouve pas une auto-suppression."""
+    monkeypatch.setattr("cogs.logs.asyncio.sleep", AsyncMock())
+    entry = SimpleNamespace(
+        id=9003, user=SimpleNamespace(id=55), created_at=discord.utils.utcnow(),
+        target=SimpleNamespace(id=222),
+        extra=SimpleNamespace(count=3, channel=SimpleNamespace(id=333)),
+    )
+
+    async def audit_logs(**kwargs):
+        yield entry
+    guild = SimpleNamespace(id=13, me=SimpleNamespace(guild_permissions=SimpleNamespace(view_audit_log=True)), audit_logs=audit_logs)
+    acteur, audit = await Logs(SimpleNamespace(user=SimpleNamespace(id=111)))._message_delete_actor(guild, 222, 333)
+    assert acteur is None and audit is None
