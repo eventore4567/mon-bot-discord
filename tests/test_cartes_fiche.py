@@ -92,3 +92,27 @@ def test_phrase_du_producteur_gardee_avec_des_champs():
         e.add_field(name=nom, value=val)
     texte = _texte(wide_logs.WideLogView(e, "", log_type="verification", identity_id=4))
     assert "12.00/20" in texte and "14/20" in texte
+
+
+def test_pas_de_bloc_pseudo_id_en_bas_et_noms_intacts(monkeypatch):
+    """Captures du 14/12/2026 : « **Pseudo** / ID : … » répété en bas de chaque carte,
+    et le 💬 du nom de salon changé en `<a:sentrix_c_message:…>` brut dans la puce."""
+    monkeypatch.setattr(sentrix_emojis, "_RESOLUS", {"sentrix_c_message": "<a:sentrix_c_message:1>", "sentrix_user": "<:sentrix_user:2>"})
+    uid = 1355855757991481475
+    e = embeds.canonical_log_embed(
+        "Message supprimé",
+        fields=[("Salon", "<#123456789012345678> · `#💬・général`", False), ("Contenu", "o", False)],
+        description=f"**Co/tomioka**\nID : `{uid}`",
+    )
+    vue = wide_logs.WideLogView(e, "", log_type="message_delete", identity_id=uid, identity_name="Co/tomioka")
+    texte = _texte(vue)
+    assert "`#💬・général`" in texte
+    assert "`#<a:" not in texte
+    assert "\n**Co/tomioka**" not in texte and "ID : `" not in texte
+
+
+def test_depart_roles_sans_nom_en_double():
+    import inspect
+    from cogs import logs
+    src = inspect.getsource(logs.Logs.on_member_remove)
+    assert "({role.name})" not in src

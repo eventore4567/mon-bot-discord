@@ -1343,7 +1343,7 @@ class Logs(commands.Cog, name="Logs"):
         if log_service.is_recent_sanction(member.guild.id, member.id, "ban"):
             return
         roles_before = [
-            f"{role.mention} ({role.name})"
+            role.mention
             for role in member.roles
             if role.id != member.guild.default_role.id
         ]
