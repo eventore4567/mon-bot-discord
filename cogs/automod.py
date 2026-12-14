@@ -6994,7 +6994,8 @@ class AutoMod(commands.Cog, name="Automod"):
         # 14/12/2026 : « trop de trucs, on s'en fout ». Un raid réussi tient en une ligne ;
         # le déroulé reste seulement quand il faut comprendre un échec (ou sans bilan chiffré).
         b = rapport["bilan"]
-        resume = [f"{len(rapport['comptes'])} raideur(s) {'détecté(s)' if rapport['echec'] else 'banni(s)'}"]
+        # Libellé neutre : un compte peut avoir été expulsé, rendu muet ou dérangé plutôt que banni (Codex, PR 773).
+        resume = [f"{len(rapport['comptes'])} compte(s) {'détecté(s)' if rapport['echec'] else 'sanctionné(s)'}"]
         for cle, texte in (("channels_restored", "salon(s) recréé(s)"), ("roles_restored", "rôle(s) recréé(s)"),
                            ("channels_deleted", "salon(s) du raid supprimé(s)"),
                            ("roles_deleted", "rôle(s) du raid supprimé(s)"), ("failed", "échec(s)")):
