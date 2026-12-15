@@ -123,7 +123,12 @@ class CompleteView(AdminView):
         if not i.response.is_done():
             await i.response.defer()
         await self.build()
-        await i.edit_original_response(view=self, attachments=[])
+        from cogs.setup_components_v73 import _banniere_locale, pieces_jointes_banniere
+
+        # La bande d'en-tête référence sa pièce jointe : sans elle, Discord refuse le message.
+        await i.edit_original_response(
+            view=self, attachments=pieces_jointes_banniere() if _banniere_locale(self) else []
+        )
 
 
 def setting_line(box, title, description, action):

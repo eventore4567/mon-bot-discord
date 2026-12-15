@@ -247,8 +247,8 @@ def pieces_jointes_banniere() -> list:
 
 
 def _banniere_locale(vue) -> bool:
-    """La vue affiche-t-elle la bannière jointe ? Les pages intérieures n'en ont
-    plus (15/12/2026) : joindre le fichier quand même l'afficherait en pièce jointe."""
+    """La vue affiche-t-elle la bannière jointe ? Sans galerie, joindre le
+    fichier quand même l'afficherait en pièce jointe."""
     return any(str(item.media.url).startswith("attachment://") for child in vue.walk_children()
                if isinstance(child, discord.ui.MediaGallery) for item in child.items)
 
