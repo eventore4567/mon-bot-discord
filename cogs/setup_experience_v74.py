@@ -1873,35 +1873,24 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         else:
             channel_text = "All channels" if english else "Tous les salons"
 
+        # 15/12/2026 : même présentation que l'accueil à onglets : l'état sous
+        # le titre, puis une ligne par réglage avec son menu ou son bouton.
         container = discord.ui.Container(accent_colour=0x6C57CC)
         v73.poser_banniere(container)
-        container.add_item(
-            discord.ui.Section(
-                discord.ui.TextDisplay(
-                    (
-                        "# 🤖 AI\nChoose exactly where SentriX may answer. "
-                        "Natural replies and AI commands use the same channel list."
-                        if english
-                        else "# 🤖 IA\nChoisissez exactement où SentriX peut répondre. "
-                        "Les réponses naturelles et les commandes IA utilisent la même liste de salons."
-                    )
-                    + "\n\n"
-                    + (
-                        f"**State:** {'Enabled' if settings['enabled'] else 'Disabled'}\n"
-                        f"**Allowed channels:** {channel_text}\n"
-                        f"**Limits:** {settings['cooldown_seconds']} s · "
-                        f"{settings['per_minute_limit']}/min · {settings['daily_limit']}/day"
-                        if english
-                        else f"**État :** {'Activée' if settings['enabled'] else 'Désactivée'}\n"
-                        f"**Salons autorisés :** {channel_text}\n"
-                        f"**Limites :** {settings['cooldown_seconds']} s · "
-                        f"{settings['per_minute_limit']}/min · {settings['daily_limit']}/jour"
-                    )
-                ),
-                accessory=v73._thumbnail(self.bot),
+        container.add_item(discord.ui.TextDisplay(
+            (
+                "# 🤖 AI\nSentriX answers members in the channels you choose."
+                if english
+                else "# 🤖 IA\nSentriX répond aux membres dans les salons que vous choisissez."
             )
-        )
+            + "\n-# "
+            + (("Enabled" if settings["enabled"] else "Disabled") if english
+               else ("Activée" if settings["enabled"] else "Désactivée"))
+        ))
         container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(
+            ("**Allowed channels**\n-# " if english else "**Salons autorisés**\n-# ") + channel_text
+        ))
 
         channels = discord.ui.ChannelSelect(
             placeholder=(
@@ -1941,7 +1930,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
                 if english
                 else ("Désactiver l’IA" if settings["enabled"] else "Activer l’IA")
             ),
-            style=discord.ButtonStyle.danger if settings["enabled"] else discord.ButtonStyle.success,
+            style=discord.ButtonStyle.secondary if settings["enabled"] else discord.ButtonStyle.success,
         )
         limits = discord.ui.Button(
             label="Edit limits" if english else "Modifier les limites",
@@ -1966,7 +1955,14 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         toggle.callback = toggle_ai
         limits.callback = edit_limits
-        container.add_item(discord.ui.ActionRow(toggle, limits))
+        container.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(
+                ("**Limits**\n-# " if english else "**Limites**\n-# ")
+                + f"{settings['cooldown_seconds']} s · {settings['per_minute_limit']}/min · "
+                + f"{settings['daily_limit']}/{'day' if english else 'jour'}"
+            ),
+            accessory=limits,
+        ))
 
         # 25/11/2026 : quotas par rôle (venaient de +airolequota, jamais chargé
         # en production depuis août). Un rôle, puis sa limite par jour.
@@ -1975,14 +1971,13 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             f"• <@&{rid}> : **{lim}/{'day' if english else 'jour'}**"
             for rid, lim in sorted(quotas.items(), key=lambda x: -x[1])[:10]
         ]
-        container.add_item(discord.ui.Separator())
         container.add_item(discord.ui.TextDisplay(
-            ("### 🎚️ Limits per role\n" if english else "### 🎚️ Limites par rôle\n")
+            ("**Limits per role**\n" if english else "**Limites par rôle**\n")
             + ("\n".join(lignes) if lignes else (
-                "-# No role has its own limit." if english else "-# Aucun rôle n'a de limite propre."
+                "-# No role has its own limit" if english else "-# Aucun rôle n'a de limite propre"
             ))
-            + ("\n-# The highest limit among a member's roles applies." if english
-               else "\n-# La plus haute limite parmi les rôles d'un membre s'applique.")
+            + (" · the highest one among a member's roles applies" if english and not lignes
+               else " · la plus haute parmi les rôles d'un membre s'applique" if not lignes else "")
         ))
         role_choisi = getattr(self, "_role_quota_ia", None)
         role_select = discord.ui.RoleSelect(
@@ -2026,6 +2021,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
             limite_select.callback = choisir_limite
             container.add_item(discord.ui.ActionRow(limite_select))
+        # L'interrupteur juste au-dessus du bas de page, comme Musique.
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.ActionRow(toggle))
         self._add_navigation(container)
         self.add_item(container)
 
@@ -2242,35 +2240,24 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         title = "Automations" if language == language_runtime.LANG_EN else "Automatisations"
         description = (
-            "Configure automatic reactions and per-channel content rules."
+            "What SentriX does on its own in your channels."
             if language == language_runtime.LANG_EN
-            else "Configurez les réactions automatiques et les règles de contenu par salon."
+            else "Ce que SentriX fait tout seul dans vos salons."
         )
 
         container = discord.ui.Container(accent_colour=0x6C57CC)
         v73.poser_banniere(container)
-        container.add_item(
-            discord.ui.Section(
-                discord.ui.TextDisplay(
-                    f"# ⚙️ {title}\n{description}\n\n"
-                    + (
-                        f"**Active reactions:** {active_reactions}\n**Active rules:** {active_rules}"
-                        if language == language_runtime.LANG_EN
-                        else f"**Réactions actives :** {active_reactions}\n**Règles actives :** {active_rules}"
-                    )
-                ),
-                accessory=v73._thumbnail(self.bot),
-            )
-        )
+        # 15/12/2026 : même présentation que l'accueil à onglets, une ligne par
+        # outil (nom, état réel) avec son bouton « Configurer ».
+        en = language == language_runtime.LANG_EN
+        container.add_item(discord.ui.TextDisplay(f"# ⚙️ {title}\n{description}"))
         container.add_item(discord.ui.Separator())
 
         reactions_button = discord.ui.Button(
-            label="Automatic reactions" if language == language_runtime.LANG_EN else "Réactions automatiques",
-            style=discord.ButtonStyle.primary,
+            label="Configure" if en else "Configurer", style=discord.ButtonStyle.secondary,
         )
         rules_button = discord.ui.Button(
-            label="Channel rules" if language == language_runtime.LANG_EN else "Règles des salons",
-            style=discord.ButtonStyle.secondary,
+            label="Configure" if en else "Configurer", style=discord.ButtonStyle.secondary,
         )
 
         async def open_reactions(interaction: discord.Interaction):
@@ -2317,9 +2304,23 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         reactions_button.callback = open_reactions
         rules_button.callback = open_rules
-        container.add_item(discord.ui.ActionRow(reactions_button, rules_button))
+        def ligne(nom: str, etat: str, bouton: discord.ui.Button) -> None:
+            container.add_item(discord.ui.Section(discord.ui.TextDisplay(f"**{nom}**\n-# {etat}"), accessory=bouton))
 
-        word_button = discord.ui.Button(label="Réactions à des mots", style=discord.ButtonStyle.secondary)
+        ligne(
+            "Automatic reactions" if en else "Réactions automatiques",
+            (f"{active_reactions} active · emojis added to messages in a channel" if en
+             else f"{active_reactions} active(s) · emojis ajoutés aux messages d'un salon"),
+            reactions_button,
+        )
+        ligne(
+            "Channel rules" if en else "Règles des salons",
+            (f"{active_rules} active · images only, messages blocked" if en
+             else f"{active_rules} active(s) · images uniquement, messages interdits"),
+            rules_button,
+        )
+
+        word_button = discord.ui.Button(label="Configure" if en else "Configurer", style=discord.ButtonStyle.secondary)
         async def open_word_reactions(interaction: discord.Interaction):
             self.page = "word_reactions"
             await self.refresh(interaction)
@@ -2327,8 +2328,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         # 06/11/2026 : le compteur infini se configure aussi depuis /setup.
         compteur_button = discord.ui.Button(
-            label="Infinite counter" if language == language_runtime.LANG_EN else "Compteur infini",
-            style=discord.ButtonStyle.secondary,
+            label="Configure" if en else "Configurer", style=discord.ButtonStyle.secondary,
         )
 
         async def open_counter(interaction: discord.Interaction):
@@ -2350,7 +2350,11 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             )
 
         compteur_button.callback = open_counter
-        container.add_item(discord.ui.ActionRow(word_button, compteur_button))
+        ligne("Word reactions" if en else "Réactions à des mots",
+              "SentriX reacts when a word is written" if en else "SentriX réagit quand un mot est écrit", word_button)
+        ligne("Infinite counter" if en else "Compteur infini",
+              "Members count together in a channel" if en else "Les membres comptent ensemble dans un salon",
+              compteur_button)
         self._add_navigation(container)
         self.add_item(container)
 

@@ -156,3 +156,20 @@ asyncio.run(main())
                          env={**__import__("os").environ, "DISCORD_TOKEN": "ci.fake.token"}, timeout=120)
     total = int(out.stdout.split("TOTAL")[-1].split()[0])
     assert total <= 40, total
+
+
+def test_rendu_commun_des_pages_en_lignes_propres():
+    # 15/12/2026 : Notifications, Niveaux… passent par le rendu commun. Une ligne
+    # par réglage (nom, valeur dessous), sans « ● TOUT EST PRÊT » en capitales.
+    import discord
+
+    from cogs.setup_components_v73 import _summary_from_embed
+
+    panel = discord.Embed(description="YouTube, Twitch et TikTok.")
+    panel.add_field(name="Sources", value="Aucune source configurée.")
+    panel.add_field(name="Permissions du bot", value="● TOUT EST PRÊT")
+    panel.add_field(name="Sources indépendantes", value="Explication technique")
+    texte = _summary_from_embed(panel)
+    assert "**Sources**\n-# Aucune source configurée." in texte
+    assert "**Permissions du bot**\n-# Tout est prêt" in texte
+    assert "Explication technique" not in texte and "YouTube, Twitch et TikTok." not in texte

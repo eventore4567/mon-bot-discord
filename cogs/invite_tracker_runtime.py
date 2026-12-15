@@ -123,35 +123,16 @@ async def _build_invitation_page(view) -> None:
     log_channel = view.guild.get_channel(int(log_id)) if log_id else None
     logs_enabled = bool(logs.get("enabled") and log_channel)
 
+    # 15/12/2026 : même présentation que l'accueil à onglets. Chaque partie a
+    # sa ligne (nom, salon · état) avec son interrupteur, son menu juste dessous.
     container = discord.ui.Container()
-    container.add_item(
-        discord.ui.Section(
-            discord.ui.TextDisplay(
-                t(
-                    "# 🔗 Invitations\nConfigurez le tracker d’invitations de **SentriX**.\n"
-                    "Gardez les logs techniques séparés du salon public affiché aux membres.",
-                    "# 🔗 Invites\nConfigure the **SentriX** invite tracker.\n"
-                    "Keep technical logs separate from the public feed shown to members.",
-                )
-            ),
-            accessory=v73._thumbnail(view.bot),
-        )
-    )
-
+    container.add_item(discord.ui.TextDisplay(t(
+        "# 🔗 Invitations\nSentriX retrouve qui a invité chaque nouveau membre.",
+        "# 🔗 Invites\nSentriX finds who invited each new member.",
+    )))
     container.add_item(discord.ui.Separator())
-    container.add_item(
-        discord.ui.TextDisplay(
-            t("### 1. Logs d’invitations\n", "### 1. Invite logs\n")
-            + t(
-                "Salon réservé aux informations techniques : invitation utilisée, code créé/supprimé et détails de détection.\n",
-                "Technical channel: used invite, created/deleted codes and detection details.\n",
-            )
-            + f"**{t('Salon', 'Channel')} :** "
-            + (log_channel.mention if log_channel else t("Non configuré", "Not configured"))
-            + f" · **{t('État', 'State')} :** "
-            + t("Activé" if logs_enabled else "Inactif", "Enabled" if logs_enabled else "Disabled")
-        )
-    )
+    etat = lambda on: t("activé", "on") if on else t("désactivé", "off")  # noqa: E731
+    aucun = t("aucun salon", "no channel")
 
     log_select = discord.ui.ChannelSelect(
         placeholder=t("Choisir le salon des logs d’invitations", "Choose the invite logs channel"),
@@ -180,14 +161,13 @@ async def _build_invitation_page(view) -> None:
         await view.refresh(interaction)
 
     log_select.callback = choose_log_channel
-    container.add_item(discord.ui.ActionRow(log_select))
 
     log_toggle = discord.ui.Button(
         label=t(
             "Désactiver les logs" if logs_enabled else "Activer les logs",
             "Disable logs" if logs_enabled else "Enable logs",
         ),
-        style=discord.ButtonStyle.danger if logs_enabled else discord.ButtonStyle.secondary,
+        style=discord.ButtonStyle.secondary,
     )
 
     async def toggle_logs(interaction: discord.Interaction):
@@ -209,28 +189,17 @@ async def _build_invitation_page(view) -> None:
         await view.refresh(interaction)
 
     log_toggle.callback = toggle_logs
-    container.add_item(discord.ui.ActionRow(log_toggle))
-
-    container.add_item(discord.ui.Separator())
-    problem_text = f"\n⚠️ {feed_problem}" if feed_problem else ""
-    container.add_item(
+    container.add_item(discord.ui.Section(
         discord.ui.TextDisplay(
-            t("### 2. Salon public\n", "### 2. Public feed\n")
-            + t(
-                "Les arrivées et départs sont affichés dans la langue choisie pour ce serveur.\n\n"
-                "**Arrivée :** `@membre a été invité par @inviteur et possède maintenant 10 invitations.`\n"
-                "**Départ :** `pseudo a quitté le serveur. Il avait été invité par @inviteur.`\n\n",
-                "Joins and leaves are displayed in the language selected for this server.\n\n"
-                "**Join:** `@member was invited by @inviter and now has 10 invites.`\n"
-                "**Leave:** `name left the server. They had been invited by @inviter.`\n\n",
-            )
-            + f"**{t('Salon', 'Channel')} :** "
-            + (feed_channel.mention if feed_channel else t("Non configuré", "Not configured"))
-            + f" · **{t('État', 'State')} :** "
-            + t("Activé" if feed_enabled else "Inactif", "Enabled" if feed_enabled else "Disabled")
-            + problem_text
-        )
-    )
+            t("**Logs techniques**\n-# ", "**Technical logs**\n-# ")
+            + (log_channel.mention if log_channel else aucun) + " · " + etat(logs_enabled)
+            + t(" · code utilisé, créé ou supprimé", " · used, created or deleted codes")
+        ),
+        accessory=log_toggle,
+    ))
+    container.add_item(discord.ui.ActionRow(log_select))
+
+    problem_text = f" · ⚠️ {feed_problem}" if feed_problem else ""
 
     feed_select = discord.ui.ChannelSelect(
         placeholder=t("Choisir le salon public des invitations", "Choose the public invite feed channel"),
@@ -260,14 +229,13 @@ async def _build_invitation_page(view) -> None:
         await view.refresh(interaction)
 
     feed_select.callback = choose_feed_channel
-    container.add_item(discord.ui.ActionRow(feed_select))
 
     feed_toggle = discord.ui.Button(
         label=t(
             "Désactiver l’affichage" if feed_enabled else "Activer l’affichage",
             "Disable feed" if feed_enabled else "Enable feed",
         ),
-        style=discord.ButtonStyle.danger if feed_enabled else discord.ButtonStyle.success,
+        style=discord.ButtonStyle.secondary if feed_enabled else discord.ButtonStyle.success,
     )
     feed_test = discord.ui.Button(label=t("Tester le tracker", "Test tracker"), style=discord.ButtonStyle.secondary)
 
@@ -313,7 +281,21 @@ async def _build_invitation_page(view) -> None:
 
     feed_toggle.callback = toggle_feed
     feed_test.callback = test_feed
-    container.add_item(discord.ui.ActionRow(feed_toggle, feed_test))
+    container.add_item(discord.ui.Section(
+        discord.ui.TextDisplay(
+            t("**Salon public**\n-# ", "**Public feed**\n-# ")
+            + (feed_channel.mention if feed_channel else aucun) + " · " + etat(feed_enabled) + problem_text
+            + t("\n-# « @membre a été invité par @inviteur et possède maintenant 10 invitations. »",
+                "\n-# “@member was invited by @inviter and now has 10 invites.”")
+        ),
+        accessory=feed_toggle,
+    ))
+    container.add_item(discord.ui.ActionRow(feed_select))
+    container.add_item(discord.ui.Section(
+        discord.ui.TextDisplay(t("**Tester**\n-# Envoie un exemple dans le salon public",
+                                 "**Test**\n-# Sends an example to the public feed")),
+        accessory=feed_test,
+    ))
     view._add_navigation(container)
     view.add_item(container)
 
