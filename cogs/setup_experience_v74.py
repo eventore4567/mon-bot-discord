@@ -391,6 +391,54 @@ ONGLETS = (
     )),
 )
 
+
+def _BrouillonReglement(setup, source):
+    """Le configurateur Règlement sert de brouillon ; son « rafraîchir » met à jour /setup."""
+
+    async def maj() -> None:
+        # Après une publication : on retente d'afficher « Publié » tout de suite.
+        # Sinon, le prochain clic sur la page le montrera.
+        interaction = getattr(source, "interaction_setup", None)
+        if interaction is None or interaction.message is None:
+            return
+        try:
+            await setup.rebuild()
+            await interaction.followup.edit_message(interaction.message.id, view=setup, attachments=setup.fichiers())
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            logger.debug("Page Règlement non rafraîchie après publication.", exc_info=True)
+
+    source.refresh_message = maj
+    return source
+
+
+def _ModalTexteReglement(setup, brouillon):
+    from .verify_setup_interactive_v78 import RulesModal
+
+    modal = RulesModal(brouillon)
+
+    async def on_submit(interaction: discord.Interaction):
+        brouillon.rules_text = str(modal.rules.value).strip()[:3900]
+        await setup.refresh(interaction)
+
+    modal.on_submit = on_submit
+    return modal
+
+
+def _ModalImageReglement(setup, brouillon):
+    from .verify_setup_interactive_v78 import ImageModal, _safe_image
+
+    modal = ImageModal(brouillon)
+
+    async def on_submit(interaction: discord.Interaction):
+        try:
+            brouillon.image_url = _safe_image(str(modal.image.value))
+        except ValueError as exc:
+            return await interaction.response.send_message(str(exc), ephemeral=True)
+        await setup.refresh(interaction)
+
+    modal.on_submit = on_submit
+    return modal
+
 class SentriXSetupV74(v73.SentriXSetupV73):
     """Dernière façade du Setup : simple pour la sécurité, complète pour les tickets."""
 
@@ -1982,94 +2030,185 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         self.add_item(container)
 
     async def _build_rules_access(self) -> None:
+        """Règlement : une ligne par élément, réglable sur place.
+
+        15/12/2026 : « trop de trucs dans des trucs ». La page ouvrait un
+        second configurateur dans un autre message ; tout se règle maintenant
+        ici. Le brouillon garde les choix jusqu'à la publication, comme avant.
+        """
+        from utils import sentrix_emojis as icons
         from . import verify_setup_interactive_v78 as rules_setup
 
-        await self.bot.db.execute(rules_setup._SCHEMA)
-        conf = await self.bot.db.get_guild_config(self.guild.id)
-        row = await self.bot.db.fetchone(
-            "SELECT rules_text,image_url,message_id FROM dashboard_verification_panels WHERE guild_id=?",
-            (self.guild.id,),
+        brouillon = getattr(self, "_brouillon_reglement", None)
+        if brouillon is None:
+            source = await rules_setup.build_setup_view(self.bot, self.guild, self.author_id)
+            brouillon = _BrouillonReglement(self, source)
+            self._brouillon_reglement = brouillon
+        english = (
+            await language_runtime.get_language(self.bot, self.guild.id)
+            == language_runtime.LANG_EN
         )
-        row = dict(row) if row else {}
-
-        def conf_value(key: str, default=None):
-            try:
-                value = conf[key] if conf is not None else default
-            except (KeyError, IndexError, TypeError):
-                return default
-            return default if value is None else value
-
-        channel_id = conf_value("verification_channel")
-        role_id = conf_value("verify_role", conf_value("verification_role"))
-        channel = self.guild.get_channel(int(channel_id)) if channel_id else None
-        role = self.guild.get_role(int(role_id)) if role_id else None
-        rules_text = str(row.get("rules_text") or "").strip()
-        published = bool(row.get("message_id"))
-
-        language = await language_runtime.get_language(self.bot, self.guild.id)
-        english = language == language_runtime.LANG_EN
-
-        title = "Rules & access" if english else "Règlement & accès"
-        intro = (
-            "Configure the rules channel, Verified role, rules text, optional image and simple CAPTCHA from one place."
-            if english
-            else "Configurez le salon du règlement, le rôle Vérifié, le texte, l’image facultative et le CAPTCHA simple au même endroit."
-        )
-        status_lines = (
-            f"**Channel:** {channel.mention if channel else 'Not configured'}\n"
-            f"**Verified role:** {role.mention if role else 'Not configured'}\n"
-            f"**Rules text:** {'Configured' if rules_text else 'Not configured'}\n"
-            f"**Public panel:** {'Published' if published else 'Not published'}"
-            if english
-            else
-            f"**Salon :** {channel.mention if channel else 'Non configuré'}\n"
-            f"**Rôle Vérifié :** {role.mention if role else 'Non configuré'}\n"
-            f"**Règlement :** {'Configuré' if rules_text else 'Non configuré'}\n"
-            f"**Panneau public :** {'Publié' if published else 'Non publié'}"
-        )
+        t = (lambda fr, en: en) if english else (lambda fr, en: fr)
+        channel = self.guild.get_channel(brouillon.channel_id) if brouillon.channel_id else None
+        role = self.guild.get_role(brouillon.role_id) if brouillon.role_id else None
+        texte = brouillon.rules_text.strip()
+        publie = bool(brouillon.message_id)
 
         container = discord.ui.Container(accent_colour=0x6C57CC)
         v73.poser_banniere(container)
-        container.add_item(
-            discord.ui.Section(
-                discord.ui.TextDisplay(f"# 📜 {title}\n{intro}\n\n{status_lines}"),
-                accessory=v73._thumbnail(self.bot),
-            )
+        etat = (
+            t("Publié", "Published") if publie
+            else t("Pas encore publié : réglez les lignes, puis publiez.", "Not published yet: set each line, then publish.")
         )
+        container.add_item(discord.ui.TextDisplay(
+            f"# {icons.titre('rules', t('Règlement', 'Rules'))}\n"
+            + t("Les nouveaux membres lisent le règlement, l'acceptent et reçoivent le rôle choisi.",
+                "New members read the rules, accept them and get the chosen role.")
+            + f"\n-# {etat}"
+        ))
         container.add_item(discord.ui.Separator())
 
-        configure = discord.ui.Button(
-            label="Configure rules" if english else "Configurer le règlement",
-            style=discord.ButtonStyle.primary,
+        container.add_item(discord.ui.TextDisplay(
+            f"**{t('Salon', 'Channel')}**\n-# {channel.mention if channel else t('Aucun salon choisi', 'No channel chosen')}"
+        ))
+        salon = discord.ui.ChannelSelect(
+            placeholder=t("Choisir le salon du règlement", "Choose the rules channel"),
+            channel_types=[discord.ChannelType.text, discord.ChannelType.news],
+            min_values=1, max_values=1,
         )
 
-        async def open_configurator(interaction: discord.Interaction):
-            view = await rules_setup.build_setup_view(
-                self.bot,
-                self.guild,
-                interaction.user.id,
-            )
-            await panels.envoyer(
-                interaction.response,
-                view.panel(),
-                ephemere=True,
-            )
-            try:
-                view.message = await interaction.original_response()
-            except (discord.NotFound, discord.HTTPException):
-                view.message = None
+        async def choisir_salon(interaction: discord.Interaction):
+            brouillon.channel_id = int(salon.values[0].id)
+            await self.refresh(interaction)
 
-        configure.callback = open_configurator
-        boutons = [configure]
-        if published:
-            supprimer = discord.ui.Button(
-                label="Delete rules" if english else "Supprimer le règlement",
-                emoji="🗑️", style=discord.ButtonStyle.danger,
-            )
+        salon.callback = choisir_salon
+        container.add_item(discord.ui.ActionRow(salon))
 
-            async def delete_rules(interaction: discord.Interaction):
+        container.add_item(discord.ui.TextDisplay(
+            f"**{t('Rôle donné', 'Role given')}**\n-# {role.mention if role else t('Aucun rôle choisi', 'No role chosen')}"
+        ))
+        roles = discord.ui.RoleSelect(
+            placeholder=t("Choisir le rôle donné après acceptation", "Choose the role given after accepting"),
+            min_values=1, max_values=1,
+        )
+
+        async def choisir_role(interaction: discord.Interaction):
+            brouillon.role_id = int(roles.values[0].id)
+            await self.refresh(interaction)
+
+        roles.callback = choisir_role
+        container.add_item(discord.ui.ActionRow(roles))
+        container.add_item(discord.ui.Separator())
+
+        apercu = texte.replace("\n", " · ")
+        if len(apercu) > 120:
+            apercu = apercu[:117].rstrip() + "…"
+        ecrire = discord.ui.Button(
+            label=t("Modifier", "Edit") if texte else t("Écrire", "Write"),
+            style=discord.ButtonStyle.secondary if texte else discord.ButtonStyle.primary,
+            emoji=icons.partiel("edit") or None,
+        )
+
+        async def ouvrir_texte(interaction: discord.Interaction):
+            await interaction.response.send_modal(_ModalTexteReglement(self, brouillon))
+
+        ecrire.callback = ouvrir_texte
+        container.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(f"**{t('Texte', 'Text')}**\n-# {apercu or t('Pas encore écrit', 'Not written yet')}"),
+            accessory=ecrire,
+        ))
+
+        image = discord.ui.Button(
+            label=t("Changer", "Change") if brouillon.image_url else t("Ajouter", "Add"),
+            style=discord.ButtonStyle.secondary,
+            emoji=icons.partiel("image") or None,
+        )
+
+        async def ouvrir_image(interaction: discord.Interaction):
+            await interaction.response.send_modal(_ModalImageReglement(self, brouillon))
+
+        image.callback = ouvrir_image
+        container.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(
+                f"**{t('Image', 'Image')}**\n-# "
+                + (t("Image ajoutée", "Image added") if brouillon.image_url else t("Facultative · aucune", "Optional · none"))
+            ),
+            accessory=image,
+        ))
+
+        captcha = discord.ui.Button(
+            label=t("Désactiver", "Turn off") if brouillon.captcha_enabled else t("Activer", "Turn on"),
+            style=discord.ButtonStyle.secondary,
+        )
+
+        async def basculer_captcha(interaction: discord.Interaction):
+            brouillon.captcha_enabled = not brouillon.captcha_enabled
+            await self.refresh(interaction)
+
+        captcha.callback = basculer_captcha
+        container.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(
+                "**CAPTCHA**\n-# "
+                + (t(f"Activé · {brouillon.captcha_max_attempts} tentative(s)",
+                     f"On · {brouillon.captcha_max_attempts} attempt(s)")
+                   if brouillon.captcha_enabled else t("Désactivé", "Off"))
+            ),
+            accessory=captcha,
+        ))
+        if brouillon.captcha_enabled:
+            essais = discord.ui.Button(label=t("Changer", "Change"), style=discord.ButtonStyle.secondary)
+
+            async def changer_essais(interaction: discord.Interaction):
+                choix = (1, 3, 5, 10)
+                actuel = brouillon.captcha_max_attempts
+                brouillon.captcha_max_attempts = choix[(choix.index(actuel) + 1) % len(choix)] if actuel in choix else 3
+                await self.refresh(interaction)
+
+            essais.callback = changer_essais
+            container.add_item(discord.ui.Section(
+                discord.ui.TextDisplay(
+                    f"**{t('Tentatives', 'Attempts')}**\n-# "
+                    + t(f"{brouillon.captcha_max_attempts} essai(s) avant échec",
+                        f"{brouillon.captcha_max_attempts} try(ies) before failing")
+                ),
+                accessory=essais,
+            ))
+        container.add_item(discord.ui.TextDisplay(
+            "-# " + t("En publiant, SentriX configure les salons tout seul : les nouveaux ne voient que le "
+                      "règlement, puis les salons membres une fois vérifiés. 10 secondes pour annuler.",
+                      "When you publish, SentriX sets up the channels: newcomers only see the rules, then "
+                      "member channels once verified. 10 seconds to cancel.")
+        ))
+        container.add_item(discord.ui.Separator())
+
+        retour = discord.ui.Button(label=t("Retour", "Back"), style=discord.ButtonStyle.secondary, emoji="↩️")
+
+        async def revenir(interaction: discord.Interaction):
+            section = getattr(self, "_section", None)
+            self.page = f"section:{section}" if section else None
+            self.backend = self._new_backend(None)
+            await self.refresh(interaction)
+
+        retour.callback = revenir
+        publier = discord.ui.Button(
+            label=t("Republier", "Publish again") if publie else t("Publier le règlement", "Publish the rules"),
+            style=discord.ButtonStyle.success,
+            emoji=icons.partiel("check") or None,
+        )
+
+        async def publier_reglement(interaction: discord.Interaction):
+            brouillon.interaction_setup = interaction
+            await brouillon.publish(interaction)
+
+        publier.callback = publier_reglement
+        boutons = [retour, publier]
+        if publie:
+            supprimer = discord.ui.Button(label=t("Retirer", "Remove"), emoji="🗑️", style=discord.ButtonStyle.danger)
+
+            async def retirer(interaction: discord.Interaction):
                 await interaction.response.defer()
                 await rules_setup.delete_published_rules(self.bot, self.guild)
+                brouillon.message_id = None
                 await self.refresh(interaction)
                 await interaction.followup.send(
                     "🗑️ Règlement retiré. Les permissions des salons n’ont pas changé : "
@@ -2077,17 +2216,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
                     ephemeral=True,
                 )
 
-            supprimer.callback = delete_rules
+            supprimer.callback = retirer
             boutons.append(supprimer)
         container.add_item(discord.ui.ActionRow(*boutons))
-        # Plus de bouton de verrouillage : publier le règlement configure les
-        # salons tout seul, avec 10 secondes pour annuler.
-        container.add_item(discord.ui.TextDisplay(
-            "-# En publiant le règlement, SentriX configure les salons tout seul : "
-            "les nouveaux ne voient que le règlement, puis les salons membres une fois "
-            "vérifiés. 10 secondes pour annuler."
-        ))
-        self._add_navigation(container)
         self.add_item(container)
 
     async def _build_automation(self) -> None:

@@ -56,8 +56,11 @@ def _page(monkeypatch):
     monkeypatch.setattr(v74.v73, "poser_banniere", lambda _c: None)
     monkeypatch.setattr(v74.v73, "_thumbnail", lambda _b: discord.ui.Thumbnail("https://example.com/a.png"))
     ajoutes = []
+    # 15/12/2026 : la page Règlement se règle sur place et garde un brouillon
+    # au nom de l'auteur du /setup : la fausse vue porte donc author_id.
     vue = SimpleNamespace(
         bot=bot, guild=guild, add_item=ajoutes.append, _add_navigation=lambda _c: None,
+        author_id=1,
     )
     asyncio.run(v74.SentriXSetupV74._build_rules_access(vue))
     return ajoutes, guild, [reglement, staff]
@@ -76,3 +79,18 @@ def test_publier_suffit_plus_aucun_bouton_de_verrouillage(monkeypatch):
     textes = " ".join(i.content for i in items if isinstance(i, discord.ui.TextDisplay))
     assert "10 secondes pour annuler" in textes
     assert all(not salon.ecritures for salon in salons)
+
+
+def test_le_reglement_se_regle_sur_place_sans_second_configurateur(monkeypatch):
+    # 15/12/2026 : « trop de trucs dans des trucs ». Salon, rôle, texte, image
+    # et CAPTCHA sont sur la page même ; plus de bouton qui ouvre un autre message.
+    ajoutes, _guild, _salons = _page(monkeypatch)
+    items = [item for container in ajoutes for item in container.walk_children()]
+    labels = [str(getattr(i, "label", "") or "") for i in items if isinstance(i, discord.ui.Button)]
+    assert "Configurer le règlement" not in labels
+    assert any(isinstance(i, discord.ui.ChannelSelect) for i in items)
+    assert any(isinstance(i, discord.ui.RoleSelect) for i in items)
+    assert "Republier" in labels and "Retirer" in labels  # message_id=99 : déjà publié
+    textes = " ".join(i.content for i in items if isinstance(i, discord.ui.TextDisplay))
+    assert "Respect" in textes
+    assert sum(1 for c in ajoutes for _ in c.walk_children()) + len(ajoutes) <= 40
