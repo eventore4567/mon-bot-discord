@@ -193,7 +193,6 @@ async def _build_invitation_page(view) -> None:
         discord.ui.TextDisplay(
             t("**Logs techniques**\n-# ", "**Technical logs**\n-# ")
             + (log_channel.mention if log_channel else aucun) + " · " + etat(logs_enabled)
-            + t(" · code utilisé, créé ou supprimé", " · used, created or deleted codes")
         ),
         accessory=log_toggle,
     ))
@@ -285,15 +284,12 @@ async def _build_invitation_page(view) -> None:
         discord.ui.TextDisplay(
             t("**Salon public**\n-# ", "**Public feed**\n-# ")
             + (feed_channel.mention if feed_channel else aucun) + " · " + etat(feed_enabled) + problem_text
-            + t("\n-# « @membre a été invité par @inviteur et possède maintenant 10 invitations. »",
-                "\n-# “@member was invited by @inviter and now has 10 invites.”")
         ),
         accessory=feed_toggle,
     ))
     container.add_item(discord.ui.ActionRow(feed_select))
     container.add_item(discord.ui.Section(
-        discord.ui.TextDisplay(t("**Tester**\n-# Envoie un exemple dans le salon public",
-                                 "**Test**\n-# Sends an example to the public feed")),
+        discord.ui.TextDisplay(t("**Tester**", "**Test**")),
         accessory=feed_test,
     ))
     view._add_navigation(container)

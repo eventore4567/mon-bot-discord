@@ -172,7 +172,7 @@ class WelcomeSetupView(CompleteView):
             ids = await welcome_autoroles.configured_ids(self.bot, self.guild.id)
             roles = " ".join(f"<@&{v}>" for v in ids if self.guild.get_role(v)) or "Aucun"
             box.add_item(discord.ui.TextDisplay(
-                f"**Rôles donnés à l’arrivée**\n-# {roles} · se règlent dans Rôles automatiques"
+                f"**Rôles donnés à l’arrivée**\n-# {roles}"
             ))
 
         # text et options sont définis plus bas : ces relais les appellent au clic.
@@ -319,11 +319,6 @@ class WelcomeSetupView(CompleteView):
             self.options = False
             await self.refresh(i)
 
-        box.add_item(discord.ui.Section(
-            discord.ui.TextDisplay("**Tester**\n-# Envoie le message dans le salon, comme pour un vrai membre"),
-            accessory=button("Envoyer un test dans le salon", test),
-        ))
-        box.add_item(discord.ui.TextDisplay("-# Variables du message : {mention}, {username}, {server}."))
         box.add_item(discord.ui.Separator())
         interrupteur = button("Désactiver" if enabled else "Activer", toggle)
         if not enabled:
@@ -331,13 +326,10 @@ class WelcomeSetupView(CompleteView):
         box.add_item(
             discord.ui.ActionRow(
                 interrupteur,
-                button("Aperçu du texte en privé", preview),
-                button(
-                    "Configurer le départ"
-                    if self.kind == "welcome"
-                    else "Configurer la bienvenue",
-                    other,
-                ),
+                # 15/12/2026 : boutons courts en bas, comme la maquette validée.
+                button("Tester", test),
+                button("Aperçu en privé", preview),
+                button("Départs" if self.kind == "welcome" else "Bienvenue", other),
             )
         )
         return self.finish(box)
@@ -350,7 +342,9 @@ def private_preview(title, text):
 
 
 async def build_welcome_page(owner, kind):
-    view = await WelcomeSetupView(owner.bot, owner.guild, owner.author_id, kind).build()
+    view = WelcomeSetupView(owner.bot, owner.guild, owner.author_id, kind)
+    view._lignes_en = getattr(owner, "_lignes_en", False)
+    await view.build()
     for item in list(view.children):
         view.remove_item(item)
         owner.add_item(item)

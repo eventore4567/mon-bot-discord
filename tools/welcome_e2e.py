@@ -238,7 +238,7 @@ async def main() -> int:
     # 7 — Aperçu depuis les pages Bienvenue et Départs : vrai message, aucune notification.
     for page, label in (("welcome", "Bienvenue"), ("goodbye", "Départs")):
         view = await setup_page(bot, guild, page)
-        button = control(view, lambda i: getattr(i, "label", None) == "Envoyer un test dans le salon")
+        button = control(view, lambda i: getattr(i, "label", None) == "Tester")
         check(button is not None, f"page {label} : bouton Aperçu présent")
         if button is None:
             continue

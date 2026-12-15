@@ -99,8 +99,8 @@ async def build(bot, guild, page: str | None, *, securite: str | None = None):
     elif page is not None:
         view.page = page
         view.backend = view._new_backend(page)
-        view.clear_items()
-        await view._build_page(page)
+        # Le vrai chemin de /setup (rebuild) : mise en page sobre et icônes comprises.
+        await view.rebuild()
     return view
 
 
