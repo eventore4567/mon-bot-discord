@@ -2361,32 +2361,26 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             if settings.get("voice_channel_id")
             else None
         )
-        status = discord.ui.Button(
-            label="Activé" if settings.get("enabled") else "Désactivé",
-            style=discord.ButtonStyle.success if settings.get("enabled") else discord.ButtonStyle.secondary,
-            disabled=True,
-        )
+        # 15/12/2026 : même présentation que l'accueil à onglets (état sous le
+        # titre, une ligne par réglage) au lieu d'un faux bouton d'état grisé.
         container = discord.ui.Container(accent_colour=0x6C57CC)
         v73.poser_banniere(container)
-        container.add_item(
-            discord.ui.Section(
-                discord.ui.TextDisplay(
-                    "# 🎵 Musique\n"
-                    "Choisissez le **vocal musique** puis activez le système. "
-                    "Quand un membre rejoint ce vocal, SentriX le mentionne dans le chat du vocal "
-                    "et affiche le petit lecteur musique.\n\n"
-                    f"Vocal actuel : **{channel.mention if channel else 'Non configuré'}**"
-                ),
-                accessory=status,
-            )
-        )
+        container.add_item(discord.ui.TextDisplay(
+            "# 🎵 Musique\n"
+            "Quand un membre rejoint le vocal musique, SentriX affiche le petit lecteur dans le chat du vocal.\n"
+            f"-# {'Activé' if settings.get('enabled') else 'Désactivé'}"
+        ))
         container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(
+            f"**Vocal musique**\n-# {channel.mention if channel else 'Non configuré'}"
+        ))
 
         voice_select = discord.ui.ChannelSelect(
             placeholder="Choisir le vocal musique",
             min_values=1,
             max_values=1,
             channel_types=[discord.ChannelType.voice],
+            default_values=[channel] if channel else [],
         )
 
         async def choose_voice(interaction: discord.Interaction):
@@ -2445,7 +2439,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         activate.callback = activate_music
         disable.callback = disable_music
-        container.add_item(discord.ui.ActionRow(activate, disable))
+        # Un seul interrupteur : le bouton qui a un sens dans l'état actuel.
+        disable.style = discord.ButtonStyle.secondary
+        container.add_item(discord.ui.ActionRow(disable if settings.get("enabled") else activate))
         self._add_navigation(container)
         self.add_item(container)
 
