@@ -1873,35 +1873,24 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         else:
             channel_text = "All channels" if english else "Tous les salons"
 
+        # 15/12/2026 : même présentation que l'accueil à onglets : l'état sous
+        # le titre, puis une ligne par réglage avec son menu ou son bouton.
         container = discord.ui.Container(accent_colour=0x6C57CC)
         v73.poser_banniere(container)
-        container.add_item(
-            discord.ui.Section(
-                discord.ui.TextDisplay(
-                    (
-                        "# 🤖 AI\nChoose exactly where SentriX may answer. "
-                        "Natural replies and AI commands use the same channel list."
-                        if english
-                        else "# 🤖 IA\nChoisissez exactement où SentriX peut répondre. "
-                        "Les réponses naturelles et les commandes IA utilisent la même liste de salons."
-                    )
-                    + "\n\n"
-                    + (
-                        f"**State:** {'Enabled' if settings['enabled'] else 'Disabled'}\n"
-                        f"**Allowed channels:** {channel_text}\n"
-                        f"**Limits:** {settings['cooldown_seconds']} s · "
-                        f"{settings['per_minute_limit']}/min · {settings['daily_limit']}/day"
-                        if english
-                        else f"**État :** {'Activée' if settings['enabled'] else 'Désactivée'}\n"
-                        f"**Salons autorisés :** {channel_text}\n"
-                        f"**Limites :** {settings['cooldown_seconds']} s · "
-                        f"{settings['per_minute_limit']}/min · {settings['daily_limit']}/jour"
-                    )
-                ),
-                accessory=v73._thumbnail(self.bot),
+        container.add_item(discord.ui.TextDisplay(
+            (
+                "# 🤖 AI\nSentriX answers members in the channels you choose."
+                if english
+                else "# 🤖 IA\nSentriX répond aux membres dans les salons que vous choisissez."
             )
-        )
+            + "\n-# "
+            + (("Enabled" if settings["enabled"] else "Disabled") if english
+               else ("Activée" if settings["enabled"] else "Désactivée"))
+        ))
         container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(
+            ("**Allowed channels**\n-# " if english else "**Salons autorisés**\n-# ") + channel_text
+        ))
 
         channels = discord.ui.ChannelSelect(
             placeholder=(
@@ -1941,7 +1930,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
                 if english
                 else ("Désactiver l’IA" if settings["enabled"] else "Activer l’IA")
             ),
-            style=discord.ButtonStyle.danger if settings["enabled"] else discord.ButtonStyle.success,
+            style=discord.ButtonStyle.secondary if settings["enabled"] else discord.ButtonStyle.success,
         )
         limits = discord.ui.Button(
             label="Edit limits" if english else "Modifier les limites",
@@ -1966,7 +1955,14 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         toggle.callback = toggle_ai
         limits.callback = edit_limits
-        container.add_item(discord.ui.ActionRow(toggle, limits))
+        container.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(
+                ("**Limits**\n-# " if english else "**Limites**\n-# ")
+                + f"{settings['cooldown_seconds']} s · {settings['per_minute_limit']}/min · "
+                + f"{settings['daily_limit']}/{'day' if english else 'jour'}"
+            ),
+            accessory=limits,
+        ))
 
         # 25/11/2026 : quotas par rôle (venaient de +airolequota, jamais chargé
         # en production depuis août). Un rôle, puis sa limite par jour.
@@ -1975,14 +1971,13 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             f"• <@&{rid}> : **{lim}/{'day' if english else 'jour'}**"
             for rid, lim in sorted(quotas.items(), key=lambda x: -x[1])[:10]
         ]
-        container.add_item(discord.ui.Separator())
         container.add_item(discord.ui.TextDisplay(
-            ("### 🎚️ Limits per role\n" if english else "### 🎚️ Limites par rôle\n")
+            ("**Limits per role**\n" if english else "**Limites par rôle**\n")
             + ("\n".join(lignes) if lignes else (
-                "-# No role has its own limit." if english else "-# Aucun rôle n'a de limite propre."
+                "-# No role has its own limit" if english else "-# Aucun rôle n'a de limite propre"
             ))
-            + ("\n-# The highest limit among a member's roles applies." if english
-               else "\n-# La plus haute limite parmi les rôles d'un membre s'applique.")
+            + (" · the highest one among a member's roles applies" if english and not lignes
+               else " · la plus haute parmi les rôles d'un membre s'applique" if not lignes else "")
         ))
         role_choisi = getattr(self, "_role_quota_ia", None)
         role_select = discord.ui.RoleSelect(
@@ -2026,6 +2021,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
             limite_select.callback = choisir_limite
             container.add_item(discord.ui.ActionRow(limite_select))
+        # L'interrupteur juste au-dessus du bas de page, comme Musique.
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.ActionRow(toggle))
         self._add_navigation(container)
         self.add_item(container)
 
