@@ -28,7 +28,8 @@ def test_one_select_setup_home_does_not_toggle_modules():
     assert "ModuleSwitchSelect" not in home
     assert "toggle_module_switch" not in home
     # Bouton bilingue : « Fermer » en français, « Close » en anglais.
-    assert 'label="Close" if english else "Fermer"' in home
+    # 15/12/2026 : l'accueil à onglets passe par le raccourci t(fr, en).
+    assert 'label=t("Fermer", "Close")' in home
     assert "Installer" not in home
 
 

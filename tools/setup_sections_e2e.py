@@ -28,12 +28,14 @@ def bouton(view, libelle):
     return control(view, lambda i: isinstance(i, discord.ui.Button) and i.label == libelle)
 
 
-def fiche(view, cle):
-    """Le bouton « Ouvrir » de la fiche d'une section, sur l'accueil (23/11/2026)."""
-    from cogs import setup_experience_v74 as v74
-
-    ouvrir = [i for i in view.walk_children() if isinstance(i, discord.ui.Button) and i.label == "Ouvrir"]
-    return ouvrir[[s[0] for s in v74.SECTIONS].index(cle)]
+def ligne(view, nom):
+    """Le « Configurer » de la ligne « nom » sur l'accueil à onglets (15/12/2026)."""
+    for section in view.walk_children():
+        if isinstance(section, discord.ui.Section) and any(
+            isinstance(c, discord.ui.TextDisplay) and c.content.startswith(f"**{nom}**") for c in section.children
+        ):
+            return section.accessory
+    return None
 
 
 async def cliquer(bot, item):
@@ -51,31 +53,30 @@ async def main() -> int:
     view.clear_items()
     await view._build_home()
 
+    # 15/12/2026 : « trop de trucs dans des trucs ». Accueil à onglets : un
+    # onglet montre ses réglages en lignes (nom, état, « Configurer »).
     texte_accueil = "\n".join(i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay))
-    noms = [s[1] for s in v74.SECTIONS]
-    ouvrir = [i for i in view.walk_children() if isinstance(i, discord.ui.Button) and i.label == "Ouvrir"]
-    check(all(f"**{nom}**" in texte_accueil for nom in noms) and len(ouvrir) == 6,
-          "l'accueil présente les six sections en fiches, chacune avec « Ouvrir »", str(noms))
+    labels = [i.label for i in view.walk_children() if isinstance(i, discord.ui.Button)]
+    check(all(o[1] in labels for o in v74.ONGLETS) and "Ouvrir" not in labels,
+          "l'accueil a un onglet par catégorie, sans « Ouvrir » intermédiaire", str(labels))
+    check(all(ligne(view, nom) is not None for _c, nom, _en in v74.ONGLETS[0][4]),
+          "l'onglet Arrivées liste ses réglages, dont le règlement", texte_accueil)
     check("⬜" not in texte_accueil and "🟩" not in texte_accueil, "plus de barre de carrés sur l'accueil")
     check(control(view, lambda i: isinstance(i, discord.ui.Select)) is None,
           "l'accueil n'a plus le menu de 22 entrées")
 
-    # Communauté garde la présentation « une ligne + Ouvrir » ; Sécurité et
-    # Modération sont des panneaux tout-en-un (étapes 2 et 3).
-    await cliquer(bot, fiche(view, "communaute"))
-    check(view.page == "section:communaute" and bouton(view, "Ouvrir") is not None,
-          "une section s'ouvre et liste ses réglages", str(view.page))
+    await cliquer(bot, bouton(view, "Fonctions"))
+    check(ligne(view, "Tickets") is not None and ligne(view, "Règlement") is None
+          and bouton(view, "Fonctions").disabled,
+          "un onglet remplace les lignes affichées, dans le même message")
+    await cliquer(bot, bouton(view, "Arrivées"))
 
-    ouvrir = [b for b in view.walk_children() if isinstance(b, discord.ui.Button) and b.label == "Ouvrir"]
-    await cliquer(bot, ouvrir[2])
-    check(view.page == "roles", "« Ouvrir » mène au réglage", str(view.page))
-
-    await cliquer(bot, bouton(view, "Retour"))
-    check(view.page == "section:communaute", "« Retour » revient à la section, pas à l'accueil", str(view.page))
+    await cliquer(bot, ligne(view, "Rôles automatiques"))
+    check(view.page == "roles", "« Configurer » mène directement au réglage", str(view.page))
 
     await cliquer(bot, bouton(view, "Retour"))
     check(view.page is None and bouton(view, "Activer toutes les protections") is not None,
-          "« Retour » de la section revient à l'accueil")
+          "« Retour » d'un réglage revient à l'accueil", str(view.page))
 
     avant = await securite_simple.etats(view)
     await cliquer(bot, bouton(view, "Activer toutes les protections"))
@@ -163,6 +164,17 @@ async def main() -> int:
     check(view.page == "security" and bouton(view, "Retour à /setup") is not None
           and "personnaliser" in texte_avance,
           "« Réglages avancés » ouvre directement l'écran « Personnaliser »", texte_avance[:120])
+    # Même promesse depuis l'accueil (onglet Protection → « Réglages avancés »),
+    # sur un /setup qui n'est jamais passé par la section (remarque Codex, PR 783).
+    view._securite_mode = "simple"
+    view.page = None
+    view.clear_items()
+    await view._build_home()
+    await cliquer(bot, bouton(view, "Protection"))
+    await cliquer(bot, ligne(view, "Réglages avancés"))
+    texte_avance = "\n".join(i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay))
+    check(view.page == "security" and "personnaliser" in texte_avance,
+          "accueil → Protection → « Réglages avancés » ouvre aussi l'écran complet", texte_avance[:120])
 
     # Section Modération (étape 3) : seuil sur place, logs en un choix.
     view.page = "section:moderation"

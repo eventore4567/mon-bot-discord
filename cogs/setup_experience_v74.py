@@ -351,6 +351,45 @@ NOMS_EN = {
     "notifications": "Notifications", "music": "Music", "invitations": "Invites",
 }
 
+#: 15/12/2026 : « trop de trucs dans des trucs, personne ne s'y retrouve ».
+#: Accueil à onglets : un onglet affiche ses réglages dans le même message,
+#: une ligne chacun (nom, état réel, « Configurer »). Plus de sous-menu.
+#: (clé, nom, nom anglais, icône, [(cible, nom, nom anglais)]). Une cible
+#: « section:… » garde la page de section existante (interrupteurs à elle).
+ONGLETS = (
+    ("arrivees", "Arrivées", "New members", "member_join", (
+        ("rules_access", "Règlement", "Rules"),
+        ("welcome", "Bienvenue", "Welcome"),
+        ("goodbye", "Départs", "Goodbye"),
+        ("roles", "Rôles automatiques", "Auto roles"),
+        ("notifications", "Notifications", "Notifications"),
+    )),
+    ("protection", "Protection", "Protection", "security", (
+        ("section:securite", "Protections du serveur", "Server protections"),
+        ("security", "Réglages avancés", "Advanced settings"),
+    )),
+    ("moderation", "Modération", "Moderation", "mod", (
+        ("section:moderation", "Sanctions", "Sanctions"),
+        ("logs", "Logs", "Logs"),
+        ("invitations", "Invitations", "Invites"),
+    )),
+    ("fonctions", "Fonctions", "Features", "level", (
+        ("tickets", "Tickets", "Tickets"),
+        ("suggestions", "Suggestions", "Suggestions"),
+        ("levels", "Niveaux", "Levels"),
+        ("economy", "Économie", "Economy"),
+        ("music", "Musique", "Music"),
+        ("ai", "Intelligence artificielle", "Artificial intelligence"),
+    )),
+    ("outils", "Outils", "Tools", "tools", (
+        ("embeds", "Embeds", "Embeds"),
+        ("custom_commands", "Commandes personnalisées", "Custom commands"),
+        ("snippets", "Messages enregistrés", "Saved messages"),
+        ("recurring_messages", "Messages programmés", "Scheduled messages"),
+        ("automation", "Automatisations", "Automations"),
+        ("prefixes", "Préfixes", "Prefixes"),
+    )),
+)
 
 class SentriXSetupV74(v73.SentriXSetupV73):
     """Dernière façade du Setup : simple pour la sécurité, complète pour les tickets."""
@@ -452,12 +491,11 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         await cog.open_builder_from_interaction(interaction)
 
     async def _build_home(self) -> None:
-        """Accueil : l'état du serveur, six sections, et un bouton pour tout protéger.
+        """Accueil à onglets : un onglet, ses réglages en lignes, « Configurer ».
 
-        22/11/2026 : « refais tout le setup, plus simple, plus beau ». L'accueil
-        alignait un menu de 22 entrées sans ordre. Les mêmes pages sont rangées
-        en six sections ; chaque section liste ses réglages avec leur état.
-        Aucun réglage n'a changé de place : seul le chemin pour y arriver.
+        15/12/2026 : « trop de trucs dans des trucs ». Les six sections
+        cachaient chaque réglage derrière un « Ouvrir » ; l'onglet les montre
+        tous, avec leur état réel. Aucun réglage n'a changé : seul le chemin.
         """
         from utils import sentrix_emojis as icons
         from . import securite_simple
@@ -471,75 +509,88 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         self._section = None
 
         states = await setup_ui.module_switch_states(self.bot, self.guild.id)
-        labels = dict(setup_ui.MODULE_SWITCHES)
-        actifs = [key for key in labels if states.get(key) == "enabled"]
-        a_terminer = [key for key in labels if states.get(key) in {"empty", "not_configured"}]
         resume = await self._resume_protection(english)
         protegees, total = resume["protegees"], resume["total"]
+
+        onglet = next((o for o in ONGLETS if o[0] == getattr(self, "_onglet", None)), ONGLETS[0])
+        self._onglet = onglet[0]
+        t = (lambda fr, en: en) if english else (lambda fr, en: fr)
 
         container = discord.ui.Container(accent_colour=0x6C57CC)
         v73.poser_banniere(container)
         container.add_item(discord.ui.Section(
             discord.ui.TextDisplay(
-                (
-                    "# SentriX setup\n"
-                    f"**{self.guild.name}** · {len(actifs)} of {len(labels)} modules enabled"
-                ) if english else (
-                    "# Configuration SentriX\n"
-                    f"**{self.guild.name}** · {len(actifs)} modules actifs sur {len(labels)}"
-                )
+                f"# {icons.titre('settings', 'Configuration')}\n-# SentriX · {self.guild.name}"
             ),
             accessory=v73._thumbnail(self.bot),
         ))
-        container.add_item(discord.ui.Separator())
-
-        # 23/11/2026 : « le plus beau et le plus facile, bien placé, pas bourrin,
-        # comme Raid Protect ». Plus de barre de carrés ni de rangées de boutons
-        # gris : une fiche par section — icône, nom, résumé en une ligne — et un
-        # bouton « Ouvrir » aligné à droite.
-        bouclier = icons.emoji("sentrix_bouclier")
-        etat = (
-            f"{bouclier if bouclier.startswith('<') else '🛡️'} **{protegees}/{total}** "
-            + ("protections on" if english else "protections actives")
-            + " · " + resume["verdict"]
+        intro = t(
+            "Les réglages de SentriX pour ce serveur. Pour commencer, regardez **Arrivées** "
+            "(règlement, vérification) et **Protection** (anti-raid, anti-nuke). "
+            "Tout changement s'applique tout de suite.",
+            "SentriX settings for this server. To start, look at **New members** "
+            "(rules, verification) and **Protection** (anti-raid, anti-nuke). "
+            "Every change applies right away.",
         )
-        if a_terminer:
-            noms = ", ".join(self._nom_cle(key, english) for key in a_terminer)
-            etat += "\n-# " + ("To finish: " if english else "À terminer : ") + noms
-        container.add_item(discord.ui.TextDisplay(etat))
-        container.add_item(discord.ui.Separator())
+        bouclier = icons.emoji("sentrix_bouclier")
+        intro += (
+            f"\n{bouclier if bouclier.startswith('<') else '🛡️'} **{protegees}/{total}** "
+            + t("protections actives", "protections on") + " · " + resume["verdict"]
+        )
+        container.add_item(discord.ui.TextDisplay(intro))
 
-        resumes = await self._resumes_sections(english, states, resume)
-        for cle, nom_fr, nom_en, _icone, _desc_fr, _desc_en, _pages in SECTIONS:
-            # 29/11/2026 : même règle que la page Sécurité, « vert = actif » : une
-            # section dont un module tourne a son bouton vert, sinon gris.
-            section_active = any(states.get(page) == "enabled" for page in _pages)
-            ouvrir = discord.ui.Button(
-                label="Open" if english else "Ouvrir",
-                style=discord.ButtonStyle.success if section_active else discord.ButtonStyle.secondary,
-                emoji=icons.partiel("sentrix_fleche") or None,
+        onglets = []
+        for cle, nom_fr, nom_en, icone, _r in ONGLETS:
+            choisi = cle == onglet[0]
+            bouton = discord.ui.Button(
+                label=nom_en if english else nom_fr,
+                style=discord.ButtonStyle.primary if choisi else discord.ButtonStyle.secondary,
+                emoji=icons.partiel(icone) or None,
+                disabled=choisi,
             )
 
-            async def ouvrir_section(interaction: discord.Interaction, _cle=cle):
-                self._section = _cle
-                self.page = f"section:{_cle}"
-                self.backend = self._new_backend(None)
+            async def choisir(interaction: discord.Interaction, _cle=cle):
+                self._onglet = _cle
                 await self.refresh(interaction)
 
-            ouvrir.callback = ouvrir_section
+            bouton.callback = choisir
+            onglets.append(bouton)
+        container.add_item(discord.ui.ActionRow(*onglets))
+        container.add_item(discord.ui.Separator())
+
+        for cible, nom_fr, nom_en in onglet[4]:
+            etat_ligne, a_faire = await self._etat_accueil(cible, english, states, resume)
+            configurer = discord.ui.Button(
+                label="Configure" if english else "Configurer",
+                # Bleu : il reste quelque chose à faire ; gris : rien à signaler.
+                style=discord.ButtonStyle.primary if a_faire else discord.ButtonStyle.secondary,
+                emoji=icons.partiel("settings") or None,
+            )
+
+            async def ouvrir(interaction: discord.Interaction, _cible=cible):
+                if _cible.startswith("section:"):
+                    self._section = _cible.split(":", 1)[1]
+                    self.page = _cible
+                    self.backend = self._new_backend(None)
+                    return await self.refresh(interaction)
+                if _cible == "security":
+                    # La ligne s'appelle « Réglages avancés » : on ouvre l'écran
+                    # complet, comme le bouton du même nom dans la section.
+                    self._securite_mode = "detail"
+                await self._ouvrir_page(interaction, _cible, english)
+
+            configurer.callback = ouvrir
             container.add_item(discord.ui.Section(
-                discord.ui.TextDisplay(
-                    f"{icone_section(cle)} **{nom_en if english else nom_fr}**\n-# {resumes.get(cle, '')}"
-                ),
-                accessory=ouvrir,
+                discord.ui.TextDisplay(f"**{nom_en if english else nom_fr}**\n-# {etat_ligne}"),
+                accessory=configurer,
             ))
         container.add_item(discord.ui.Separator())
 
         tout = discord.ui.Button(
             label=(
-                ("All protections on" if english else "Toutes les protections sont actives")
+                t("Toutes les protections sont actives", "All protections on")
                 if protegees == total
-                else ("Turn on every protection" if english else "Activer toutes les protections")
+                else t("Activer toutes les protections", "Turn on every protection")
             ),
             style=discord.ButtonStyle.success,
             emoji=icons.partiel("security") or None,
@@ -550,59 +601,57 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             await securite_simple._activer(self, interaction)
 
         tout.callback = tout_activer
-        close = discord.ui.Button(
-            label="Close" if english else "Fermer",
-            style=discord.ButtonStyle.secondary,
-            emoji=icons.partiel("close"),
-        )
+        langue = discord.ui.Button(label=t("Langue", "Language"), style=discord.ButtonStyle.secondary,
+                                   emoji=icons.partiel("language") or None)
+
+        async def ouvrir_langue(interaction: discord.Interaction):
+            await self._ouvrir_page(interaction, "language", english)
+
+        langue.callback = ouvrir_langue
+        close = discord.ui.Button(label=t("Fermer", "Close"), style=discord.ButtonStyle.secondary,
+                                  emoji=icons.partiel("close"))
 
         async def fermer(interaction: discord.Interaction):
             await self._close(interaction)
 
         close.callback = fermer
-        container.add_item(discord.ui.ActionRow(tout, close))
+        container.add_item(discord.ui.ActionRow(tout, langue, close))
         self.add_item(container)
 
-    async def _resumes_sections(self, english: bool, states: dict, resume: dict) -> dict[str, str]:
-        """Le résumé d'une ligne de chaque section, pour les fiches de l'accueil."""
-        from . import securite_simple
-
+    async def _etat_accueil(self, cible: str, english: bool, states: dict, resume: dict) -> tuple[str, bool]:
+        """La ligne d'état d'un réglage sur l'accueil, et s'il reste à faire."""
         t = (lambda fr, en: en) if english else (lambda fr, en: fr)
-
-        def pastille(cle: str) -> str:
-            return "🟢" if states.get(cle) == "enabled" else "⚪"
-
-        conf = await self.bot.db.get_guild_config(self.guild.id)
-        try:
-            seuil = int(setup_ui._get(conf, "warn_ban_threshold") or 0)
-        except (TypeError, ValueError):
-            seuil = 0
-        try:
-            from utils import log_service
-
-            avec_salon = 0
-            for cle in log_service.CATEGORY_KEYS:
-                if (await log_service.get_log_setting(self.bot, self.guild.id, cle)).get("channel_id"):
-                    avec_salon += 1
-            logs = t(f"logs {avec_salon}/{len(log_service.CATEGORY_KEYS)}", f"logs {avec_salon}/{len(log_service.CATEGORY_KEYS)}")
-        except Exception:  # noqa: BLE001 — un résumé ne doit jamais casser l'accueil
-            logs = t("logs", "logs")
-        langue = await language_runtime.get_language(self.bot, self.guild.id)
-        raid = securite_simple._raid_arme(self)
-        return {
-            "securite": f"{resume['protegees']}/{resume['total']} " + t("protections", "protections")
-                        + (" · 🔴 " + t("mode raid armé", "raid mode armed") if raid else ""),
-            "moderation": (t(f"ban auto après {seuil} avert.", f"auto-ban after {seuil} warns") if seuil
-                           else t("ban auto désactivé", "auto-ban off")) + " · " + logs,
-            "communaute": f"{pastille('welcome')} " + t("bienvenue", "welcome")
-                          + f" · {pastille('goodbye')} " + t("départs", "goodbye")
-                          + f" · {pastille('roles')} " + t("rôles", "roles"),
-            "engagement": f"{pastille('levels')} " + t("niveaux", "levels")
-                          + f" · {pastille('economy')} " + t("économie", "economy"),
-            "outils": f"{pastille('tickets')} tickets · " + t("embeds, commandes, automatisations", "embeds, commands, automations"),
-            "systeme": f"{pastille('ai')} " + t("IA", "AI") + " · " + t("langue ", "language ")
-                       + ("EN" if langue == language_runtime.LANG_EN else "FR"),
-        }
+        if cible == "section:securite":
+            return (f"{resume['protegees']}/{resume['total']} " + t("actives", "on")
+                    + ("" if resume["protegees"] == resume["total"] else " · " + resume["verdict"]),
+                    resume["protegees"] < resume["total"])
+        if cible == "rules_access":
+            try:
+                row = await self.bot.db.fetchone(
+                    "SELECT rules_text,message_id FROM dashboard_verification_panels WHERE guild_id=?",
+                    (self.guild.id,),
+                )
+            except Exception:  # noqa: BLE001 — table pas encore créée : rien d'écrit
+                row = None
+            if row and row[1]:
+                return t("Publié", "Published"), False
+            if row and str(row[0] or "").strip():
+                return t("Écrit, pas encore publié", "Written, not published yet"), True
+            return t("Pas encore écrit", "Not written yet"), True
+        page = cible.removeprefix("section:")
+        valeur = states.get(page)
+        reel = await self._resume_page(page, english)
+        libelle = {
+            "enabled": t("Activé", "Enabled"),
+            "disabled": t("Désactivé", "Disabled"),
+            "empty": t("À configurer", "To set up"),
+            "not_configured": t("À configurer", "To set up"),
+        }.get(valeur, "")
+        if page in EXTRAS and not libelle and not reel:
+            reel = EXTRAS[page][3] if english else EXTRAS[page][1]
+        if not libelle and not reel:
+            reel = CATEGORY_META.get(page, ("", page, ""))[2]
+        return " · ".join(x for x in (libelle, reel) if x), valeur in {"empty", "not_configured"}
 
     async def _resume_protection(self, english: bool) -> dict:
         """État de protection du serveur, lu comme il agit vraiment.

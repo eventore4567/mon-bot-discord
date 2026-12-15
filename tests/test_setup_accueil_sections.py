@@ -68,3 +68,28 @@ def test_chaque_icone_animee_existe_dans_le_pack():
     generer(dossier)
     for cle, (nom, _repli) in v74.ICONES_SECTIONS.items():
         assert (dossier / f"{nom}.gif").exists(), (cle, nom)
+
+
+# 15/12/2026 : « trop de trucs dans des trucs, personne ne s'y retrouve ».
+# L'accueil passe en onglets ; chaque réglage y a sa ligne « Configurer ».
+
+
+def test_l_accueil_a_onglets_garde_chaque_reglage_a_un_clic():
+    directs = {cible for onglet in v74.ONGLETS for cible, _fr, _en in onglet[4]}
+    par_section = {
+        page
+        for cible in directs if cible.startswith("section:")
+        for s in v74.SECTIONS if s[0] == cible.split(":", 1)[1]
+        for page in s[6]
+    }
+    # La langue est dans la rangée du bas de l'accueil.
+    assert ANCIEN_MENU <= directs | par_section | {"language"}
+    assert "rules_access" in {c for c, _fr, _en in v74.ONGLETS[0][4]}, "le règlement doit être au premier écran"
+
+
+def test_les_onglets_tiennent_dans_les_limites_de_discord():
+    assert len(v74.ONGLETS) <= 5  # une seule rangée de boutons
+    for onglet in v74.ONGLETS:
+        # 18 composants fixes + 3 par ligne : 7 lignes au plus pour rester sous 40.
+        assert 1 <= len(onglet[4]) <= 7, onglet[0]
+        assert all(fr and en for _c, fr, en in onglet[4])
