@@ -101,7 +101,7 @@ async def _selected_protections(view: v74.SentriXSetupV74) -> set[str]:
 
 
 EXTRAS_NOT_INSTALLED = (
-    "-# **Salon piège** et **Vérification** demandent d'installer la vérification "
+    "-# ⚠️ **Salon piège** et **Vérification** demandent d'installer la vérification "
     "(rôle Vérifié choisi dans **Règlement & accès**)."
 )
 

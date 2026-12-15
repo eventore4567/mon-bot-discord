@@ -454,10 +454,11 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         self.guide_step: int | None = None
 
     async def rebuild(self) -> None:
+        language = await language_runtime.get_language(self.bot, self.guild.id)
+        self._lignes_en = language == language_runtime.LANG_EN
         await super().rebuild()
         # Le Setup est reconstruit après chaque clic. Sans cette passe finale,
         # certaines pages repassaient en français après avoir choisi English.
-        language = await language_runtime.get_language(self.bot, self.guild.id)
         if language == language_runtime.LANG_EN:
             # Le nom du serveur est protégé ICI aussi : cette passe est plus
             # proche que le transport, donc c'est elle qui décide. Sans ça,
@@ -1777,7 +1778,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         owner = self.backend
 
         container.add_item(discord.ui.TextDisplay(
-            f"**Arrivée**\n-# {' '.join(mention(i) for i in arrival_ids) or 'Aucun'} · donné à chaque nouveau membre"
+            f"**Arrivée**\n-# {' '.join(mention(i) for i in arrival_ids) or 'Aucun'}"
         ))
         arrival = discord.ui.RoleSelect(
             placeholder="Arrivée : rôles donnés à chaque nouveau membre (5 max.)",
@@ -1800,7 +1801,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         for field, label, hint in rules:
             role_id = current(field)
-            container.add_item(discord.ui.TextDisplay(f"**{label}**\n-# {mention(role_id)} · {hint}"))
+            container.add_item(discord.ui.TextDisplay(f"**{label}**\n-# {mention(role_id)}"))
             select = discord.ui.RoleSelect(
                 placeholder=f"{label} : choisir le rôle (vide = aucun)",
                 min_values=0,
@@ -1848,7 +1849,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         role_panels = discord.ui.Button(label="Configurer", style=discord.ButtonStyle.secondary)
         role_panels.callback = open_role_panels
         container.add_item(discord.ui.Section(
-            discord.ui.TextDisplay("**Panneaux de rôles**\n-# Les membres choisissent eux-mêmes leurs rôles"),
+            discord.ui.TextDisplay("**Panneaux de rôles**"),
             accessory=role_panels,
         ))
 
@@ -2305,18 +2306,17 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         reactions_button.callback = open_reactions
         rules_button.callback = open_rules
         def ligne(nom: str, etat: str, bouton: discord.ui.Button) -> None:
-            container.add_item(discord.ui.Section(discord.ui.TextDisplay(f"**{nom}**\n-# {etat}"), accessory=bouton))
+            texte = f"**{nom}**\n-# {etat}" if etat else f"**{nom}**"
+            container.add_item(discord.ui.Section(discord.ui.TextDisplay(texte), accessory=bouton))
 
         ligne(
             "Automatic reactions" if en else "Réactions automatiques",
-            (f"{active_reactions} active · emojis added to messages in a channel" if en
-             else f"{active_reactions} active(s) · emojis ajoutés aux messages d'un salon"),
+            (f"{active_reactions} active" if en else f"{active_reactions} active(s)"),
             reactions_button,
         )
         ligne(
             "Channel rules" if en else "Règles des salons",
-            (f"{active_rules} active · images only, messages blocked" if en
-             else f"{active_rules} active(s) · images uniquement, messages interdits"),
+            (f"{active_rules} active" if en else f"{active_rules} active(s)"),
             rules_button,
         )
 
@@ -2351,9 +2351,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         compteur_button.callback = open_counter
         ligne("Word reactions" if en else "Réactions à des mots",
-              "SentriX reacts when a word is written" if en else "SentriX réagit quand un mot est écrit", word_button)
+              "", word_button)
         ligne("Infinite counter" if en else "Compteur infini",
-              "Members count together in a channel" if en else "Les membres comptent ensemble dans un salon",
+              "",
               compteur_button)
         self._add_navigation(container)
         self.add_item(container)

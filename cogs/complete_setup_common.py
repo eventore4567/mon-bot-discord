@@ -72,6 +72,12 @@ class CompleteView(AdminView):
             await i.response.edit_message(view=self)
             self.stop()
 
+        # 15/12/2026 : même présentation sobre que les pages de /setup.
+        from cogs import setup_lignes
+
+        # La sous-vue garde sa ligne ouverte elle-même : passer par /setup
+        # reconstruirait la page et perdrait ses options (revue Codex, 15/12/2026).
+        setup_lignes.appliquer(self, box)
         box.add_item(discord.ui.Separator())
         box.add_item(
             discord.ui.ActionRow(

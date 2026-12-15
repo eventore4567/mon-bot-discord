@@ -51,7 +51,9 @@ def test_les_boutons_tiennent_dans_les_rangees_de_discord():
 
 def test_le_paragraphe_sur_la_verification_est_devenu_une_ligne():
     assert "choices.EXTRAS_NOT_INSTALLED" not in SOURCE
-    assert "-# Salon piège et Vérification demandent d'installer la vérification." in SOURCE
+    # 15/12/2026 : marquée ⚠️ pour rester affichée — la présentation sobre de
+    # /setup retire les lignes grises d'explication, sauf les avertissements.
+    assert "-# ⚠️ Salon piège et Vérification demandent d'installer la vérification." in SOURCE
 
 
 def test_les_boutons_portent_des_icones_sentrix():
