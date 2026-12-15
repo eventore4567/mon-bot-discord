@@ -22,6 +22,7 @@ async function render({ navigation = false } = {}) {
     state.sub = '';
   }
   const token = ++renderToken;
+  if (navigation) $('main').scrollTop = 0;
   setHead(); renderNav(); renderSubnav(); syncUrl();
   const el = content();
   const animate = navigation && !REDUCED_MOTION();
@@ -42,6 +43,7 @@ async function render({ navigation = false } = {}) {
   el.setAttribute('aria-busy', 'true');
   try {
     await (PAGES[state.page] || renderOverview)();
+    if (token !== renderToken) return;
     if (typeof enhanceSentrixExperience === 'function') await enhanceSentrixExperience();
     painted = true; clearTimeout(skeleton);
     if (token !== renderToken) return;
@@ -64,9 +66,9 @@ function renderServerRail() {
     ? `<img src="${esc(user.avatar_url)}" alt="">`
     : esc(String(user.global_name || user.username || 'ME').slice(0, 2).toUpperCase());
   $('serverRail').innerHTML =
-    `<button class="guild-btn account ${state.guildId ? '' : 'active'}" type="button" id="globalHomeRail" title="Mon espace SentriX" aria-label="Mon espace SentriX">${avatar}</button>
+    `<button class="guild-btn account ${state.guildId ? '' : 'active'}" type="button" id="globalHomeRail" title="Mon espace SentriX" aria-label="Mon espace SentriX"><span aria-hidden="true">${avatar}</span></button>
      <span class="rail-separator" aria-hidden="true"></span>` +
-    installed.map(g => `<button class="guild-btn ${String(g.id) === String(state.guildId) ? 'active' : ''}" type="button" data-guild="${esc(g.id)}" title="${esc(g.name)}" aria-label="${esc(g.name)}">${g.icon_url ? `<img src="${esc(g.icon_url)}" alt="">` : esc((g.name || 'S').slice(0, 2).toUpperCase())}</button>`).join('') +
+    installed.map(g => `<button class="guild-btn ${String(g.id) === String(state.guildId) ? 'active' : ''}" type="button" data-guild="${esc(g.id)}" title="${esc(g.name)}" aria-label="${esc(g.name)}"><span aria-hidden="true">${g.icon_url ? `<img src="${esc(g.icon_url)}" alt="">` : esc((g.name || 'S').slice(0, 2).toUpperCase())}</span></button>`).join('') +
     ((state.inviteUrl || missing[0]?.invite_url) ? `<a class="guild-btn add" href="${esc(state.inviteUrl || missing[0].invite_url)}" title="Ajouter SentriX à un autre serveur">+</a>` : '');
   $('globalHomeRail').onclick = () => exitGuildToGlobal('profile');
   $('serverRail').querySelectorAll('[data-guild]').forEach(b => b.onclick = () => selectGuild(b.dataset.guild));
@@ -110,16 +112,19 @@ async function exitGuildToGlobal(page = 'profile') {
 async function selectGuild(value) {
   const preservePage = Boolean(state.preserveGuildPage);
   state.preserveGuildPage = false;
-  if (!value || String(value) === String(state.guildId) && state.guild) return;
+  if (!value || String(value) === String(state.guildId) && state.guild) { closeSidebar(); return; }
   if (!(await guardDirty())) return;
   if (!preservePage || GLOBAL_PAGES.has(state.page)) {
     state.page = 'overview';
     state.sub = '';
   }
   if (state.guildAbort) state.guildAbort.abort();
+  ++renderToken;
   const controller = new AbortController();
   state.guildAbort = controller;
   const requested = String(value);
+  closeSidebar();
+  content().replaceChildren();
   state.guildId = requested; state.guild = null; state.cache.clear(); state.ticketCreate = false;
   const meta = state.guilds.find(g => String(g.id) === requested) || {};
   state.guildOwner = Boolean(meta.owner);
@@ -259,9 +264,9 @@ function startupProgressFrame(now) {
   const remaining = startupTarget - startupPercent;
 
   if (remaining > 0.015) {
-    // Vitesse volontairement régulière : environ 2,4 s pour parcourir toute la barre.
+    // Suivre les jalons réseau sans retarder un chargement rapide.
     // Les jalons réseau déplacent seulement la cible ; la barre n'effectue jamais de saut.
-    const maxStep = (dt / 1000) * (startupTarget >= 100 ? 46 : 39);
+    const maxStep = (dt / 1000) * (startupTarget >= 100 ? 600 : 230);
     const easedStep = Math.max(0.035, Math.min(maxStep, remaining * 0.16));
     paintStartupProgress(Math.min(startupTarget, startupPercent + easedStep));
   } else if (startupPercent !== startupTarget) {
@@ -305,7 +310,7 @@ function finishStartupScreen({ immediate = false } = {}) {
   startupFinished = true;
   clearInterval(startupDrip);
 
-  if (immediate) {
+  if (immediate || REDUCED_MOTION()) {
     startupTarget = 100;
     paintStartupProgress(100);
   } else {
@@ -383,10 +388,12 @@ async function loadSession() {
   state.user = me.user; state.csrf = me.csrf; state.developer = Boolean(me.developer);
   $('profileButton').classList.remove('hidden');
   $('userName').textContent = me.user?.username || 'Compte';
+  $('userAvatar').textContent = (me.user?.username || 'S').slice(0,1).toUpperCase();
   if (me.user?.avatar_url) $('userAvatar').innerHTML = `<img src="${esc(me.user.avatar_url)}" alt="">`;
   renderNav();
   boot.state = 'loading_guilds';
   setStartupProgress(62);
+  if (!state.developer && ['advanced','botservers'].includes(state.page)) state.page='overview';
   try { await loadGuilds(); }
   catch (e) { bootError(e, 'GUILDS'); return false; }
   setStartupProgress(92);
@@ -395,11 +402,18 @@ async function loadSession() {
 }
 
 /* ---------- métriques live : texte seul, jamais de re-rendu ---------- */
+const liveMetrics = () => cached('live', () => api(guildUrl('/live/metrics'), { background: true }), { ttl: 5000 });
 let liveAt = 0;
 async function liveTick(force = false) {
   if (!state.guildId || (!force && document.hidden)) return;
   liveAt = Date.now();
-  try { const m = await api(guildUrl('/live/metrics'), { background: true }); setRuntime(Boolean(m.online), m.latency_ms); }
+  const guildId = state.guildId;
+  try {
+    const m = await liveMetrics();
+    if (state.guildId !== guildId) return;
+    if (m.preview) $('runtimeText').textContent = 'Aperçu local';
+    else setRuntime(Boolean(m.online), m.latency_ms);
+  }
   catch (e) { if (e.status === 401) stopLive(); }
 }
 function startLive() {
@@ -428,9 +442,11 @@ $('refreshButton').onclick = async () => {
       } catch (e) { toast(e.message, true); }
       return;
     }
-    await reloadGuild();
-    await render();
-    toast('Données actualisées.');
+    try {
+      await reloadGuild();
+      await render();
+      toast('Données actualisées.');
+    } catch (e) { toast(e.message,true); }
   };
 $('healthNoticeClose').onclick = () => hideDashboardIssue();
 $('healthNoticeRetry').onclick = async () => {
@@ -439,11 +455,20 @@ $('healthNoticeRetry').onclick = async () => {
   if (retry) await retry();
 };
 $('saveButton').onclick = saveDirty;
-$('discardButton').onclick = () => { clearDirty(); render(); };
+$('discardButton').onclick = async () => {
+  if (state.saving) return;
+  if (state.policyDirty && !await confirmDialog({title:'Annuler aussi les exceptions ?',body:'Les réglages et les exceptions modifiés seront abandonnés.',confirm:'Tout annuler',cancel:'Revenir'})) return;
+  state.policyDirty = false;
+  clearDirty();
+  await render();
+};
 $('profileButton').onclick = () => exitGuildToGlobal('profile');
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveDirty(); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if ($('modalBackdrop').classList.contains('hidden') && $('paletteBackdrop').classList.contains('hidden')) saveDirty();
+  }
   if (e.key === 'Escape') { closePalette(); closeModal(); closeSidebar(); }
 });
 /* ---------- viewport mobile réel / clavier virtuel ---------- */
@@ -480,7 +505,7 @@ if (responsiveNavMq) {
 }
 window.addEventListener('orientationchange', () => setTimeout(() => { syncResponsiveNav(); syncVisualViewport(); }, 120));
 
-window.addEventListener('beforeunload', e => { if (hasDirty()) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (hasDirty() || state.policyDirty || state.saving) { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('offline', () => $('netNotice').classList.remove('hidden'));
 window.addEventListener('online', () => $('netNotice').classList.add('hidden'));
 window.addEventListener('popstate', () => { const q = new URLSearchParams(location.search); const p = q.get('tab'); if (p && p !== state.page) go(p, q.get('sub') || ''); });
@@ -492,9 +517,10 @@ async function bootstrap() {
   let page = q.get('tab') || '';
   if (!page) { try { page = localStorage.getItem('sentrix:page') || ''; } catch (_) {} }
   if (LEGACY[page]) { state.sub = LEGACY[page][1] || ''; page = LEGACY[page][0]; }
+  if (!Object.hasOwn(META,page)) page = '';
   state.page = META[page] ? page : 'profile';
   if (q.get('sub')) state.sub = q.get('sub');
-  try { state.navMore = localStorage.getItem('sentrix:nav:more') === '1'; } catch (_) {}
+  try { state.toolsHidden = localStorage.getItem('sentrix:nav:more') === '0'; state.navMore = !state.toolsHidden; } catch (_) {}
   if (typeof applyGlobalPreferences === 'function') applyGlobalPreferences();
   if (q.get('auth') === 'missing') { const n = $('authMessage'); n.textContent = 'Connexion Discord indisponible pour le moment. Réessayez dans quelques instants ou contactez le support.'; n.classList.remove('hidden'); history.replaceState(null, '', location.pathname); }
   renderNav();

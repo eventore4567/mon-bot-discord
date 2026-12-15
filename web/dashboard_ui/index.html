@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta name="theme-color" content="#0b0d10">
+<meta name="theme-color" content="#101016">
 <title>SentriX — Dashboard</title>
 <style>
 /*__CSS__*/
@@ -12,7 +12,7 @@
 <body class="startup-loading">
 <div class="startup-screen" id="startupScreen" role="status" aria-live="polite" aria-label="Chargement de SentriX">
   <div class="startup-center">
-    <div class="startup-mark" aria-hidden="true"><span>S</span></div>
+    <div class="startup-mark" aria-hidden="true"><svg viewBox="0 0 36 36" aria-hidden="true" width="36" height="36"><path fill="#b9a7ff" d="M3 11 17 2l16 8-7 4-9-5-7 5z"/><path fill="#9577ff" d="m3 13 27 12-13 9L2 26l7-4 8 5 5-3-19-8zm30-1-8 5-6-3 7-4z"/></svg></div>
     <div class="startup-name">SentriX</div>
     <div class="startup-copy">Dashboard</div>
   </div>
@@ -21,11 +21,11 @@
 </div>
 <a class="skip" href="#main">Aller au contenu</a>
 <header class="topbar">
-  <a class="brand" href="/" aria-label="SentriX"><span class="brand-mark">S</span><span class="brand-copy">SentriX<small>Dashboard</small></span></a>
-  <button class="top-search" id="globalSearch" type="button" aria-label="Rechercher une page ou un réglage"><span>Rechercher…</span><kbd>⌘K</kbd></button>
+  <a class="brand" href="/" aria-label="SentriX"><svg viewBox="0 0 36 36" aria-hidden="true" width="36" height="36"><path fill="#b9a7ff" d="M3 11 17 2l16 8-7 4-9-5-7 5z"/><path fill="#9577ff" d="m3 13 27 12-13 9L2 26l7-4 8 5 5-3-19-8zm30-1-8 5-6-3 7-4z"/></svg><span class="brand-copy">SentriX<small>Dashboard</small></span></a>
+  <button class="top-search" id="globalSearch" type="button" aria-label="Rechercher un réglage… ⌘K" aria-keyshortcuts="Meta+k Control+k"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Rechercher un réglage…</span><kbd>⌘K</kbd></button>
   <div class="top-right">
     <span class="runtime" id="runtimePill" title="État de SentriX"><i class="dot" id="runtimeDot"></i><span id="runtimeText">Connexion…</span></span>
-    <button class="icon-btn mobile-menu" id="mobileMenu" type="button" aria-label="Ouvrir le menu" aria-controls="sidebar" aria-expanded="false">≡</button>
+    <button class="icon-btn mobile-menu" id="mobileMenu" type="button" aria-label="Ouvrir le menu" aria-controls="sidebar" aria-expanded="false">☰</button>
     <button class="profile hidden" id="profileButton" type="button" title="Ouvrir mon espace"><span id="userAvatar" class="avatar"></span><span id="userName">Compte</span></button>
   </div>
 </header>
@@ -66,13 +66,14 @@
     <button class="server-head" id="serverSwitch" type="button" title="Changer de serveur">
       <span id="sideGuildIcon" class="server-icon"></span>
       <span class="server-copy"><strong id="sideGuildName">Choisissez un serveur</strong><small id="sideGuildMeta">SentriX</small></span>
+      <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4-4 4 4M4 10l4 4 4-4"/></svg>
     </button>
     <nav class="nav" id="navigation"></nav>
   </aside>
   <main class="workspace" id="main" tabindex="-1">
     <div class="workspace-head">
       <div class="head-copy"><span class="sx-workspace-kicker" id="workspaceKicker">SENTRIX / CENTRE DE GESTION</span><h1 id="pageTitle">Vue d’ensemble</h1><p id="pageSubtitle">Chargez un serveur pour commencer.</p></div>
-      <div class="head-actions"><div class="head-extras" id="headExtras"></div><button class="btn ghost" id="refreshButton" type="button">Actualiser</button></div>
+      <div class="head-actions"><div class="head-extras" id="headExtras"></div><button class="btn ghost" id="refreshButton" type="button" aria-label="Actualiser" title="Actualiser"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button><button id="pinPage" class="btn ghost hidden" type="button"></button><button aria-label="Actions rapides" id="quickLaunch" class="btn primary hidden" type="button">Actions rapides</button></div>
     </div>
     <nav class="subnav hidden" id="subnav" aria-label="Sections"></nav>
     <section id="content" aria-live="polite" aria-busy="false"></section>
@@ -81,11 +82,11 @@
 
 <div class="save-bar hidden" id="saveBar" role="region" aria-label="Modifications non enregistrées">
   <span id="saveState">Modifications non enregistrées</span>
-  <div class="save-actions"><button class="btn" id="discardButton" type="button">Annuler</button><button class="btn primary" id="saveButton" type="button">Enregistrer</button></div>
+  <div class="save-actions"><button class="btn" id="reviewDraft" type="button">Relire</button><button class="btn" id="discardButton" type="button">Annuler</button><button class="btn primary" id="saveButton" type="button">Enregistrer</button></div>
 </div>
 <div class="progress" id="progress" aria-hidden="true"></div>
 <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
-<div class="net-notice hidden" id="netNotice" role="status">Connexion perdue. Les modifications seront envoyées quand la connexion reviendra.</div>
+<div class="net-notice hidden" id="netNotice" role="status">Connexion perdue. Vérifiez votre connexion avant d’enregistrer.</div>
 <div class="health-notice hidden" id="healthNotice" role="status" aria-live="polite">
   <span class="health-dot" aria-hidden="true"></span>
   <span id="healthNoticeText">SentriX a détecté un problème temporaire.</span>

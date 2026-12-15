@@ -33,6 +33,19 @@ function eventBackgroundOptions(value) {
 function messageTypeSwitch(mode, key = 'mode') {
   return `<div class="field full"><span class="label">Type de message</span><div class="seg" role="radiogroup" aria-label="Type de message" data-mode-key="${esc(key)}"><button type="button" role="radio" aria-checked="${mode !== 'embed'}" data-mode="text" class="${mode !== 'embed' ? 'active' : ''}">Message texte</button><button type="button" role="radio" aria-checked="${mode === 'embed'}" data-mode="embed" class="${mode === 'embed' ? 'active' : ''}">Embed</button></div><small>${mode === 'embed' ? 'Un encadré avec titre, avatar et image.' : 'Un message texte, comme un membre l’écrirait.'}</small></div>`;
 }
+function layoutComposer(id) {
+  const block = $(id)?.closest('.field');
+  if (!block) return;
+  const editor = block.closest('.card'), grid = editor.parentElement;
+  grid.classList.add('composer');
+  editor.classList.add('compose-fields');
+  const panel = document.createElement('aside');
+  panel.className = 'card compose-preview';
+  panel.append(block);
+  const actions = editor.querySelector(':scope > .toolbar');
+  if (actions) panel.append(actions);
+  editor.after(panel);
+}
 async function renderWelcome() {
   const s = settings();
   const sv = key => (key in state.dirty.settings ? state.dirty.settings[key] : s[key]);  // brouillon non enregistré conservé au redessin
@@ -44,6 +57,7 @@ async function renderWelcome() {
     const embedMode = goodbyeMode === 'embed';
     content().innerHTML = `<div class="grid">${await moduleHead('goodbye', 'Message envoyé quand un membre quitte le serveur.', 'Départs')}${card('', '', `<div class="fields">${channelField('Salon des départs', 'goodbye_channel', sv('goodbye_channel'), { full: true, embed: embedMode, hint: 'Le message de départ est envoyé dans ce salon.' })}${messageTypeSwitch(goodbyeMode, 'goodbye_mode')}<div class="field full"><div class="label-row"><label for="f-goodbye_message">Message</label><span class="counter"></span>${variablesButton('f-goodbye_message')}</div><textarea id="f-goodbye_message" data-setting="goodbye_message" maxlength="1000" rows="4" placeholder="${esc(GOODBYE_DEFAULT)}">${esc(sv('goodbye_message') || GOODBYE_DEFAULT)}</textarea></div>${previewBlock('goodbyePreview')}</div>`, 'full')}${embedMode ? advanced(card('Fond et présentation', 'Choisissez un des 3 fonds SentriX prédéfinis.', `<div class="fields">${field('Fond du départ', 'goodbye_image_url', eventBackgroundPreset(sv('goodbye_image_url')), { select: eventBackgroundOptions(sv('goodbye_image_url')), full: true, hint: 'Aucune image personnalisée : uniquement les modèles SentriX.' })}</div><label class="switch-row"><span class="switch-copy"><b>Afficher l’avatar du membre</b><span>En miniature de l’encadré.</span></span><input class="switch" data-welcome="show_avatar" type="checkbox" ${(draft.show_avatar ?? pres.show_avatar) ? 'checked' : ''}></label>`)) : ''}</div>`;
     bindEditable(); bindModuleButtons(); bindVariables(); bindChannelWarnings(); bindModeSwitch();
+    layoutComposer('goodbyePreview');
     bindPreview(content(), 'goodbyePreview', () => {
       const text = $('f-goodbye_message').value || GOODBYE_DEFAULT;
       const avatar = content().querySelector('[data-welcome="show_avatar"]')?.checked ?? pres.show_avatar;
@@ -64,6 +78,7 @@ async function renderWelcome() {
     const members = Number(state.guild?.guild?.members || 0);
     return { content: '{member}', embed: { title: $('f-welcome-title').value || pres.default_title || 'Bienvenue sur {server}', description: text, thumbnail: avatar ? 'avatar' : '', fields: count ? [{ name: 'Membres', value: `${members} membre${members > 1 ? 's' : ''}` }] : [], footer: 'SentriX' } };
   };
+  layoutComposer('welcomePreview');
   bindPreview(content(), 'welcomePreview', compute);
   $('welcomeTest').onclick = async () => {
     if (hasDirty()) return toast('Enregistrez d’abord vos modifications, puis relancez le test.', true);
@@ -77,9 +92,7 @@ async function renderWelcome() {
 function bindModeSwitch(root = content()) {
   root.querySelectorAll('[data-mode]').forEach(b => b.onclick = async () => {
     if (b.classList.contains('active')) return;
-    const draft = {};
-    root.querySelectorAll('[data-welcome]').forEach(el => { draft[el.dataset.welcome] = readControl(el); });
-    Object.assign(state.dirty.welcome, draft);
+
     markDirty('welcome', b.closest('[data-mode-key]')?.dataset.modeKey || 'mode', b.dataset.mode);
     await render();
   });
@@ -234,10 +247,16 @@ async function renderSecurity() {
   if (state.sub === 'sanctions') return renderSanctions();
 
   const a = state.guild?.automod || {}, s = settings();
-  let forbidden = { words: [] }; try { forbidden = await forbiddenWordsData(); } catch (_) {}
+  const token = renderToken;
+  const isIncident = state.sub === 'incidents', isWords = state.sub === 'mots';
+  const [forbidden,d,sec,policyBundle] = await Promise.all([
+    isWords ? forbiddenWordsData() : {words:[]},
+    diagnostics().catch(()=>null),
+    securityOverview().catch(()=>null),
+    isIncident || isWords ? { filters:{} } : gget('/security/filter-policies'),
+  ]);
+  if (token !== renderToken) return;
   const forbiddenWords = Array.isArray(forbidden?.words) ? forbidden.words : [];
-  let d = null; try { d = await diagnostics(); } catch (_) {}
-  let sec = null; try { sec = await securityOverview(); } catch (_) {}
   const securityProtectionOrder = [
     'antispam', 'antilink', 'antilink_strict', 'antiinvite', 'antimention',
     'anticaps', 'antiemoji', 'antiscam', 'antiinsult',
@@ -245,8 +264,6 @@ async function renderSecurity() {
     'antinuke', 'security_vanity', 'security_prune', 'security_permissions',
     'escalation'
   ];
-  let policyBundle = { filters: {} };
-  try { policyBundle = await gget('/security/filter-policies'); } catch (_) {}
   const securityPolicies = policyBundle?.filters || {};
   const requestedPolicyKey = String(state.securityPolicyFilter || 'antispam');
   const policyKey = securityPolicies[requestedPolicyKey]
@@ -286,15 +303,11 @@ async function renderSecurity() {
       .map(key => securityPolicies[key])
       .filter(item => item && item.group === group);
     if (!items.length) return '';
-    return `<div class="field full"><div class="label-row"><span class="label">${esc(group)}</span></div><div class="list compact">${items.map(item => `
-      <div class="row">
-        <div class="row-main">
-          <b>${esc(item.label)}</b>
-          <small>${esc(item.description || '')}</small>
-        </div>
-        <span class="badge ${item.enabled ? 'ok' : ''}">${item.enabled ? 'ACTIF' : 'INACTIF'}</span>
-        <button class="btn sm ${item.key === policyKey ? 'primary' : 'ghost'}" type="button" data-security-config="${esc(item.key)}">Configurer</button>
-      </div>`).join('')}</div></div>`;
+    return `<section><h3>${esc(group)}</h3>${items.map(item => `
+      <button type="button" class="rule" data-security-config="${esc(item.key)}"
+        aria-pressed="${item.key===policyKey}" title="${esc(item.description)}">
+        <span>${esc(item.label)}</span><small class="${item.enabled?'enabled':''}">${item.enabled?'Actif':'Inactif'}</small>${navIcon('arrow')}
+      </button>`).join('')}</section>`;
   }).join('');
   const policyRoleOptions = roles()
     .filter(r => String(r.id) !== String(state.guildId))
@@ -330,8 +343,8 @@ async function renderSecurity() {
   </div>`).join('') : emptyState('Aucun incident récent', 'Les interceptions et incidents de sécurité apparaîtront ici.');
 
   content().innerHTML = `<div class="grid">
-    ${await moduleHead('automod', 'Protections automatiques, observabilité et réponse aux incidents.', 'Protections')}
-
+    ${isIncident ? `
+    ${!sec ? '<div class="notice warn full">État de sécurité indisponible. Actualisez pour réessayer.</div>' : `
     <section class="card full">
       <div class="card-head">
         <div><h2>Posture de sécurité</h2><p>État réel des protections, permissions et incidents récents.</p></div>
@@ -367,6 +380,7 @@ async function renderSecurity() {
       <div class="list compact" style="margin-top:12px">${timelineRows}</div>
     </section>
 
+    `}
     ${missing.length ? `<div class="notice warn full">SentriX n’a pas toutes les permissions nécessaires : ${esc(missing.map(p => p.name).join(', '))}. Certaines protections peuvent détecter un risque sans pouvoir agir.</div>` : ''}
 
     <section class="card full">
@@ -378,18 +392,36 @@ async function renderSecurity() {
       </div>
     </section>
 
+    ` : isWords ? `
     <section class="card full">
       <div class="card-head">
-        <div>
-          <h2>Centre de sécurité</h2>
-          <p>Toutes les protections SentriX sont regroupées ici. Choisissez une protection puis configurez-la sans passer par plusieurs pages.</p>
-        </div>
-        <span class="badge blue">${number(coverage.active)}/${number(coverage.total)} actives</span>
+        <div><h2>Mots interdits</h2><p>Ajoutez les mots ou expressions que SentriX doit censurer immédiatement.</p></div>
+        <span class="badge">${forbiddenWords.length} configuré(s)</span>
       </div>
-      <div class="fields" style="margin-top:12px">${securityCatalogHtml}</div>
+      <div class="fields" style="margin-top:12px">
+        <div class="field full">
+          <label for="forbiddenWordInput">Nouveau mot ou expression</label>
+          <input id="forbiddenWordInput" maxlength="80" placeholder="Ex. mot à censurer">
+        </div>
+      </div>
+      <div class="toolbar">
+        <button class="btn primary" type="button" id="forbiddenWordAdd">Ajouter aux mots interdits</button>
+      </div>
+      <div class="list" style="margin-top:14px">
+        ${forbiddenWords.length ? forbiddenWords.map(word => `<div class="row"><div class="row-main"><b>${esc(word)}</b><small>Le message sera censuré et l’auteur averti.</small></div><button class="btn sm danger" type="button" data-forbidden-remove="${esc(word)}">Retirer</button></div>`).join('') : emptyState('Aucun mot interdit', 'Ajoutez un mot ci-dessus.')}
+      </div>
     </section>
 
-    <section class="card full">
+    ` : `
+    ${panic.active ? '<button class="btn danger full" data-go="security" data-go-sub="incidents">Urgence en cours · Voir les options de restauration</button>' : ''}
+    ${await moduleHead('automod', `${number(coverage.active)} protections actives sur ${number(coverage.total)}`, 'Centre de sécurité')}
+    <div class="rule-layout full">
+      <aside class="card rule-index">
+        <input type="search" class="input" placeholder="Rechercher une protection…" id="ruleSearch" aria-label="Rechercher une protection">
+        <div class="rule-list">${securityCatalogHtml}</div>
+        <p id="noRule" class="hidden">Aucune protection trouvée.</p>
+      </aside>
+    <section class="card rule-editor" tabindex="-1">
       <div class="card-head">
         <div>
           <h2>${esc(policy.label || 'Protection')}</h2>
@@ -442,36 +474,42 @@ async function renderSecurity() {
       `}
     </section>
 
-    <section class="card full">
-      <div class="card-head">
-        <div><h2>Mots interdits</h2><p>Ajoutez les mots ou expressions que SentriX doit censurer immédiatement.</p></div>
-        <span class="badge">${forbiddenWords.length} configuré(s)</span>
-      </div>
-      <div class="fields" style="margin-top:12px">
-        <div class="field full">
-          <label for="forbiddenWordInput">Nouveau mot ou expression</label>
-          <input id="forbiddenWordInput" maxlength="80" placeholder="Ex. mot à censurer">
-        </div>
-      </div>
-      <div class="toolbar">
-        <button class="btn primary" type="button" id="forbiddenWordAdd">Ajouter aux mots interdits</button>
-      </div>
-      <div class="list" style="margin-top:14px">
-        ${forbiddenWords.length ? forbiddenWords.map(word => `<div class="row"><div class="row-main"><b>${esc(word)}</b><small>Le message sera censuré et l’auteur averti.</small></div><button class="btn sm danger" type="button" data-forbidden-remove="${esc(word)}">Retirer</button></div>`).join('') : emptyState('Aucun mot interdit', 'Ajoutez un mot ci-dessus.')}
-      </div>
-    </section>
-
+    </div>
     ${advanced(card('Politique de sécurité', '', `<div class="fields">${field('Niveau de sécurité', 'security_level', '', { select: ['faible', 'moyen', 'eleve'].map(v => `<option value="${v}" ${s.security_level === v ? 'selected' : ''}>${v === 'eleve' ? 'Élevé' : v[0].toUpperCase() + v.slice(1)}</option>`).join('') })}${field('Avertissements avant ban automatique', 'warn_ban_threshold', s.warn_ban_threshold ?? 0, { type: 'number', min: 0, max: 20, hint: '0 = jamais de ban automatique.' })}</div>` + switchRow('Escalade AutoMod', 'escalation', Boolean(a.escalation), '1re infraction : avertissement. Récidive sans une heure de calme : mute (5 min, puis 10 min, 30 min, 1 h, 2 h max). Jamais d’expulsion ni de ban.')))}
+    `}
   </div>`;
 
   bindEditable();
   bindModuleButtons();
 
+  if ($('ruleSearch')) {
+    const input = $('ruleSearch');
+    const filter = () => {
+      const term = input.value.toLocaleLowerCase('fr').trim();
+      let count = 0;
+      for (const section of content().querySelectorAll('.rule-list section')) {
+        let any = false;
+        for (const b of section.querySelectorAll('button')) {
+          const show = [b.textContent,b.dataset.securityConfig,b.title].join(' ').toLocaleLowerCase('fr').includes(term);
+          b.classList.toggle('hidden',!show);
+          if (show) { count++; any = true; }
+        }
+        section.classList.toggle('hidden',!any);
+      }
+      $('noRule').classList.toggle('hidden',count>0);
+    };
+    input.oninput = filter;
+  }
   mountSecurityMultiPicker('securityPolicyBypassRoles', 'roles');
   mountSecurityMultiPicker('securityPolicyStrictChannels', 'channels');
 
   const selectedValues = select => [...(select?.selectedOptions || [])].map(option => option.value).filter(Boolean);
 
+  function trackExceptions() {
+    state.policyDirty = true;
+    if ($('securityPolicySave')) $('securityPolicySave').textContent = 'Enregistrer les exceptions modifiées';
+  }
+  for (const id of ['securityPolicyBypassRoles','securityPolicyStrictChannels']) $(id)?.addEventListener('change',trackExceptions);
   const paintSecurityMembers = () => {
     const holder = $('securityPolicySelectedMembers');
     if (!holder) return;
@@ -484,6 +522,7 @@ async function renderSecurity() {
       : '<div class="notice">Aucun membre exempté pour cette protection.</div>';
     holder.querySelectorAll('[data-security-remove-member]').forEach(button => {
       button.onclick = () => {
+        trackExceptions();
         selectedSecurityMembers.delete(button.dataset.securityRemoveMember);
         paintSecurityMembers();
       };
@@ -528,6 +567,7 @@ async function renderSecurity() {
           : '<div class="notice">Aucun membre trouvé.</div>';
         results.querySelectorAll('[data-security-add-member]').forEach(button => {
           button.onclick = () => {
+            trackExceptions();
             selectedSecurityMembers.set(
               String(button.dataset.securityAddMember),
               String(button.dataset.securityMemberName)
@@ -544,21 +584,39 @@ async function renderSecurity() {
 
   content().querySelectorAll('[data-security-config]').forEach(button => {
     button.onclick = async () => {
-      state.securityPolicyFilter = button.dataset.securityConfig || 'antispam';
-      await renderSecurity();
+      if (button.getAttribute('aria-pressed')==='true' || !(await guardDirty())) return;
+      const scroll = button.closest('.rule-list').scrollTop;
+      const term = $('ruleSearch').value;
+      state.securityPolicyFilter = button.dataset.securityConfig;
+      await render();
+      if (!$('ruleSearch')) return;
+      $('ruleSearch').value = term;
+      $('ruleSearch').oninput();
+      content().querySelector('.rule-list').scrollTop = scroll;
+      const editor = content().querySelector('.rule-editor');
+      editor.focus({preventScroll:true});
+      if (innerWidth <= 860) editor.scrollIntoView({block:'start'});
     };
   });
 
   if ($('securityPolicyFilter')) $('securityPolicyFilter').onchange = async () => {
+    if (!(await guardDirty())) { $('securityPolicyFilter').value = policyKey; return; }
     state.securityPolicyFilter = $('securityPolicyFilter').value || 'antispam';
-    await renderSecurity();
+    await render();
   };
 
   const saveSecurityPolicy = async ({ clearRoles = false, clearMembers = false, clearStrict = false } = {}) => {
+    if (state.saving) return;
+    if (hasDirty() && (clearRoles || clearMembers || clearStrict || !state.policyDirty)) return toast('Enregistrez ou annulez les réglages en attente avant de modifier les exceptions.', true);
+    if ((clearRoles || clearMembers || clearStrict) && !(await confirmDialog({
+      title:'Retirer cette liste d’exceptions ?', body:`La liste sera vidée pour ${policy.label}. Les autres exceptions affichées seront enregistrées.`,confirm:'Retirer',danger:true,
+    }))) return;
     const roleIds = clearRoles ? [] : selectedValues($('securityPolicyBypassRoles'));
     const memberIds = clearMembers ? [] : [...selectedSecurityMembers.keys()];
     const strictChannelIds = clearStrict ? [] : selectedValues($('securityPolicyStrictChannels'));
     const button = $('securityPolicySave');
+    state.saving = true;
+    $('dashboard').inert = true;
     if (button) button.disabled = true;
     try {
       const result = await gpost('/security/filter-policies', {
@@ -567,12 +625,21 @@ async function renderSecurity() {
         member_ids: memberIds,
         strict_channel_ids: strictChannelIds,
       });
+      state.policyDirty = false;
       toast(result.message || 'Exceptions de sécurité enregistrées.');
       invalidate('security-overview');
-      await renderSecurity();
+      if (hasDirty()) {
+        button.textContent = 'Enregistrer les exceptions';
+        button.disabled = false;
+        return;
+      }
+      await render();
     } catch (e) {
       toast(e.message, true);
       if (button) button.disabled = false;
+    } finally {
+      state.saving = false;
+      $('dashboard').inert = false;
     }
   };
 
@@ -589,7 +656,7 @@ async function renderSecurity() {
       const result = await gpost('/forbidden-words', { action: 'add', word });
       toast(result.message || 'Mot interdit ajouté.');
       invalidate('forbidden-words');
-      await renderSecurity();
+      await render();
     } catch (e) {
       toast(e.message, true);
     }
@@ -601,7 +668,7 @@ async function renderSecurity() {
         const result = await gpost('/forbidden-words', { action: 'remove', word });
         toast(result.message || 'Mot interdit retiré.');
         invalidate('forbidden-words');
-        await renderSecurity();
+        await render();
       } catch (e) {
         toast(e.message, true);
       }
@@ -609,8 +676,9 @@ async function renderSecurity() {
   });
 
   if ($('securityRefresh')) $('securityRefresh').onclick = async () => {
+    if (!(await guardDirty())) return;
     invalidate('security-overview', 'diagnostics');
-    await renderSecurity();
+    await render();
   };
 
   if ($('securityPanic')) $('securityPanic').onclick = async () => {
@@ -633,7 +701,7 @@ async function renderSecurity() {
       toast(result.message || 'Action sécurité appliquée.', Boolean(result.partial));
       invalidate('security-overview', 'diagnostics');
       await reloadGuild();
-      await renderSecurity();
+      await render();
     } catch (e) {
       toast(e.message, true);
       button.disabled = false;

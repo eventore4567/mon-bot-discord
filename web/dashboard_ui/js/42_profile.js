@@ -4,6 +4,7 @@
    explicite sur un serveur de la colonne gauche ou de la page Mes serveurs. */
 
 const DASHBOARD_ACCENTS = [
+  ['#a18aff', 'Iris'],
   ['#4da3ff', 'Bleu SentriX'],
   ['#7c5cff', 'Violet'],
   ['#00b8d9', 'Cyan'],
@@ -45,8 +46,8 @@ function accentAlpha(hex, alpha = .18) {
   return `rgb(${r} ${g} ${b} / ${alpha})`;
 }
 const DASHBOARD_THEME_BASES = {
-  // 04/11/2026 : thème par défaut « sobre », mêmes teintes que la page d'accueil.
   sentrix: { bg:'#13111c', bg2:'#171426', rail:'#0f0d17', sidebar:'#171426', panel:'#1c1830', panel2:'#231e3b', panel3:'#2b2547', line:'#2e2848', line2:'#3b345a', text:'#edeaf7', muted:'#9d97bd', soft:'#c7c2de', hover:'#231e3b', success:'#4cc38a', warning:'#efbd61', danger:'#f0616d' },
+  observatoire: { bg:'#0f1016', bg2:'#14151d', rail:'#12131b', sidebar:'#14151d', panel:'#191a24', panel2:'#20222e', panel3:'#2a2b3c', line:'#2a2c39', line2:'#3a3b4e', text:'#f6f5ff', muted:'#a7a9be', soft:'#d3d4e4', hover:'#222331', success:'#61dbaf', warning:'#ffbe82', danger:'#ff8797' },
   oled: { bg:'#000000', bg2:'#050607', rail:'#020304', sidebar:'#020304', panel:'#0b0d10', panel2:'#101318', panel3:'#15191f', line:'#1c222a', line2:'#29313b', text:'#f7f7f8', muted:'#9ba3ad', soft:'#c8ced6', hover:'#101318', success:'#55d69a', warning:'#efbd61', danger:'#ff7081' },
   midnight: { bg:'#070b14', bg2:'#0b111d', rail:'#080d17', sidebar:'#0b111d', panel:'#111827', panel2:'#162033', panel3:'#1d2a40', line:'#23324a', line2:'#31435f', text:'#f1f6ff', muted:'#8fa0b8', soft:'#c0ccda', hover:'#162033', success:'#4ed69d', warning:'#f0bd66', danger:'#ff7485' },
   graphite: { bg:'#0d0e10', bg2:'#121417', rail:'#101214', sidebar:'#121417', panel:'#181b1f', panel2:'#1e2227', panel3:'#252a30', line:'#30363d', line2:'#3b434c', text:'#f3f4f6', muted:'#9aa1aa', soft:'#c6cbd1', hover:'#1e2227', success:'#58d39a', warning:'#eebd67', danger:'#ff7586' },
@@ -138,7 +139,7 @@ function contrastRatio(a,b) {
   const [hi,lo]=[colorLuminance(a),colorLuminance(b)].sort((x,y)=>y-x);
   return (hi+.05)/(lo+.05);
 }
-function readThemeColors(theme = 'sentrix') {
+function readThemeColors(theme = 'observatoire') {
   let custom = {};
   try { custom = JSON.parse(localStorage.getItem('sentrix:theme-colors') || '{}') || {}; } catch (_) {}
   const base = DASHBOARD_THEME_BASES[theme] || DASHBOARD_THEME_BASES.sentrix;
@@ -168,12 +169,12 @@ function contrastStatus(colors) {
   return { ok: !bad.length, bad };
 }
 function captureThemeSnapshot(name='') {
-  const theme = (()=>{try{return localStorage.getItem('sentrix:theme')||'sentrix';}catch(_){return 'sentrix';}})();
+  const theme = (()=>{try{return localStorage.getItem('sentrix:theme')||'observatoire';}catch(_){return 'sentrix';}})();
   return {
     id: String(Date.now()),
     name: String(name||'').trim().slice(0,32) || 'Mon thème',
     theme,
-    accent: normalizeAccent((()=>{try{return localStorage.getItem('sentrix:accent')||'#8b7cf6';}catch(_){return '#8b7cf6';}})()),
+    accent: normalizeAccent((()=>{try{return localStorage.getItem('sentrix:accent')||'#a18aff';}catch(_){return '#a18aff';}})()),
     colors: readThemeColors(theme),
     banner:(()=>{try{return localStorage.getItem('sentrix:banner')||'minimal';}catch(_){return 'minimal';}})(),
     density:(()=>{try{return localStorage.getItem('sentrix:density')||'comfortable';}catch(_){return 'comfortable';}})(),
@@ -199,17 +200,17 @@ function applyThemeSnapshot(snapshot) {
 function applyGlobalPreferences() {
   // 04/11/2026 : défauts « sobres » — accent violet, sans halo, bannière minimale.
   // Les préférences déjà enregistrées par l'utilisateur restent prioritaires.
-  let theme='sentrix',accent='#8b7cf6',reduced=false,glow=false,density='comfortable',radius='rounded',banner='minimal';
+  let theme='observatoire',accent='#a18aff',reduced=false,glow=false,density='comfortable',radius='rounded',banner='minimal';
   try {
-    theme=localStorage.getItem('sentrix:theme')||'sentrix';
-    accent=normalizeAccent(localStorage.getItem('sentrix:accent')||'#8b7cf6');
+    theme=localStorage.getItem('sentrix:theme')||'observatoire';
+    accent=normalizeAccent(localStorage.getItem('sentrix:accent')||'#a18aff');
     reduced=localStorage.getItem('sentrix:reduce-motion')==='1';
     glow=localStorage.getItem('sentrix:glow')==='1';
     density=localStorage.getItem('sentrix:density')||'comfortable';
     radius=localStorage.getItem('sentrix:radius')||'rounded';
     banner=localStorage.getItem('sentrix:banner')||'minimal';
   } catch (_) {}
-  const allowedThemes=new Set(['sentrix','oled','midnight','graphite']);
+  const allowedThemes=new Set(['observatoire','sentrix','oled','midnight','graphite']);
   const allowedDensity=new Set(['comfortable','compact']);
   const allowedRadius=new Set(['rounded','soft','sharp']);
   const allowedBanner=new Set(['aurora','mesh','minimal']);
@@ -253,7 +254,7 @@ function globalServerCard(g, add = false) {
     <div class="toolbar">
       ${add
         ? `<a class="btn sm" href="${esc(g.invite_url || '#')}">Ajouter SentriX</a>`
-        : `<span class="desktop-rail-hint">Sélectionnez-le à gauche</span><button class="btn sm primary mobile-server-select" type="button" data-global-guild="${esc(g.id)}">Ouvrir</button>`}
+        : `<button class="btn sm primary mobile-server-select" type="button" data-global-guild="${esc(g.id)}">Ouvrir</button>`}
     </div>
   </article>`;
 }
@@ -265,39 +266,26 @@ function bindGlobalServerCards(root = content()) {
 function renderProfile() {
   const user = state.user || {};
   const installed = state.guilds.filter(g => g.installed);
-  const missing = state.guilds.filter(g => !g.installed);
   const display = user.global_name || user.username || 'Compte Discord';
   const avatar = user.avatar_url
     ? `<img src="${esc(user.avatar_url)}" alt="">`
     : esc(String(display).slice(0, 2).toUpperCase());
 
+  let last;
+  try { last = installed.find(g=>String(g.id)===localStorage.getItem('sentrix:guild')); } catch {}
+  const recent = last || installed[0];
   content().innerHTML = `<div class="global-home">
-    <section class="global-hero">
-      <div class="global-profile-block">
-        <span class="global-avatar">${avatar}</span>
-        <div class="global-profile-copy">
-          <span class="eyebrow">Mon espace SentriX</span>
-          <h2>${esc(display)}</h2>
-          <p>@${esc(user.username || display)} · compte Discord connecté</p>
-          <div class="toolbar">
-            <button class="btn primary" type="button" data-go="servers">Mes serveurs</button>
-            <span class="profile-rail-tip">Pour configurer : choisissez un serveur dans la colonne à gauche.</span>
-          </div>
-        </div>
-      </div>
-      <div class="global-hero-stats">
-        <div class="kpi"><small>Serveurs avec SentriX</small><strong>${number(installed.length)}</strong></div>
-        <div class="kpi"><small>Serveurs administrables</small><strong>${number(state.guilds.length)}</strong></div>
-        <div class="kpi"><small>À ajouter</small><strong>${number(missing.length)}</strong></div>
-      </div>
+    <section class="cc-hero account-hero">
+      ${horizon()}
+      <div class="account-id"><span class="avatar big">${avatar}</span><div>
+        <h2>${esc(display)}</h2><p>${plural(installed.length,'serveur')} avec SentriX${installed.length!==state.guilds.length ? ' · '+plural(state.guilds.length,'serveur accessible','serveurs accessibles') : ''}</p>
+      </div></div>
+      ${recent ? `<button type="button" class="btn primary" data-global-guild="${esc(recent.id)}">${last?'Reprendre':'Ouvrir'} · ${esc(recent.name)} ${navIcon('jump')}</button>` :
+        '<button class="btn primary" data-go="servers">Ajouter SentriX</button>'}
     </section>
-
     <section class="card full">
       <div class="card-head">
-        <div>
-          <h2>Continuer sur un serveur</h2>
-          <p>Vous restez dans votre espace personnel tant que vous n’avez pas choisi un serveur.</p>
-        </div>
+        <h2>Vos serveurs</h2>
         <button class="btn ghost" type="button" data-go="servers">Tout afficher</button>
       </div>
       <div class="global-server-grid">
@@ -313,7 +301,7 @@ function renderProfile() {
         <div class="list compact">
           <div class="row"><div class="row-main"><b>Nom Discord</b><small>${esc(user.username || '—')}</small></div></div>
           <div class="row"><div class="row-main"><b>Identifiant</b><small>${esc(user.id || '—')}</small></div></div>
-          <div class="row"><div class="row-main"><b>Session</b><small>Connectée et sécurisée par Discord OAuth2.</small></div></div>
+          <div class="row"><div class="row-main"><b>Session</b><small>Session du dashboard active.</small></div></div>
         </div>
       </article>
       <article class="card">
@@ -347,7 +335,7 @@ function renderServers() {
   content().innerHTML = `<div class="grid">
     <section class="card full">
       <div class="card-head">
-        <div><h2>Mes serveurs</h2><p>Cliquez sur Configurer pour entrer dans le dashboard d’un serveur.</p></div>
+        <div><h2>Mes serveurs</h2><p>Sélectionnez un serveur pour afficher ses réglages.</p></div>
         <input class="search-input" id="globalServerSearch" type="search" placeholder="Rechercher un serveur…">
       </div>
       <div id="globalServerLists"></div>
@@ -370,15 +358,15 @@ function renderServers() {
 }
 
 function renderPreferences() {
-  let theme='sentrix',accent='#4da3ff',reduce=false,glow=true,density='comfortable',radius='rounded',banner='aurora';
+  let theme='observatoire',accent='#a18aff',reduce=false,glow=false,density='comfortable',radius='rounded',banner='minimal';
   try {
-    theme=localStorage.getItem('sentrix:theme')||'sentrix';
-    accent=normalizeAccent(localStorage.getItem('sentrix:accent')||'#4da3ff');
+    theme=localStorage.getItem('sentrix:theme')||'observatoire';
+    accent=normalizeAccent(localStorage.getItem('sentrix:accent')||'#a18aff');
     reduce=localStorage.getItem('sentrix:reduce-motion')==='1';
-    glow=localStorage.getItem('sentrix:glow')!=='0';
+    glow=localStorage.getItem('sentrix:glow')==='1';
     density=localStorage.getItem('sentrix:density')||'comfortable';
     radius=localStorage.getItem('sentrix:radius')||'rounded';
-    banner=localStorage.getItem('sentrix:banner')||'aurora';
+    banner=localStorage.getItem('sentrix:banner')||'minimal';
   } catch (_) {}
   let colors=readThemeColors(theme);
   const savedThemes=readSavedThemes();
@@ -413,6 +401,7 @@ function renderPreferences() {
         <div class="field">
           <label for="prefTheme">Preset</label>
           <select id="prefTheme">
+            <option value="observatoire" ${theme==='observatoire'?'selected':''}>Observatoire</option>
             <option value="sentrix" ${theme==='sentrix'?'selected':''}>Sombre SentriX</option>
             <option value="oled" ${theme==='oled'?'selected':''}>OLED noir profond</option>
             <option value="midnight" ${theme==='midnight'?'selected':''}>Midnight bleu nuit</option>
@@ -432,7 +421,7 @@ function renderPreferences() {
           <label>Accent / boutons principaux</label>
           <div class="accent-picker">
             <div class="accent-swatches">${palette}</div>
-            <div class="accent-custom"><input id="prefAccentColor" type="color" value="${accent}"><input id="prefAccentHex" value="${accent}" maxlength="7" aria-label="Couleur principale HEX"></div>
+            <div class="accent-custom"><input id="prefAccentColor" aria-label="Couleur d’accent" type="color" value="${accent}"><input id="prefAccentHex" value="${accent}" maxlength="7" aria-label="Couleur principale HEX"></div>
           </div>
           <small>Choisissez une couleur proposée ou n’importe quelle couleur HEX.</small>
         </div>
@@ -468,7 +457,7 @@ function renderPreferences() {
 
     <section class="card">
       <h2>Navigation</h2>
-      <label class="switch-row"><span class="switch-copy"><b>Garder “Plus d’outils” ouvert</b><span>Uniquement dans la configuration d’un serveur.</span></span><input class="switch" id="prefMoreTools" type="checkbox" ${state.navMore?'checked':''}></label>
+      <label class="switch-row"><span class="switch-copy"><b>Afficher les outils dans le menu</b><span>Uniquement dans la configuration d’un serveur.</span></span><input class="switch" id="prefMoreTools" type="checkbox" ${state.navMore?'checked':''}></label>
     </section>
 
     <section class="card">
@@ -510,51 +499,9 @@ function renderPreferences() {
   };
   content().querySelectorAll('[data-load-theme]').forEach(b=>b.onclick=()=>{const t=readSavedThemes().find(x=>String(x.id)===String(b.dataset.loadTheme));if(!t)return;applyThemeSnapshot(t);renderPreferences();toast('Thème chargé.');});
   content().querySelectorAll('[data-delete-theme]').forEach(b=>b.onclick=async()=>{const t=readSavedThemes().find(x=>String(x.id)===String(b.dataset.deleteTheme));if(!t)return;if(!(await confirmDialog({title:'Supprimer ce thème ?',body:t.name||'Thème personnalisé',confirm:'Supprimer',danger:true})))return;writeSavedThemes(readSavedThemes().filter(x=>String(x.id)!==String(b.dataset.deleteTheme)));renderPreferences();toast('Thème supprimé.');});
-  $('prefMoreTools').onchange=()=>{state.navMore=$('prefMoreTools').checked;try{localStorage.setItem('sentrix:nav:more',state.navMore?'1':'0');}catch(_){}renderNav();};
+  $('prefMoreTools').onchange=()=>{state.navMore=$('prefMoreTools').checked;state.toolsHidden=!state.navMore;try{localStorage.setItem('sentrix:nav:more',state.navMore?'1':'0');}catch(_){}renderNav();};
   $('prefReset').onclick=async()=>{if(!(await confirmDialog({title:'Réinitialiser toute l’apparence ?',body:'Les couleurs, thèmes, effets et préférences locales reviendront aux valeurs SentriX. Vos thèmes enregistrés resteront disponibles.',confirm:'Réinitialiser',danger:true})))return;
     for(const key of ['sentrix:theme','sentrix:accent','sentrix:theme-colors','sentrix:glow','sentrix:density','sentrix:radius','sentrix:banner','sentrix:reduce-motion']){try{localStorage.removeItem(key);}catch(_){}}
     applyGlobalPreferences();renderPreferences();toast('Apparence réinitialisée.');
   };
 }
-
-
-
-/* Premium global home enhancement */
-const _renderProfileSentrixBase = renderProfile;
-renderProfile = function renderProfilePremium() {
-  _renderProfileSentrixBase();
-  const home = content().querySelector('.global-home');
-  const hero = home?.querySelector('.global-hero');
-  if (!home || !hero || home.querySelector('.global-quick-hub')) return;
-
-  let theme='sentrix',accent='#4da3ff',density='comfortable';
-  try {
-    theme=localStorage.getItem('sentrix:theme')||'sentrix';
-    accent=normalizeAccent(localStorage.getItem('sentrix:accent')||'#4da3ff');
-    density=localStorage.getItem('sentrix:density')||'comfortable';
-  } catch (_) {}
-  const names={sentrix:'Sombre SentriX',oled:'OLED',midnight:'Midnight',graphite:'Graphite'};
-  const lastId=(()=>{try{return localStorage.getItem('sentrix:guild')||'';}catch(_){return '';}})();
-  const last=state.guilds.find(g=>g.installed&&String(g.id)===String(lastId));
-  const hub=document.createElement('section');
-  hub.className='global-quick-hub';
-  hub.innerHTML=`
-    <article class="global-quick-card accent">
-      <div class="global-quick-icon" style="--quick-accent:${esc(accent)}">S</div>
-      <div><span class="eyebrow">Apparence</span><h3>${esc(names[theme]||'SentriX')}</h3><p>${esc(accent)} · ${density==='compact'?'compacte':'confortable'}</p></div>
-      <button class="btn sm" type="button" data-go="preferences">Personnaliser</button>
-    </article>
-    <article class="global-quick-card">
-      <div class="global-quick-icon">#</div>
-      <div><span class="eyebrow">Dernier espace</span><h3>${esc(last?.name||'Aucun serveur récent')}</h3><p>${last?'Reprendre votre configuration.':'Choisissez un serveur pour commencer.'}</p></div>
-      ${last? `<button class="btn sm primary" type="button" data-global-guild="${esc(last.id)}">Continuer</button>` : '<button class="btn sm primary" type="button" data-go="servers">Choisir</button>'}
-    </article>
-    <article class="global-quick-card">
-      <div class="global-quick-icon">⌘</div>
-      <div><span class="eyebrow">Recherche</span><h3>Commande rapide</h3><p>Une fois dans un serveur, utilisez ⌘K pour trouver tickets, anti-spam, Compteur Infini…</p></div>
-      <button class="btn sm" type="button" data-go="servers">Mes serveurs</button>
-    </article>`;
-  hero.insertAdjacentElement('afterend',hub);
-  bindGlobalServerCards(hub);
-  hub.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go,b.dataset.goSub||''));
-};
