@@ -110,7 +110,13 @@ async def main():
                 "Membre principal" in p or "Exclusion des giveaways" in p
                 for p in placeholders
             )
-            assert names.count("Panneaux de rôles") == 1
+            # 15/12/2026 : la page Rôles présente chaque réglage en ligne (nom en
+            # texte, bouton « Configurer ») : on compte la ligne, plus le bouton.
+            lignes = [
+                i.content for i in setup.walk_children()
+                if isinstance(i, discord.ui.TextDisplay) and i.content.startswith("**Panneaux de rôles**")
+            ]
+            assert len(lignes) == 1
             assert "Rôles par réaction" not in names and "Panneau de rôles" not in names
     economy = await EconomyAdvancedView(bot, guild, h.ADMIN_ID).build()
     names = [

@@ -88,11 +88,17 @@ async def main() -> int:
     check((await svc.get_settings(bot.db, h.GID)).cooldown_seconds == 3600, "le délai choisi est enregistré")
 
     view = await setup_page(bot, guild, "suggestions")
-    anonymous = control(view, lambda i: str(getattr(i, "label", "")).startswith("Auteur masqué"))
+    # 15/12/2026 : chaque réglage est une ligne (nom en gras) avec son bouton
+    # « Activer / Désactiver » en accessoire.
+    def interrupteur(view, nom):
+        return next(i.accessory for i in view.walk_children()
+                    if isinstance(i, discord.ui.Section) and i.children[0].content.startswith(f"**{nom}**"))
+
+    anonymous = interrupteur(view, "Auteur masqué")
     await anonymous.callback(admin_interaction(bot))
     await h.settle(idle=0.3, maximum=2)
     view = await setup_page(bot, guild, "suggestions")
-    threads = control(view, lambda i: str(getattr(i, "label", "")).startswith("Fil de discussion"))
+    threads = interrupteur(view, "Fil de discussion")
     await threads.callback(admin_interaction(bot))
     await h.settle(idle=0.3, maximum=2)
     settings = await svc.get_settings(bot.db, h.GID)
@@ -100,7 +106,7 @@ async def main() -> int:
           "anonymat et fils activés sans écraser le salon ni le délai", str(settings))
     view = await setup_page(bot, guild, "suggestions")
     shown = texts(view)
-    check(f"<#{h.CID}>" in shown and "1 h" in shown and "Auteur masqué : Oui" in shown,
+    check(f"<#{h.CID}>" in shown and "1 h" in shown and "**Auteur masqué**\n-# Oui" in shown,
           "la page relit les réglages enregistrés", shown[:300])
 
     # 4 — Publier la boîte dans le salon configuré, avec son bouton.
@@ -116,7 +122,7 @@ async def main() -> int:
     # 5 — Chaque réglage laisse une trace dans #logs.
     since = len(h.CALLS)
     view = await setup_page(bot, guild, "suggestions")
-    threads = control(view, lambda i: str(getattr(i, "label", "")).startswith("Fil de discussion"))
+    threads = interrupteur(view, "Fil de discussion")
     await threads.callback(admin_interaction(bot))
     await h.settle(idle=0.4, maximum=3)
     check(len(posts(since, h.LOGCID)) == 1, "un réglage = une carte dans #logs", str(len(posts(since, h.LOGCID))))
@@ -125,7 +131,7 @@ async def main() -> int:
     await language_runtime.set_language(bot, h.GID, language_runtime.LANG_EN)
     view = await setup_page(bot, guild, "suggestions")
     shown = texts(view)
-    check("Post the suggestion box" in shown and "Hide the author: Yes" in shown, "la page suit la langue du serveur", shown[:300])
+    check("Post the suggestion box" in shown and "**Hide the author**\n-# Yes" in shown, "la page suit la langue du serveur", shown[:300])
 
     failed = [r for r in RESULTS if not r[0]]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} étapes réussies.")
