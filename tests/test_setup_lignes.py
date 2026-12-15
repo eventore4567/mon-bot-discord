@@ -36,7 +36,9 @@ def test_une_ligne_par_reglage_et_menu_derriere_modifier():
     box, menu, _ = _page(vue)
     enfants = list(box.children)
     textes = [c.content for c in box.walk_children() if isinstance(c, discord.ui.TextDisplay)]
-    assert not any(isinstance(c, discord.ui.MediaGallery) for c in enfants)
+    # 15/12/2026 (retour en jeu) : la bande fine reste en tête, elle donne au
+    # message la même largeur que l'accueil.
+    assert isinstance(enfants[0], discord.ui.MediaGallery)
     assert textes[0] == "## Musique\n-# Activé"
     assert "-# Petite explication grise." not in textes
     assert menu not in list(box.walk_children())
@@ -99,3 +101,50 @@ def test_modifier_dans_une_sous_vue_ne_reconstruit_pas_l_hote():
 
     vue = asyncio.run(scenario())
     assert appels == ["vue"] and vue._edition[1] == "Apparence"
+
+
+def test_page_sans_bande_la_recoit_en_tete():
+    # Retour en jeu (15/12/2026) : sans la bande, Bienvenue était plus étroite que l'accueil.
+    from cogs.setup_components_v73 import entete_banniere
+
+    vue = SimpleNamespace(page="welcome", _edition=None, refresh=None)
+    box = discord.ui.Container()
+    box.add_item(discord.ui.TextDisplay("## Bienvenue\n-# Activé"))
+    setup_lignes.appliquer(vue, box)
+    premier = list(box.children)[0]
+    if entete_banniere() is None:
+        assert isinstance(premier, discord.ui.TextDisplay)
+    else:
+        assert isinstance(premier, discord.ui.MediaGallery)
+        assert str(premier.items[0].media.url).startswith("attachment://")
+
+
+def test_sous_vue_joint_la_bande_quand_elle_se_reaffiche():
+    # La bande référence « attachment://… » : la réédition doit joindre le fichier,
+    # sinon Discord refuse le message entier.
+    from cogs.complete_setup_common import CompleteView
+    from cogs.setup_components_v73 import entete_banniere
+
+    if entete_banniere() is None:
+        return
+    envoye = {}
+
+    async def scenario():
+        vue = CompleteView(SimpleNamespace(), SimpleNamespace(id=1), 1)
+        box = discord.ui.Container()
+        box.add_item(discord.ui.TextDisplay("## Bienvenue"))
+
+        async def build():
+            vue.clear_items()
+            vue.finish(box)
+            vue.add_item(box)
+
+        async def edit(**kw):
+            envoye.update(kw)
+
+        vue.build = build
+        reponse = SimpleNamespace(is_done=lambda: True)
+        await vue.refresh(SimpleNamespace(response=reponse, edit_original_response=edit))
+
+    asyncio.run(scenario())
+    assert len(envoye["attachments"]) == 1

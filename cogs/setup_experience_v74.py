@@ -573,17 +573,10 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             ),
             accessory=v73._thumbnail(self.bot),
         ))
-        intro = t(
-            "Les réglages de SentriX pour ce serveur. Pour commencer, regardez **Arrivées** "
-            "(règlement, vérification) et **Protection** (anti-raid, anti-nuke). "
-            "Tout changement s'applique tout de suite.",
-            "SentriX settings for this server. To start, look at **New members** "
-            "(rules, verification) and **Protection** (anti-raid, anti-nuke). "
-            "Every change applies right away.",
-        )
+        # 15/12/2026 : plus de phrase d'explication, seulement l'état des protections.
         bouclier = icons.emoji("sentrix_bouclier")
-        intro += (
-            f"\n{bouclier if bouclier.startswith('<') else '🛡️'} **{protegees}/{total}** "
+        intro = (
+            f"{bouclier if bouclier.startswith('<') else '🛡️'} **{protegees}/{total}** "
             + t("protections actives", "protections on") + " · " + resume["verdict"]
         )
         container.add_item(discord.ui.TextDisplay(intro))

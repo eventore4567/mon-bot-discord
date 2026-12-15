@@ -3,8 +3,8 @@
 Demande : « trop de menus », « le haut de page », « trop de texte ». Une seule
 passe, appliquée après la construction de chaque page intérieure :
 
-- en-tête : un titre simple et son état (« ## Musique / -# Activé »), sans
-  bannière ni paragraphe d'explication ;
+- en-tête : la bande fine, un titre simple et son état (« ## Musique / -# Activé »), sans
+  paragraphe d'explication ;
 - chaque réglage « **Nom** » suivi de menus devient UNE ligne avec un bouton
   « Modifier » ; ses menus n'apparaissent que quand on l'ouvre, un à la fois ;
 - les petites lignes grises d'explication isolées sont retirées.
@@ -87,10 +87,6 @@ def appliquer(vue, conteneur: discord.ui.Container) -> None:
     i = 0
     while i < len(enfants):
         item = enfants[i]
-        # Bannière en tête : retirée sur les pages intérieures.
-        if isinstance(item, discord.ui.MediaGallery):
-            i += 1
-            continue
         accessoire = getattr(item, "accessory", None) if isinstance(item, discord.ui.Section) else None
         # En-tête : titre simple et état ; une vignette part, un bouton reste.
         if not entete_fait and isinstance(item, (discord.ui.TextDisplay, discord.ui.Section)):
@@ -133,6 +129,13 @@ def appliquer(vue, conteneur: discord.ui.Container) -> None:
             continue
         nouveaux.append(item)
         i += 1
+    # La bande fine en tête donne au message la largeur de l'accueil (15/12/2026).
+    if not any(isinstance(e, discord.ui.MediaGallery) for e in nouveaux):
+        from cogs.setup_components_v73 import entete_banniere
+
+        bande = entete_banniere()
+        if bande is not None:
+            nouveaux.insert(0, bande)
     for item in enfants:
         conteneur.remove_item(item)
     for item in nouveaux:
