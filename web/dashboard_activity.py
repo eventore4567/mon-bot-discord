@@ -108,17 +108,20 @@ async def _feed(db, guild) -> list[dict]:
 async def activity_payload(bot, guild) -> dict:
     now = int(time.time())
     series: dict[str, list[int]] = {}
+    unavailable: list[str] = []
     for key, table, column, _extra in SERIES:
         try:
             series[key] = await _daily(bot.db, table, column, guild.id, now)
         except Exception:
             logger.debug("Activité : série %s illisible guild=%s", key, guild.id, exc_info=True)
+            unavailable.append(key)
             series[key] = [0] * DAYS
     return {
         "ok": True,
         "days": DAYS,
         "generated_at": now,
         "series": series,
+        "unavailable": unavailable,
         "feed": await _feed(bot.db, guild),
     }
 

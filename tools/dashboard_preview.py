@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import os
 import pathlib
+import secrets
 import sys
 import time
 
@@ -26,8 +27,8 @@ if str(ROOT) not in sys.path:
 os.environ.setdefault("DISCORD_TOKEN", "preview.fake.token")
 
 PORT = 8765
-SESSION_ID = "preview-session"
-CSRF = "preview-csrf"
+SESSION_ID = secrets.token_urlsafe(32)
+CSRF = secrets.token_urlsafe(32)
 DESKTOP = {"width": 1440, "height": 900}
 MOBILE = {"width": 390, "height": 844}
 
@@ -92,7 +93,12 @@ async def _application(demo: bool = False):
 
     bot = await harness.boot(quiet=True)
     guild = await harness.setup_world(bot)
+    # The isolated harness does not run the OperationsCenter startup listener.
+    from cogs.operations_center import _ensure_tables
+
+    await _ensure_tables(bot)
     if demo:
+        guild.name = "Astral Club"
         await _seed_demo(bot, guild, harness)
 
     import web.dashboard as dashboard
@@ -111,6 +117,27 @@ async def _application(demo: bool = False):
         "csrf": CSRF,
         "expires_at": time.time() + 86400,
     }
+    # This entry point exists only on the isolated, fake Discord server.
+    origin = f"http://127.0.0.1:{PORT}"
+
+    @web.middleware
+    async def local_only(request, handler):
+        if request.host != f"127.0.0.1:{PORT}" or request.headers.get("Origin", origin) != origin:
+            raise web.HTTPForbidden()
+        if request.method not in {"GET", "HEAD"} and request.headers.get("Sec-Fetch-Site") == "cross-site":
+            raise web.HTTPForbidden()
+        if request.path == "/preview" and request.method == "GET":
+            response = web.HTTPFound(f"/app?guild={guild.id}&tab=overview")
+            response.set_cookie(dashboard.SESSION_COOKIE, SESSION_ID, httponly=True, samesite="Lax")
+            response.headers["Cache-Control"] = "no-store"
+            raise response
+        response = await handler(request)
+        if request.path.endswith("/live/metrics") and response.status == 200:
+            import json
+            return web.json_response({**json.loads(response.text), "preview": True})
+        return response
+
+    app.middlewares.insert(0, local_only)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", PORT).start()
@@ -179,7 +206,7 @@ async def main() -> int:
 
     guild, runner = await _application(demo=args.demo)
     if args.serve:
-        print(f"Dashboard : http://127.0.0.1:{PORT}/app?guild={guild.id} (cookie {SESSION_ID})")
+        print(f"Aperçu local sur http://127.0.0.1:{PORT}/preview", flush=True)
         await asyncio.Event().wait()
     problems = await _capture(guild, args.pages or _pages(), pathlib.Path(args.out))
     await runner.cleanup()

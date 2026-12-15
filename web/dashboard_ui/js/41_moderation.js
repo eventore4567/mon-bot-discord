@@ -1,6 +1,6 @@
 /* ---------- Centre de modération : sanctions réelles + dossier membre ----------
    Le backend appelle services.moderation ; aucune sanction fictive ni duplication du moteur. */
-SUBS.security = [['protections', 'Protections'], ['verification', 'Vérification'], ['sanctions', 'Centre de modération']];
+SUBS.security = [['protections', 'Protections'], ['incidents', 'Incidents et urgence'], ['mots','Mots interdits'], ['verification', 'Vérification'], ['sanctions', 'Modération']];
 
 const moderationSearch = q => gget('/moderation/members?q=' + encodeURIComponent(q));
 const moderationMember = id => gget('/moderation/members/' + encodeURIComponent(id));
@@ -161,7 +161,7 @@ renderSanctions = async function renderModerationCenter() {
         <div><h2>Historique récent</h2><p>Les dernières sanctions enregistrées par SentriX sur ce serveur.</p></div>
         <div class="toolbar">
           <input class="search-input" id="historySearch" type="search" placeholder="Filtrer l’historique…">
-          <select class="search-input" id="historyAction">
+          <select class="search-input" id="historyAction" aria-label="Filtrer les sanctions par action">
             <option value="">Toutes les actions</option>
             ${['warn','mute','kick','ban','unmute','unban','tempban'].map(x => `<option value="${x}">${x}</option>`).join('')}
           </select>
@@ -367,7 +367,7 @@ function experienceModuleForPage(page) {
    « Serveur / Page » répétait le titre et l'eyebrow juste au-dessus. */
 function experienceHeadExtras() {
   const module = experienceModuleForPage(state.page);
-  const quick = EXPERIENCE_QUICK[state.page] || [];
+  const quick = (EXPERIENCE_QUICK[state.page] || []).filter(([page])=>page !== 'advanced' || state.developer);
   return `${module ? experienceHealth(moduleStatus(module)) : ''}
     ${quick.slice(0,3).map(([page,label,sub]) => `<button class="btn sm ghost" type="button" data-go="${esc(page)}" ${sub ? `data-go-sub="${esc(sub)}"` : ''}>${esc(label)}</button>`).join('')}
     <button class="btn sm ghost" type="button" data-experience-search title="Filtrer cette page">Filtrer</button>`;
@@ -379,7 +379,7 @@ function setHeadExtras(html = '') {
 }
 
 function experienceSummary(title, copy, stats, actions = []) {
-  return `<section class="experience-summary full">
+  return `<details class="context-panel full"><summary>${navIcon('activity')}${esc(title)}<span>Voir le résumé</span></summary><section class="experience-summary full">
     <div class="experience-summary-copy">
       <h2>${esc(title)}</h2>
       <p>${esc(copy || '')}</p>
@@ -388,7 +388,7 @@ function experienceSummary(title, copy, stats, actions = []) {
     <div class="experience-stat-grid">
       ${stats.map(s => `<div class="experience-stat"><small>${esc(s.label)}</small><strong>${esc(s.value)}</strong>${s.note ? `<span>${esc(s.note)}</span>` : ''}</div>`).join('')}
     </div>
-  </section>`;
+  </section></details>`;
 }
 
 function experienceInsertAfterCommand(html) {
@@ -508,7 +508,7 @@ async function enhanceLogsExperience() {
   const grid=content().querySelector('.grid'); if(!grid)return;
   const preset=document.createElement('section'); preset.className='card full'; preset.id='logPresets';
   preset.innerHTML='<div class="card-head"><div><h2>Configuration rapide</h2><p>Un preset pour démarrer, puis vous pouvez séparer chaque catégorie.</p></div></div><div class="toolbar"><button class="btn primary" type="button" id="logsPresetEssential">Essentiels vers un salon</button><button class="btn" type="button" id="logsPresetAll">Tout vers un salon</button><button class="btn danger" type="button" id="logsPresetOff">Tout désactiver</button></div>';
-  const summary=grid.querySelector('.experience-summary'); (summary||grid.firstElementChild).insertAdjacentElement('afterend',preset);
+  const summary=grid.querySelector('.context-panel'); (summary||grid.firstElementChild).insertAdjacentElement('afterend',preset);
   const choose=title=>openModal({title,body:'<div class="field"><label for="logsPresetChannel">Salon</label><select id="logsPresetChannel">'+channelOptions('','text','Choisir un salon')+'</select></div>',actions:[{label:'Annuler',value:null},{label:'Appliquer',kind:'primary',keep:true,onClick:()=>{const v=$('logsPresetChannel').value;if(!v)return toast('Choisissez un salon.',true);closeModal(v);}}]});
   const apply=async(mode,ch)=>{
     const wanted=mode==='all'?new Set(routes.map(r=>r.key)):new Set(['moderation','messages','members','voice','tickets','automod','antispam','antiraid']);
@@ -595,37 +595,6 @@ function enhanceEmbedsExperience() {
 }
 
 
-function enhanceWelcomeExperience() {
-  const s=settings();
-  experienceInsertAfterCommand(experienceSummary(
-    'Accueil des membres',
-    'Bienvenue et départs utilisent les mêmes réglages que la commande /setup.',
-    [
-      {label:'Bienvenue',value:s.welcome_channel?(channelName(s.welcome_channel)||'Configuré'):'Aucun salon',note:s.welcome_mode==='text'?'message texte':'embed'},
-      {label:'Départs',value:s.goodbye_channel?(channelName(s.goodbye_channel)||'Configuré'):'Aucun salon',note:s.goodbye_mode==='text'?'message texte':'embed'},
-      {label:'Autorôle',value:s.autorole?(roleName(s.autorole)||'Configuré'):'Aucun',note:'à l’arrivée'},
-      {label:'Vérification',value:s.verify_role?(roleName(s.verify_role)||'Configurée'):'Non configurée',note:'rôle final'},
-    ],
-    [{page:'welcome',sub:'bienvenue',label:'Bienvenue',primary:true},{page:'welcome',sub:'departs',label:'Départs'},{page:'roles',label:'Rôles'}]
-  ));
-}
-
-function enhanceSecurityExperience() {
-  const a=state.guild?.automod||{},s=settings();
-  const active=AUTOMOD.filter(([k])=>Boolean(a[k])).length;
-  experienceInsertAfterCommand(experienceSummary(
-    'Sécurité du serveur',
-    'Les protections actives sont appliquées par les moteurs AutoMod/anti-abus réels de SentriX.',
-    [
-      {label:'Protections',value:active+'/'+AUTOMOD.length,note:'activées'},
-      {label:'Vérification',value:s.verify_role?'Configurée':'Inactive',note:s.verify_role?(roleName(s.verify_role)||'rôle défini'):'aucun rôle'},
-      {label:'Anti-raid',value:a.antiraid?'Actif':'Inactif',note:'arrivées anormales'},
-      {label:'Anti-nuke',value:a.antinuke?'Actif':'Inactif',note:'salons et rôles'},
-    ],
-    [{page:'moderation',label:'Centre de modération',primary:true},{page:'logs',label:'Logs'},{page:'security',sub:'verification',label:'Vérification'}]
-  ));
-}
-
 function enhanceNotificationsExperience() {
   const items=state.guild?.social_notifications||[];
   const active=items.filter(x=>x.enabled!==0).length;
@@ -662,15 +631,14 @@ async function enhanceSentrixExperience() {
   if(!state.guildId||!state.guild)return;
   // La sous-page Actions staff de Tickets est volontairement une page d'édition
   // compacte. Aucun hero/KPI ne doit être injecté au-dessus.
-  if(state.page==='tickets')return;
+  if(['tickets','security','welcome'].includes(state.page))return;
   // Le centre de commande porte déjà identité, santé et points à corriger :
   // la barre et le résumé injectés ici les répétaient avec d'autres chiffres.
   if(state.page==='overview')return;
   const grid=content().querySelector('.grid');if(!grid)return;
   setHeadExtras(experienceHeadExtras());
   try{
-    if(state.page==='welcome')enhanceWelcomeExperience();
-    else if(state.page==='levels')await enhanceLevelsExperience();
+    if(state.page==='levels')await enhanceLevelsExperience();
     else if(state.page==='economy')await enhanceEconomyExperience();
     else if(state.page==='roles')await enhanceRolesExperience();
     else if(state.page==='logs')await enhanceLogsExperience();
@@ -678,7 +646,6 @@ async function enhanceSentrixExperience() {
     else if(state.page==='games')await enhanceGamesExperience();
     else if(state.page==='automation')await enhanceAutomationExperience();
     else if(state.page==='moderation')enhanceModerationExperience();
-    else if(state.page==='security')enhanceSecurityExperience();
     else if(state.page==='notifications')enhanceNotificationsExperience();
     else if(state.page==='embeds')enhanceEmbedsExperience();
     else if(state.page==='ai')enhanceAIExperience();
