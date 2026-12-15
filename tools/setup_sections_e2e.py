@@ -161,7 +161,7 @@ async def main() -> int:
           "le cache d'AutoMod est purgé : le changement agit tout de suite")
     await cliquer(bot, bouton(view, "Réglages avancés"))
     texte_avance = "\n".join(i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay))
-    check(view.page == "security" and bouton(view, "Retour à /setup") is not None
+    check(view.page == "security" and bouton(view, "Retour") is not None  # 15/12/2026 : libellé raccourci
           and "personnaliser" in texte_avance,
           "« Réglages avancés » ouvre directement l'écran « Personnaliser »", texte_avance[:120])
 

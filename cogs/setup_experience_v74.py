@@ -1736,20 +1736,10 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             ("warn_role", "Avertissement", "donné à un membre averti, retiré quand il n'a plus d'avertissement"),
             ("mute_role", "Mute", "donné pendant un mute, retiré à la fin du mute"),
         )
-        lines = [
-            f"**Arrivée** → {' '.join(mention(i) for i in arrival_ids) or 'Aucun'} · donné à chaque nouveau membre",
-        ]
-        lines += [f"**{label}** → {mention(current(field))} · {hint}" for field, label, hint in rules]
-        if rewards:
-            shown = ", ".join(f"niv. {r['level']} → {mention(r['role_id'])}" for r in rewards[:6])
-            more = f" (+{len(rewards) - 6})" if len(rewards) > 6 else ""
-            lines.append(f"**Récompenses de niveau** → {shown}{more}")
-        else:
-            lines.append("**Récompenses de niveau** → Aucune")
 
         toggle = discord.ui.Button(
             label="Désactiver" if enabled else "Activer",
-            style=discord.ButtonStyle.danger if enabled else discord.ButtonStyle.success,
+            style=discord.ButtonStyle.secondary if enabled else discord.ButtonStyle.success,
         )
 
         async def toggle_module(interaction: discord.Interaction):
@@ -1763,25 +1753,28 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         toggle.callback = toggle_module
 
+        # 15/12/2026 : même présentation que l'accueil à onglets. Une ligne par
+        # règle (nom, rôle en place, quand il est donné) et son menu juste dessous.
         container = discord.ui.Container(accent_colour=0x6C57CC)
         v73.poser_banniere(container)
         container.add_item(
             discord.ui.Section(
                 discord.ui.TextDisplay(
                     "# 🏷️ Rôles automatiques\n"
-                    "Un rôle n'est donné que si vous l'avez choisi ici. SentriX ne crée aucun rôle, "
-                    "respecte la hiérarchie, et à la levée d'une sanction ne retire que le rôle "
-                    "qu'il a lui-même donné — jamais un rôle posé à la main."
+                    "Un rôle n'est donné que si vous l'avez choisi ici. SentriX ne crée aucun rôle "
+                    "et ne retire que les rôles qu'il a lui-même donnés.\n"
+                    f"-# {'Activé' if enabled else 'Désactivé'}"
                 ),
                 accessory=toggle,
             )
         )
         container.add_item(discord.ui.Separator())
-        container.add_item(discord.ui.TextDisplay("### Règles en place\n" + "\n".join(lines)))
-        container.add_item(discord.ui.Separator())
 
         owner = self.backend
 
+        container.add_item(discord.ui.TextDisplay(
+            f"**Arrivée**\n-# {' '.join(mention(i) for i in arrival_ids) or 'Aucun'} · donné à chaque nouveau membre"
+        ))
         arrival = discord.ui.RoleSelect(
             placeholder="Arrivée : rôles donnés à chaque nouveau membre (5 max.)",
             min_values=0,
@@ -1801,8 +1794,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         arrival.callback = save_arrival
         container.add_item(discord.ui.ActionRow(arrival))
 
-        for field, label, _hint in rules:
+        for field, label, hint in rules:
             role_id = current(field)
+            container.add_item(discord.ui.TextDisplay(f"**{label}**\n-# {mention(role_id)} · {hint}"))
             select = discord.ui.RoleSelect(
                 placeholder=f"{label} : choisir le rôle (vide = aucun)",
                 min_values=0,
@@ -1825,22 +1819,34 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
             select.callback = save
             container.add_item(discord.ui.ActionRow(select))
+        container.add_item(discord.ui.Separator())
 
-        async def open_role_panels(interaction):
-            from .reaction_role_setup import RolePanelHubView
-            await interaction.response.send_message(view=RolePanelHubView(self.bot,self.guild,interaction.user.id),ephemeral=True)
-
-        role_panels = discord.ui.Button(label="Panneaux de rôles", style=discord.ButtonStyle.primary)
-        role_panels.callback = open_role_panels
-        container.add_item(discord.ui.ActionRow(role_panels))
-
-        reward = discord.ui.Button(label="Ajouter / modifier une récompense de niveau", style=discord.ButtonStyle.secondary)
+        if rewards:
+            shown = ", ".join(f"niv. {r['level']} → {mention(r['role_id'])}" for r in rewards[:6])
+            more = f" (+{len(rewards) - 6})" if len(rewards) > 6 else ""
+            recompenses = shown + more
+        else:
+            recompenses = "Aucune"
+        reward = discord.ui.Button(label="Configurer", style=discord.ButtonStyle.secondary)
 
         async def open_reward(interaction: discord.Interaction):
             await interaction.response.send_modal(setup_v2_ui.LevelRewardModal(owner))
 
         reward.callback = open_reward
-        container.add_item(discord.ui.ActionRow(reward))
+        container.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(f"**Récompenses de niveau**\n-# {recompenses}"), accessory=reward,
+        ))
+
+        async def open_role_panels(interaction):
+            from .reaction_role_setup import RolePanelHubView
+            await interaction.response.send_message(view=RolePanelHubView(self.bot,self.guild,interaction.user.id),ephemeral=True)
+
+        role_panels = discord.ui.Button(label="Configurer", style=discord.ButtonStyle.secondary)
+        role_panels.callback = open_role_panels
+        container.add_item(discord.ui.Section(
+            discord.ui.TextDisplay("**Panneaux de rôles**\n-# Les membres choisissent eux-mêmes leurs rôles"),
+            accessory=role_panels,
+        ))
 
         self._add_navigation(container)
         self.add_item(container)
@@ -2488,9 +2494,10 @@ class SentriXSetupV74(v73.SentriXSetupV73):
     def _add_navigation(self, container: discord.ui.Container) -> None:
         if self.guide_step is not None and self.page == GUIDE[self.guide_step][0]:
             return self._add_guide_navigation(container)
-        back = discord.ui.Button(label="Retour", style=discord.ButtonStyle.primary, emoji="↩️")
-        refresh = discord.ui.Button(label="Actualiser", style=discord.ButtonStyle.secondary, emoji="🔄")
-        close = discord.ui.Button(label="Fermer", style=discord.ButtonStyle.danger)
+        # 15/12/2026 : bas de page sobre, comme l'accueil à onglets. « Actualiser »
+        # est retiré : chaque action réaffiche déjà la page.
+        back = discord.ui.Button(label="Retour", style=discord.ButtonStyle.secondary, emoji="↩️")
+        close = discord.ui.Button(label="Fermer", style=discord.ButtonStyle.secondary)
 
         async def go_back(interaction: discord.Interaction):
             # Ouverte depuis une section : on y revient, pas à l'accueil.
@@ -2499,17 +2506,13 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             self.backend = self._new_backend(None)
             await self.refresh(interaction)
 
-        async def do_refresh(interaction: discord.Interaction):
-            await self.refresh(interaction)
-
         async def do_close(interaction: discord.Interaction):
             await self._close(interaction)
 
         back.callback = go_back
-        refresh.callback = do_refresh
         close.callback = do_close
         container.add_item(discord.ui.Separator())
-        container.add_item(discord.ui.ActionRow(back, refresh, close))
+        container.add_item(discord.ui.ActionRow(back, close))
 
     async def _set_security_profile(self, enabled: bool, actor_id: int) -> None:
         await self.bot.db.execute(

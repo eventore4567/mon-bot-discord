@@ -75,7 +75,7 @@ class CompleteView(AdminView):
         box.add_item(discord.ui.Separator())
         box.add_item(
             discord.ui.ActionRow(
-                button("Retour à /setup", home), button("Fermer", close)
+                button("Retour", home), button("Fermer", close)
             )
         )
         self.add_item(box)
