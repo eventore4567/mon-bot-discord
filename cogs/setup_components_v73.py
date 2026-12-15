@@ -281,25 +281,29 @@ def _summary_from_embed(panel: discord.Embed) -> str:
     sans le champ « État » : le bouton d'état de la page le montre déjà.
     """
     lignes: list[str] = []
-    description = _plain(panel.description)
-    if description:
-        # Le titre de page est déjà affiché dans le header V73 ; on garde le contexte
-        # utile, sans la ligne du nom du serveur répétée en gras.
-        utiles = [l for l in description.splitlines() if l.strip() and not l.strip().startswith("**")]
-        if utiles:
-            lignes.append("\n".join(utiles)[:400])
+    # 15/12/2026 : la description de l'ancien panneau répétait celle de l'en-tête
+    # (« YouTube, Twitch et TikTok. » sous « YouTube, Twitch, TikTok… ») : retirée.
 
-    ignored = {"navigation", "état", "etat", "configuration"}
+    def propre(ligne: str) -> str:
+        """« ● TOUT EST PRÊT » / « **ACTIF** » → « Tout est prêt » / « Actif »."""
+        brut = ligne.strip().removeprefix("● ").strip()
+        nu = brut.strip("*")
+        if nu.isupper():
+            return nu[:1] + nu[1:].lower()
+        return brut
+
+    # 15/12/2026 : « Sources indépendantes » et « Navigation des sources » étaient
+    # des explications techniques, pas un état : elles chargeaient la page.
+    ignored = {"navigation", "état", "etat", "configuration", "sources indépendantes", "navigation des sources"}
     for field in panel.fields:
         name = _plain(field.name)
         value = _plain(field.value)
         if not name or not value or name.casefold() in ignored:
             continue
         libelle = name[:1].upper() + name[1:].lower() if name.isupper() else name
-        if "\n" not in value and len(value) <= 90:
-            lignes.append(f"**{libelle}** · {value}")
-        else:
-            lignes.append(f"**{libelle}**\n{value}")
+        # Même présentation que l'accueil à onglets : nom en gras, valeur dessous.
+        valeur = "\n".join(f"-# {propre(l)}" for l in value.splitlines() if l.strip())
+        lignes.append(f"**{libelle}**\n{valeur}")
         if len("\n".join(lignes)) >= 3000:
             break
 
@@ -590,26 +594,14 @@ class SentriXSetupV73(discord.ui.LayoutView):
             ("⚙️", setup_ui.CATEGORIES.get(page, (page.title(), ""))[0], "Configuration SentriX."),
         )
         state = states.get(page, "—")
-        status_label, status_style = _status_button_text(state)
-        status = discord.ui.Button(label=status_label, style=status_style, disabled=True)
-
+        status_label, _style = _status_button_text(state)
+        # 15/12/2026 : même présentation que l'accueil à onglets : l'état écrit
+        # sous le titre (plus de faux bouton grisé), puis les réglages en lignes.
         container = discord.ui.Container()
         poser_banniere(container)
-        container.add_item(
-            discord.ui.Section(
-                discord.ui.TextDisplay(
-                    f"# {emoji} {label}\n{description}\nConfiguration sur **{self.guild.name}**."
-                ),
-                accessory=_thumbnail(self.bot),
-            )
-        )
+        container.add_item(discord.ui.TextDisplay(f"# {emoji} {label}\n{description}\n-# {status_label}"))
         container.add_item(discord.ui.Separator())
-        container.add_item(
-            discord.ui.Section(
-                discord.ui.TextDisplay(_summary_from_embed(legacy_panel)),
-                accessory=status,
-            )
-        )
+        container.add_item(discord.ui.TextDisplay(_summary_from_embed(legacy_panel)))
 
         controls = list(self.backend.children)
         movable: list[discord.ui.Item] = []
@@ -627,7 +619,6 @@ class SentriXSetupV73(discord.ui.LayoutView):
 
         if movable:
             container.add_item(discord.ui.Separator())
-            container.add_item(discord.ui.TextDisplay("### 01 · Réglages"))
             self._append_controls(container, movable)
         else:
             container.add_item(discord.ui.Separator())
