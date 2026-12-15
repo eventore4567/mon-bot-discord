@@ -88,7 +88,8 @@ def test_rendu_setup_et_ai_sont_statiques_et_sans_doublons():
     assert "Logs Soundboard" not in region
     assert "Assistant guidé" not in region
     assert "accent_colour=0x6C57CC" in region
-    assert "discord.ui.Select(" not in region and "SECTIONS" in region
+    # 15/12/2026 : accueil à onglets (ONGLETS) ; toujours sans menu déroulant.
+    assert "discord.ui.Select(" not in region and "ONGLETS" in region
     assert "v73.poser_banniere(container)" in region
 
     ai = (ROOT / "cogs/ai.py").read_text()

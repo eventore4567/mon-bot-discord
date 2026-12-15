@@ -54,13 +54,15 @@ def test_setup_inclut_les_etats_et_la_banniere():
     # 22/11/2026 : « refais tout le setup, plus simple ». L'accueil n'a plus le menu
     # unique de 22 entrées : six sections (SECTIONS) mènent aux mêmes pages.
     # L'état reste visible : modules actifs, à terminer, et protections.
-    assert "actifs =" in accueil
-    assert "a_terminer =" in accueil
+    # 15/12/2026 : accueil à onglets. L'état est écrit sur la ligne de chaque
+    # réglage (_etat_accueil : « Activé », « À configurer »…), au lieu d'un
+    # compteur de modules et d'une liste « À terminer » en tête.
     assert "protegees =" in accueil
-    assert "À terminer" in accueil
+    assert "_etat_accueil(" in accueil
+    assert "À configurer" in accueil
     assert "v73.poser_banniere(container)" in accueil
-    # 23/11/2026 : chaque fiche de section porte son icône (ICONES_SECTIONS).
-    assert "icone_section(cle)" in accueil
+    # Chaque onglet porte son icône.
+    assert "icons.partiel(icone)" in accueil
     assert len({e.path for e in slash_catalog.CATALOG}) == len(slash_catalog.CATALOG)
 
 
