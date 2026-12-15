@@ -128,6 +128,8 @@ TEXTS: dict[str, dict[str, Any]] = {
         "page_publish": "Publier la boîte à suggestions",
         "page_publish_first": "Choisissez d'abord le salon des suggestions.",
         "page_not_configured": "Non configuré",
+        "page_on": "Activer",
+        "page_off": "Désactiver",
         "page_saved": "Réglage enregistré.",
         "cooldown_none": "Aucun délai",
         "hours": "{n} h",
@@ -207,6 +209,8 @@ TEXTS: dict[str, dict[str, Any]] = {
         "page_publish": "Post the suggestion box",
         "page_publish_first": "Choose the suggestions channel first.",
         "page_not_configured": "Not configured",
+        "page_on": "Turn on",
+        "page_off": "Turn off",
         "page_saved": "Setting saved.",
         "cooldown_none": "No cooldown",
         "hours": "{n} h",
@@ -745,16 +749,11 @@ async def setup_page_items(view: Any) -> list[discord.ui.Item]:
     t = await lang_of(bot, guild.id)
     settings = await svc.get_settings(bot.db, guild.id)
     channel = guild.get_channel(settings.channel_id) if settings.channel_id else None
-    colon = " :" if t is TEXTS["fr"] else ":"
     yes_no = lambda flag: t["yes"] if flag else t["no"]  # noqa: E731
 
-    summary = discord.ui.TextDisplay(
-        f"# 💡 Suggestions\n{t['page_intro']}\n\n"
-        f"**{t['setup_channel']}{colon}** {channel.mention if channel else t['page_not_configured']}\n"
-        f"**{t['setup_cooldown']}{colon}** {_cooldown_label(t, settings.cooldown_seconds)}\n"
-        f"**{t['setup_anonymous']}{colon}** {yes_no(settings.anonymous)}\n"
-        f"**{t['setup_threads']}{colon}** {yes_no(settings.threads)}"
-    )
+    # 15/12/2026 : même présentation que l'accueil à onglets : une ligne par
+    # réglage (nom en gras, valeur dessous), son menu ou son bouton juste après.
+    summary = discord.ui.TextDisplay(f"# 💡 Suggestions\n{t['page_intro']}")
 
     async def save(interaction: discord.Interaction, label: str, value: str, **changes: Any) -> None:
         await svc.save_settings(bot.db, guild.id, actor_id=interaction.user.id, now=_now(), **changes)
@@ -795,19 +794,22 @@ async def setup_page_items(view: Any) -> list[discord.ui.Item]:
 
     cooldown.callback = choose_cooldown
 
-    def toggle(label: str, flag: bool, field: str, log_label: str) -> discord.ui.Button:
+    def toggle(label: str, flag: bool, field: str, log_label: str) -> discord.ui.Section:
         button = discord.ui.Button(
-            label=f"{label}{colon} {yes_no(flag)}",
-            style=discord.ButtonStyle.success if flag else discord.ButtonStyle.secondary,
+            label=t["page_off"] if flag else t["page_on"],
+            style=discord.ButtonStyle.secondary,
         )
 
         async def callback(interaction: discord.Interaction) -> None:
             await save(interaction, log_label, TEXTS["fr"]["no" if flag else "yes"], **{field: not flag})
 
         button.callback = callback
-        return button
+        return discord.ui.Section(discord.ui.TextDisplay(f"**{label}**\n-# {yes_no(flag)}"), accessory=button)
 
-    publish = discord.ui.Button(label=t["page_publish"], style=discord.ButtonStyle.primary, emoji="📮")
+    publish = discord.ui.Button(
+        label=t["page_publish"], emoji="📮",
+        style=discord.ButtonStyle.primary if channel is not None else discord.ButtonStyle.secondary,
+    )
 
     async def publish_box(interaction: discord.Interaction) -> None:
         current = await svc.get_settings(bot.db, guild.id)
@@ -826,16 +828,23 @@ async def setup_page_items(view: Any) -> list[discord.ui.Item]:
 
     publish.callback = publish_box
 
+    if channel is not None:
+        channels.default_values = [channel]
     return [
         summary,
         discord.ui.Separator(),
-        discord.ui.ActionRow(channels),
-        discord.ui.ActionRow(cooldown),
-        discord.ui.ActionRow(
-            toggle(t["setup_anonymous"], settings.anonymous, "anonymous", "🕶️ Anonyme"),
-            toggle(t["setup_threads"], settings.threads, "threads", "🧵 Fils"),
-            publish,
+        discord.ui.TextDisplay(
+            f"**{t['setup_channel']}**\n-# {channel.mention if channel else t['page_not_configured']}"
         ),
+        discord.ui.ActionRow(channels),
+        discord.ui.TextDisplay(
+            f"**{t['setup_cooldown']}**\n-# {_cooldown_label(t, settings.cooldown_seconds)}"
+        ),
+        discord.ui.ActionRow(cooldown),
+        toggle(t["setup_anonymous"], settings.anonymous, "anonymous", "🕶️ Anonyme"),
+        toggle(t["setup_threads"], settings.threads, "threads", "🧵 Fils"),
+        discord.ui.Separator(),
+        discord.ui.ActionRow(publish),
     ]
 
 
