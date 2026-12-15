@@ -105,3 +105,13 @@ def test_la_page_bienvenue_presente_une_ligne_par_reglage():
     for ligne in ("**Salon**", "**Message**", "**Apparence**", "**Tester**"):
         assert ligne in src
     assert "**État : " not in src and "### Message actuel" not in src
+
+
+def test_la_page_logs_regroupe_les_categories_par_etat():
+    # 15/12/2026 : « Envoyés » par salon, « À corriger », « Pas envoyés » ;
+    # plus de liste de 15 lignes « **X** — 🟠 Non configuré — *aucun salon* ».
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "cogs/setup_security_choice_v75.py").read_text()
+    assert '"**Envoyés**\\n"' in src and '"**Pas envoyés**\\n-# "' in src and '"**À corriger**\\n"' in src
+    assert '"### Destinations\\n"' not in src

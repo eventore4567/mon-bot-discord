@@ -727,6 +727,9 @@ async def _build_logs_v75(self: v74.SentriXSetupV74) -> None:
     # le fallback général afin que l'administrateur voie immédiatement pourquoi un log est
     # envoyé dans un autre salon.
     route_lines: list[str] = []
+    # 15/12/2026 : regroupées par état (envoyés par salon, à corriger, pas
+    # envoyés) au lieu de 15 lignes en vrac.
+    groupes: list[tuple[str, str, str]] = []
     all_settings: dict[str, dict] = {}
     for key in available:
         meta = log_service.LOG_TYPES.get(key, {})
@@ -760,6 +763,8 @@ async def _build_logs_v75(self: v74.SentriXSetupV74) -> None:
         else:
             etat = "🟢 Actif"
         route_lines.append(f"**{label}** — {etat} — {destination}")
+        # Le nom court suffit dans les listes : « Membres », pas le détail entre parenthèses.
+        groupes.append((label.split(" (")[0], etat, destination))
 
     selected_meta = log_service.LOG_TYPES.get(selected, {})
     selected_label = str(
@@ -786,15 +791,26 @@ async def _build_logs_v75(self: v74.SentriXSetupV74) -> None:
         selected_route = "aucun salon choisi"
         permission_line = "⚠️ Choisissez un salon ci-dessous."
 
-    status = discord.ui.Button(
-        label="Actif" if bool(selected_setting.get("enabled")) else "Inactif",
-        style=(
-            discord.ButtonStyle.success
-            if bool(selected_setting.get("enabled"))
-            else discord.ButtonStyle.secondary
-        ),
-        disabled=True,
-    )
+    par_salon: dict[str, list[str]] = {}
+    a_corriger: list[str] = []
+    pas_envoyes: list[str] = []
+    for label, etat, destination in groupes:
+        if etat == "🟢 Actif":
+            par_salon.setdefault(destination, []).append(label)
+        elif etat in {"🔴 Erreur", "🟠 Permissions manquantes"}:
+            a_corriger.append(f"{label} : {etat[2:].lower()} ({destination})")
+        else:
+            pas_envoyes.append(label)
+    blocs = []
+    if par_salon:
+        blocs.append("**Envoyés**\n" + "\n".join(
+            f"-# {salon} : {', '.join(noms)}" for salon, noms in par_salon.items()
+        ))
+    if a_corriger:
+        blocs.append("**À corriger**\n" + "\n".join(f"-# {ligne}" for ligne in a_corriger))
+    if pas_envoyes:
+        blocs.append("**Pas envoyés**\n-# " + ", ".join(pas_envoyes))
+    resume_routes = "\n\n".join(blocs)[:3000]
 
     container = discord.ui.Container()
     v74.v73.poser_banniere(container)
@@ -802,7 +818,7 @@ async def _build_logs_v75(self: v74.SentriXSetupV74) -> None:
         discord.ui.Section(
             discord.ui.TextDisplay(
                 "# 📜 Logs du serveur\n"
-                "Une catégorie, un salon."
+                "Choisissez dans quel salon part chaque catégorie de logs."
                 # 30/11/2026 : sans cette permission, les logs ne peuvent pas dire QUI
                 # a supprimé un message ou changé des permissions (« Introuvable »).
                 + (
@@ -816,23 +832,14 @@ async def _build_logs_v75(self: v74.SentriXSetupV74) -> None:
         )
     )
     container.add_item(discord.ui.Separator())
-    container.add_item(
-        discord.ui.Section(
-            discord.ui.TextDisplay(
-                "### Destinations\n"
-                + "\n".join(route_lines)[:3000]
-                + "\n\n"
-                + permission_line
-            ),
-            accessory=status,
-        )
-    )
+    container.add_item(discord.ui.TextDisplay(resume_routes))
 
     container.add_item(discord.ui.Separator())
+    etat_choisi = "activée" if bool(selected_setting.get("enabled")) else "désactivée"
     container.add_item(
         discord.ui.TextDisplay(
-            f"### Réglages\n**Catégorie sélectionnée : {selected_label}**\n"
-            f"Salon actuel : {selected_route}"
+            f"**Régler une catégorie : {selected_label}**\n"
+            f"-# {etat_choisi} · {selected_route} · {permission_line}"
         )
     )
 
@@ -934,7 +941,7 @@ async def _build_logs_v75(self: v74.SentriXSetupV74) -> None:
             else "Activer cette catégorie"
         ),
         style=(
-            discord.ButtonStyle.danger
+            discord.ButtonStyle.secondary
             if bool(selected_setting.get("enabled"))
             else discord.ButtonStyle.success
         ),
