@@ -164,6 +164,17 @@ async def main() -> int:
     check(view.page == "security" and bouton(view, "Retour à /setup") is not None
           and "personnaliser" in texte_avance,
           "« Réglages avancés » ouvre directement l'écran « Personnaliser »", texte_avance[:120])
+    # Même promesse depuis l'accueil (onglet Protection → « Réglages avancés »),
+    # sur un /setup qui n'est jamais passé par la section (remarque Codex, PR 783).
+    view._securite_mode = "simple"
+    view.page = None
+    view.clear_items()
+    await view._build_home()
+    await cliquer(bot, bouton(view, "Protection"))
+    await cliquer(bot, ligne(view, "Réglages avancés"))
+    texte_avance = "\n".join(i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay))
+    check(view.page == "security" and "personnaliser" in texte_avance,
+          "accueil → Protection → « Réglages avancés » ouvre aussi l'écran complet", texte_avance[:120])
 
     # Section Modération (étape 3) : seuil sur place, logs en un choix.
     view.page = "section:moderation"

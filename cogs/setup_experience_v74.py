@@ -573,6 +573,10 @@ class SentriXSetupV74(v73.SentriXSetupV73):
                     self.page = _cible
                     self.backend = self._new_backend(None)
                     return await self.refresh(interaction)
+                if _cible == "security":
+                    # La ligne s'appelle « Réglages avancés » : on ouvre l'écran
+                    # complet, comme le bouton du même nom dans la section.
+                    self._securite_mode = "detail"
                 await self._ouvrir_page(interaction, _cible, english)
 
             configurer.callback = ouvrir
