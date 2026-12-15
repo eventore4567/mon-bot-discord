@@ -1926,7 +1926,7 @@ def fiche_body(
         restes.pop(0)
     phrase = "\n".join(restes).strip()
     # « Toxic a rejoint le serveur. » redit le titre de la carte.
-    if re.fullmatch(r"[^\n]{0,80}\ba (?:rejoint|quitté) le serveur\.?", phrase):
+    if event_type in {"member_join", "member_leave", "member_remove"} and re.fullmatch(r"[^\n]{0,80}\ba (?:rejoint|quitté) le serveur\.?", phrase):
         phrase = ""
     if phrase and phrase not in "\n".join(lignes):
         lignes.append((couper_a_la_phrase(phrase, 1500 if len(lignes) <= 2 else 400)))
