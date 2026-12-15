@@ -2647,42 +2647,30 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         ready = await v72.ticket_configuration_ready(self.bot, self.guild)
         panneaux, panel, types = await v72._existing_ticket_rows(self.bot, self.guild.id)
         status_label = "Activé" if enabled and ready else "À configurer" if enabled else "Désactivé"
-        status_style = (
-            discord.ButtonStyle.success
-            if enabled and ready
-            else discord.ButtonStyle.secondary
-        )
-        status = discord.ui.Button(label=status_label, style=status_style, disabled=True)
+        # 15/12/2026 : même présentation que l'accueil à onglets. L'état est écrit
+        # sous le titre ; chaque réglage a sa ligne et son bouton.
         container = discord.ui.Container(accent_colour=0x6C57CC)
         v73.poser_banniere(container)
-        container.add_item(
-            discord.ui.Section(
-                discord.ui.TextDisplay(
-                    "# 🎫 Tickets\n"
-                    "Un type de ticket = un bouton du panneau (25 au maximum)."
-                ),
-                accessory=v73._thumbnail(self.bot),
-            )
-        )
+        container.add_item(discord.ui.TextDisplay(
+            "# 🎫 Tickets\n"
+            "Les membres ouvrent un ticket depuis un panneau ; chaque type de ticket est un bouton du panneau (25 au maximum).\n"
+            f"-# {status_label}"
+        ))
         container.add_item(discord.ui.Separator())
-        summary = (
-            f"### Configuration actuelle\n"
-            f"Panels : **{len(panneaux)}** · Types/boutons : **{len(types)}**\n"
-            + (
-                f"Panel principal : **{v72._row_get(panel, 'name', 'Panel')}**"
-                if panel is not None
-                else "Aucun panel créé."
-            )
+        principal = (
+            f" · principal : {v72._row_get(panel, 'name', 'Panel')}" if panel is not None else ""
         )
-        container.add_item(discord.ui.Section(discord.ui.TextDisplay(summary), accessory=status))
+        panneaux_ligne = (
+            f"{len(panneaux)} panneau(x){principal}" if panneaux else "Aucun panneau créé"
+        )
 
         full = discord.ui.Button(
             label="Tout personnaliser",
-            style=discord.ButtonStyle.primary,
+            style=discord.ButtonStyle.primary if not panneaux else discord.ButtonStyle.secondary,
             emoji="🛠️",
         )
         toggle = discord.ui.Button(
-            label="Désactiver", style=discord.ButtonStyle.danger,
+            label="Désactiver", style=discord.ButtonStyle.secondary,
         ) if enabled else None
 
         async def full_config(interaction: discord.Interaction):
@@ -2711,11 +2699,19 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             await self.refresh(interaction)
 
         full.callback = full_config
+        container.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(f"**Panneaux**\n-# {panneaux_ligne}"), accessory=full,
+        ))
         if toggle is not None:
             toggle.callback = toggle_tickets
-            container.add_item(discord.ui.ActionRow(full, toggle))
-        else:
-            container.add_item(discord.ui.ActionRow(full))
+            container.add_item(discord.ui.Section(
+                discord.ui.TextDisplay(
+                    "**Module Tickets**\n-# "
+                    + ("Activé : les panneaux publiés fonctionnent" if ready
+                       else "Activé, mais aucun panneau prêt : créez-en un ci-dessus")
+                ),
+                accessory=toggle,
+            ))
         self._add_navigation(container)
         self.add_item(container)
 

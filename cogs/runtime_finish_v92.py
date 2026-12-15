@@ -301,18 +301,15 @@ def _patch_setup() -> None:
             "SELECT * FROM ticket_types WHERE guild_id=? ORDER BY panel_id,position,id", (self.guild.id,)
         )
         names = {int(p["id"]): p["name"] for p in panels}
-        lines = ["## 🎫 Types de tickets"]
         if types:
-            for t in types[:12]:
-                lines.append(f"{t['emoji'] or '🎫'} **{t['name']}** → {names.get(int(t['panel_id'] or 0), 'Panel introuvable')}")
-            if len(types) > 12:
-                lines.append(f"… et **{len(types)-12}** autre(s).")
+            noms = ", ".join(f"{t['name']} ({names.get(int(t['panel_id'] or 0), 'panel introuvable')})" for t in types[:8])
+            if len(types) > 8:
+                noms += f" … et {len(types) - 8} autre(s)"
+            resume = f"{len(types)} type(s) : {noms}"
         else:
-            lines.append("Aucun type créé. Utilisez **Créer un type**.")
-        box = discord.ui.Container()
-        box.add_item(discord.ui.TextDisplay("\n".join(lines)))
-        create = discord.ui.Button(label="Créer un type", style=discord.ButtonStyle.success, emoji="➕", disabled=cog is None)
-        manage = discord.ui.Button(label="Gérer les types", style=discord.ButtonStyle.primary, emoji="🎫", disabled=cog is None or not types)
+            resume = "Aucun type créé"
+        create = discord.ui.Button(label="Créer un type", style=discord.ButtonStyle.secondary, emoji="➕", disabled=cog is None)
+        manage = discord.ui.Button(label="Gérer les types", style=discord.ButtonStyle.secondary, emoji="🎫", disabled=cog is None or not types)
 
         async def create_cb(interaction: discord.Interaction):
             await _create_flow(cog, interaction)
@@ -321,8 +318,25 @@ def _patch_setup() -> None:
             await _manage_flow(cog, interaction)
 
         create.callback, manage.callback = create_cb, manage_cb
-        box.add_item(discord.ui.ActionRow(create, manage))
-        self.add_item(box)
+        # 15/12/2026 : les types sont des lignes de la même carte (avant le bas
+        # de page), plus une seconde carte posée sous les boutons Retour/Fermer.
+        lignes = [discord.ui.Section(discord.ui.TextDisplay(f"**Types de tickets**\n-# {resume}"), accessory=create)]
+        if types:
+            lignes.append(discord.ui.Section(
+                discord.ui.TextDisplay("**Modifier les types**\n-# Texte, formulaire, salon et rôles de chaque type"),
+                accessory=manage,
+            ))
+        box = next((c for c in reversed(self.children) if isinstance(c, discord.ui.Container)), None)
+        if box is None:
+            box = discord.ui.Container()
+            self.add_item(box)
+        bas = list(box.children)[-2:] if len(box.children) >= 2 else []
+        for item in bas:
+            box.remove_item(item)
+        for ligne in lignes:
+            box.add_item(ligne)
+        for item in bas:
+            box.add_item(item)
 
     build_v92._sentrix_v92_types = True
     build_v92._sentrix_previous = current
