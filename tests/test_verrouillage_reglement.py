@@ -102,8 +102,11 @@ def test_la_page_bienvenue_presente_une_ligne_par_reglage():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[1] / "cogs/complete_welcome_setup.py").read_text()
-    for ligne in ("**Salon**", "**Message**", "**Apparence**", "**Tester**"):
+    for ligne in ("**Salon**", "**Message**", "**Apparence**"):
         assert ligne in src
+    # 15/12/2026 (maquette validée) : « Tester » est un bouton court en bas de
+    # page, à côté de Désactiver et Départs, plus une ligne avec explication.
+    assert 'button("Tester", test)' in src and "**Tester**" not in src
     assert "**État : " not in src and "### Message actuel" not in src
 
 

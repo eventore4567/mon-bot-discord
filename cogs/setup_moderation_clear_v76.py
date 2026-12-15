@@ -138,17 +138,12 @@ async def _build_moderation_v76(self: v74.SentriXSetupV74) -> None:
         "Comportement des sanctions. Les droits viennent des permissions Discord.",
     )
 
-    threshold_text = (
-        f"Ban automatique après **{warn_threshold} avertissements**"
-        if warn_threshold > 0
-        else "Ban automatique après avertissements : **désactivé**"
-    )
+    # 15/12/2026 : une ligne par réglage (« **Nom** / état »), son menu derrière
+    # « Modifier » (cogs/setup_lignes.py).
     container.add_item(discord.ui.TextDisplay(
-        f"{threshold_text} · MP de sanctions : **{active_dm_count}/{len(DM_ACTIONS)} actifs**"
-        + (f", dont **{custom_dm_count} personnalisés**" if custom_dm_count else "")
+        "**Ban automatique**\n-# "
+        + (f"après {warn_threshold} avertissements" if warn_threshold > 0 else "Désactivé")
     ))
-
-    container.add_item(discord.ui.Separator())
 
     threshold_options = [
         discord.SelectOption(
@@ -235,6 +230,10 @@ async def _build_moderation_v76(self: v74.SentriXSetupV74) -> None:
         await self.refresh(interaction)
 
     action_select.callback = choose_action
+    container.add_item(discord.ui.TextDisplay(
+        f"**MP de sanctions**\n-# {active_dm_count}/{len(DM_ACTIONS)} actifs"
+        + (f", dont {custom_dm_count} personnalisés" if custom_dm_count else "")
+    ))
     container.add_item(discord.ui.ActionRow(action_select))
 
     row = dm_rows.get(selected_action)
@@ -246,7 +245,7 @@ async def _build_moderation_v76(self: v74.SentriXSetupV74) -> None:
         dm_state = "Texte personnalisé"
 
     container.add_item(discord.ui.TextDisplay(
-        f"**{_dm_label(selected_action)}** · {dm_state}"
+        f"**{_dm_label(selected_action)}**\n-# {dm_state}"
     ))
 
     use_default = discord.ui.Button(

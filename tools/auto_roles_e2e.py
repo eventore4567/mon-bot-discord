@@ -71,6 +71,9 @@ async def main() -> int:
 
     async def choose(placeholder_start: str, role_id: int | None) -> str:
         view = await build(bot, guild, "roles")
+        # 15/12/2026 : les menus sont derrière « Modifier » ; on ouvre la ligne.
+        view._edition = ("roles", placeholder_start)
+        await view.rebuild()
         select = next(i for top in view.children for i in walk(top)
                       if isinstance(i, discord.ui.RoleSelect) and str(i.placeholder).startswith(placeholder_start))
         select._values = [guild.get_role(role_id)] if role_id else []
@@ -98,6 +101,8 @@ async def main() -> int:
     check(int(conf["warn_role"] or 0) == WARN_ROLE_ID and int(conf["mute_role"] or 0) == MUTE_ROLE_ID,
           "les rôles choisis sont enregistrés")
     view = await build(bot, guild, "roles")
+    view._edition = ("roles", "Avertissement")  # 15/12/2026 : menu derrière « Modifier »
+    await view.rebuild()
     defaults = {str(i.placeholder).split(" :")[0]: [d.id for d in i.default_values]
                 for top in view.children for i in walk(top) if isinstance(i, discord.ui.RoleSelect)}
     check(defaults.get("Avertissement") == [WARN_ROLE_ID], "le sélecteur affiche le rôle en cours", str(defaults))

@@ -246,6 +246,13 @@ def pieces_jointes_banniere() -> list:
     return [fichier] if fichier is not None else []
 
 
+def _banniere_locale(vue) -> bool:
+    """La vue affiche-t-elle la bannière jointe ? Les pages intérieures n'en ont
+    plus (15/12/2026) : joindre le fichier quand même l'afficherait en pièce jointe."""
+    return any(str(item.media.url).startswith("attachment://") for child in vue.walk_children()
+               if isinstance(child, discord.ui.MediaGallery) for item in child.items)
+
+
 def _banniere_distante(vue) -> bool:
     if not isinstance(vue, discord.ui.LayoutView):
         return False
@@ -474,7 +481,7 @@ class SentriXSetupV73(discord.ui.LayoutView):
         Un fichier neuf est créé à chaque appel : discord.File est consommé après
         un envoi et ne doit jamais être réutilisé.
         """
-        return [] if _banniere_distante(self) else pieces_jointes_banniere()
+        return [] if _banniere_distante(self) or not _banniere_locale(self) else pieces_jointes_banniere()
 
     async def refresh(self, interaction: discord.Interaction) -> None:
         # Les opérations Setup peuvent inclure SQL/API Discord. ACK immédiat pour éviter
@@ -489,7 +496,7 @@ class SentriXSetupV73(discord.ui.LayoutView):
         # l'image, elle fait REFUSER le message entier par Discord.
         await interaction.edit_original_response(content=None,
             embed=None,
-            attachments=[] if _banniere_distante(self) else pieces_jointes_banniere(),
+            attachments=[] if _banniere_distante(self) or not _banniere_locale(self) else pieces_jointes_banniere(),
             view=self, allowed_mentions=_SANS_PING)
 
     async def rebuild(self) -> None:
@@ -498,6 +505,15 @@ class SentriXSetupV73(discord.ui.LayoutView):
             await self._build_home()
         else:
             await self._build_page(self.page)
+            # 15/12/2026 : pages intérieures sobres (une ligne par réglage, menus
+            # derrière « Modifier », ni bannière ni explications). Avant les icônes :
+            # elles remplacent le ⚠️ qui signale les phrases à garder. Les sections
+            # sont des mini-accueils : elles gardent leur présentation.
+            if not str(self.page).startswith("section:"):
+                from . import setup_lignes
+
+                for conteneur in [c for c in self.children if isinstance(c, discord.ui.Container)]:
+                    setup_lignes.appliquer(self, conteneur)
         # Les écrans de /setup posent leurs TextDisplay et leurs Button
         # directement : la traduction côté Panneau ne les atteignait pas et ils
         # gardaient les emojis Unicode d'origine. Un seul passage ici les couvre
@@ -647,9 +663,7 @@ class SentriXSetupV73(discord.ui.LayoutView):
             container.add_item(discord.ui.Separator())
             container.add_item(discord.ui.Section(
                 discord.ui.TextDisplay(
-                    "**Import from another bot**\nUpload a JSON export for XP, levels and balances."
-                    if english else
-                    "**Importer depuis un autre bot**\nAjoutez un export JSON pour les XP, niveaux et soldes."
+                    "**Import from another bot**" if english else "**Importer depuis un autre bot**"
                 ),
                 accessory=import_button,
             ))

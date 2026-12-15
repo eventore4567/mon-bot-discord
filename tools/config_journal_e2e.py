@@ -36,6 +36,9 @@ async def main() -> int:
 
     # 1 — /setup : le salon de bienvenue changé par le vrai point de dispatch des menus.
     view = await setup_page(bot, guild, "welcome")
+    # 15/12/2026 : le menu du salon est derrière « Modifier » ; on ouvre la ligne.
+    view._edition = ("welcome", "Salon")
+    await view.rebuild()
     select = control(view, lambda i: isinstance(i, discord.ui.ChannelSelect))
     data = _base(h.ADMIN_ID, (h.ADMIN_ROLE_ID,), kind=3, data={
         "custom_id": select.custom_id, "component_type": 8, "values": [str(h.LOGCID)],

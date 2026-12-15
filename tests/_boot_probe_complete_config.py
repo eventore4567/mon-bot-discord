@@ -70,7 +70,7 @@ async def main():
         valid(facade)
         labels = [getattr(x, "label", "") for x in facade.walk_children()]
         if page in {"welcome", "goodbye"}:
-            assert "Aperçu du texte en privé" in labels, (
+            assert "Aperçu en privé" in labels, (
                 page,
                 labels,
                 type(facade)._build_page.__module__,
@@ -185,7 +185,7 @@ async def main():
         "dm"
     ]
     before_calls = len(h.CALLS)
-    await find_button(welcome, "Aperçu du texte en privé").callback(interaction(bot))
+    await find_button(welcome, "Aperçu en privé").callback(interaction(bot))
     assert not any(
         m == "POST" and path.startswith("/channels/")
         for m, path, data in h.CALLS[before_calls:]

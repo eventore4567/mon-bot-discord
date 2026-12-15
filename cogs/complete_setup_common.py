@@ -72,6 +72,11 @@ class CompleteView(AdminView):
             await i.response.edit_message(view=self)
             self.stop()
 
+        # 15/12/2026 : même présentation sobre que les pages de /setup.
+        from cogs import setup_lignes
+
+        # Intégrée à /setup, la ligne ouverte est gardée par /setup (son hôte).
+        setup_lignes.appliquer(getattr(self, "_hote", None) or self, box)
         box.add_item(discord.ui.Separator())
         box.add_item(
             discord.ui.ActionRow(

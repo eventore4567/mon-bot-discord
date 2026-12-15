@@ -204,7 +204,7 @@ class SecurityCenterView(CompleteView):
             box.add_item(discord.ui.ActionRow(picker))
             if not ready:
                 box.add_item(discord.ui.TextDisplay(
-                    "-# Salon piège et Vérification demandent d'installer la vérification."
+                    "-# ⚠️ Salon piège et Vérification demandent d'installer la vérification."
                 ))
 
                 async def install_verification(i):
