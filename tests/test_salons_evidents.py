@@ -59,6 +59,8 @@ def test_rien_d_evident_ne_propose_rien():
 def test_le_setup_propose_le_salon_au_lieu_de_le_demander():
     source = (Path(__file__).resolve().parents[1] / "cogs" / "complete_welcome_setup.py").read_text(encoding="utf-8")
     # Proposé seulement quand aucun salon n'est encore choisi.
-    assert "if channel is None:" in source
+    # 15/12/2026 : …et options d'affichage refermées (marge sur la limite de
+    # 40 composants, remarque de revue PR 784).
+    assert "if channel is None and not self.options:" in source
     assert "salons_evidents.salon_evident(self.guild, besoin)" in source
     assert 'f"Utiliser {propose.name}"' in source

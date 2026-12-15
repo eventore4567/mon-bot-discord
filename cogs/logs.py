@@ -157,6 +157,17 @@ def _user_ref(user_id: int) -> str:
     return f"<@{int(user_id)}>"
 
 
+def _moderateur(guild: discord.Guild, actor) -> str:
+    """Qui a sanctionné, même si ce n'est pas SentriX : un autre bot est signalé
+    comme tel, et un auteur introuvable est dit avec sa raison au lieu d'être tu."""
+    if actor is not None:
+        return _user_ref(actor.id) + (" · bot" if getattr(actor, "bot", False) else "")
+    me = getattr(guild, "me", None)
+    if me is not None and not me.guild_permissions.view_audit_log:
+        return "Inconnu : SentriX n'a pas « Voir les logs du serveur »"
+    return "Inconnu : Discord n'a pas donné l'auteur"
+
+
 def _role_ref(role_id: int) -> str:
     return f"<@&{int(role_id)}>"
 
@@ -1369,8 +1380,7 @@ class Logs(commands.Cog, name="Logs"):
                 ("Membre", _user_ref(member.id), True),
                 ("Rôles avant le départ", roles_snapshot, False),
             ]
-            if actor:
-                fields.append(("Modérateur", _user_ref(actor.id), True))
+            fields.append(("Modérateur", _moderateur(member.guild, actor), True))
             if audit.reason:
                 fields.append(("Raison", _short(audit.reason, 1024), False))
             panel = self._embed("Membre expulsé", identity=member, fields=fields)
@@ -1499,8 +1509,7 @@ class Logs(commands.Cog, name="Logs"):
                 after.id,
             )
             fields = [("Membre", _user_ref(after.id), True)]
-            if actor:
-                fields.append(("Modérateur", _user_ref(actor.id), True))
+            fields.append(("Modérateur", _moderateur(after.guild, actor), True))
             raison = getattr(audit, "reason", None)
             if raison:
                 fields.append(("Raison", str(raison)[:500], False))
@@ -1540,8 +1549,7 @@ class Logs(commands.Cog, name="Logs"):
             return  # +ban / +tempban : le dossier de modération est le seul log
         actor, audit = await self._audit_actor(guild, discord.AuditLogAction.ban, user.id)
         fields = [("Membre", _user_ref(user.id), True)]
-        if actor:
-            fields.append(("Modérateur", _user_ref(actor.id), True))
+        fields.append(("Modérateur", _moderateur(guild, actor), True))
         if audit and audit.reason:
             fields.append(("Raison", _short(audit.reason, 1024), False))
         panel = self._embed("Membre banni", identity=user, fields=fields)
@@ -1569,8 +1577,7 @@ class Logs(commands.Cog, name="Logs"):
             return  # +unban : le dossier de modération est le seul log
         actor, audit = await self._audit_actor(guild, discord.AuditLogAction.unban, user.id)
         fields = [("Utilisateur", _user_ref(user.id), True)]
-        if actor:
-            fields.append(("Modérateur", _user_ref(actor.id), True))
+        fields.append(("Modérateur", _moderateur(guild, actor), True))
         if audit and audit.reason:
             fields.append(("Raison", _short(audit.reason, 1024), False))
         panel = self._embed("Membre débanni", identity=user, fields=fields)

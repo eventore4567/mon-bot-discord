@@ -56,8 +56,11 @@ def _page(monkeypatch):
     monkeypatch.setattr(v74.v73, "poser_banniere", lambda _c: None)
     monkeypatch.setattr(v74.v73, "_thumbnail", lambda _b: discord.ui.Thumbnail("https://example.com/a.png"))
     ajoutes = []
+    # 15/12/2026 : la page Règlement se règle sur place et garde un brouillon
+    # au nom de l'auteur du /setup : la fausse vue porte donc author_id.
     vue = SimpleNamespace(
         bot=bot, guild=guild, add_item=ajoutes.append, _add_navigation=lambda _c: None,
+        author_id=1,
     )
     asyncio.run(v74.SentriXSetupV74._build_rules_access(vue))
     return ajoutes, guild, [reglement, staff]
@@ -76,3 +79,80 @@ def test_publier_suffit_plus_aucun_bouton_de_verrouillage(monkeypatch):
     textes = " ".join(i.content for i in items if isinstance(i, discord.ui.TextDisplay))
     assert "10 secondes pour annuler" in textes
     assert all(not salon.ecritures for salon in salons)
+
+
+def test_le_reglement_se_regle_sur_place_sans_second_configurateur(monkeypatch):
+    # 15/12/2026 : « trop de trucs dans des trucs ». Salon, rôle, texte, image
+    # et CAPTCHA sont sur la page même ; plus de bouton qui ouvre un autre message.
+    ajoutes, _guild, _salons = _page(monkeypatch)
+    items = [item for container in ajoutes for item in container.walk_children()]
+    labels = [str(getattr(i, "label", "") or "") for i in items if isinstance(i, discord.ui.Button)]
+    assert "Configurer le règlement" not in labels
+    assert any(isinstance(i, discord.ui.ChannelSelect) for i in items)
+    assert any(isinstance(i, discord.ui.RoleSelect) for i in items)
+    assert "Republier" in labels and "Retirer" in labels  # message_id=99 : déjà publié
+    textes = " ".join(i.content for i in items if isinstance(i, discord.ui.TextDisplay))
+    assert "Respect" in textes
+    assert sum(1 for c in ajoutes for _ in c.walk_children()) + len(ajoutes) <= 40
+
+
+def test_la_page_bienvenue_presente_une_ligne_par_reglage():
+    # 15/12/2026 : même présentation que l'accueil à onglets (nom en gras, état
+    # dessous) ; plus de bloc « État : … / Format : … » en vrac.
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "cogs/complete_welcome_setup.py").read_text()
+    for ligne in ("**Salon**", "**Message**", "**Apparence**", "**Tester**"):
+        assert ligne in src
+    assert "**État : " not in src and "### Message actuel" not in src
+
+
+def test_la_page_logs_regroupe_les_categories_par_etat():
+    # 15/12/2026 : « Envoyés » par salon, « À corriger », « Pas envoyés » ;
+    # plus de liste de 15 lignes « **X** — 🟠 Non configuré — *aucun salon* ».
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "cogs/setup_security_choice_v75.py").read_text()
+    assert '"**Envoyés**\\n"' in src and '"**Pas envoyés**\\n-# "' in src and '"**À corriger**\\n"' in src
+    assert '"### Destinations\\n"' not in src
+
+
+def test_la_page_tickets_tient_en_une_seule_carte():
+    # 15/12/2026 : les types de tickets étaient une seconde carte posée SOUS les
+    # boutons Retour/Fermer ; ce sont maintenant des lignes de la même carte.
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "cogs/runtime_finish_v92.py").read_text()
+    assert '"**Types de tickets**\\n-# ' in src
+    assert 'lines = ["## 🎫 Types de tickets"]' not in src
+
+
+def test_options_bienvenue_tiennent_dans_40_composants_avec_salon_suggere():
+    # 15/12/2026 (remarque PR 784) : sans salon choisi mais avec un salon
+    # évident à proposer, ouvrir « Options d'affichage » montait à 43 composants.
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    code = r'''
+import asyncio, os, sys
+sys.path.insert(0, "."); sys.path.insert(0, "tools")
+import sentrix_e2e_harness as h
+async def main():
+    bot = await h.boot(quiet=True)
+    guild = await h.setup_world(bot)
+    await bot.db.set_guild_config(guild.id, "welcome_channel", None)
+    from utils import salons_evidents
+    salons_evidents.salon_evident = lambda g, besoin: guild.get_channel(h.CID)
+    from cogs.complete_welcome_setup import WelcomeSetupView
+    view = WelcomeSetupView(bot, guild, h.ADMIN_ID, "welcome")
+    view.options = True
+    await view.build()
+    print("TOTAL", view._total_children); sys.stdout.flush(); os._exit(0)
+asyncio.run(main())
+'''
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True,
+                         env={**__import__("os").environ, "DISCORD_TOKEN": "ci.fake.token"}, timeout=120)
+    total = int(out.stdout.split("TOTAL")[-1].split()[0])
+    assert total <= 40, total

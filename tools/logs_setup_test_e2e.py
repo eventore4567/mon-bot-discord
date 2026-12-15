@@ -62,7 +62,8 @@ async def main() -> int:
     view = await build(bot, guild, "logs")
     t = textes(view)
     check("ACTIF — *aucun salon*" not in t, "plus aucune catégorie « ACTIF » sans salon", t[:200])
-    check("🟢 Actif — <#" in t, "une catégorie avec salon valide est « Actif »")
+    # 15/12/2026 : les catégories actives sont regroupées sous « Envoyés », par salon.
+    check("**Envoyés**" in t and f"<#{h.LOGCID}> : " in t, "une catégorie avec salon valide est listée sous « Envoyés »", t[:300])
 
     reponse, carte = await cliquer_test(bot, guild, "moderation")
     check("Test des logs" in carte, "le test arrive dans le salon des logs", carte[:160])
