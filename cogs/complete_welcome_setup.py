@@ -137,7 +137,9 @@ class WelcomeSetupView(CompleteView):
         # 10/11/2026 : ne demander que ce que SentriX ne peut pas décider seul. Un
         # serveur qui a déjà désigné son salon d'arrivée à Discord répond déjà à la
         # question : un bouton suffit, au lieu de parcourir la liste des salons.
-        if channel is None:
+        # Options ouvertes : la page est déjà à 40 composants (limite Discord),
+        # la suggestion de salon attend qu'on les referme (remarque PR 784).
+        if channel is None and not self.options:
             from utils import salons_evidents
 
             besoin = "bienvenue" if self.kind == "welcome" else "depart"

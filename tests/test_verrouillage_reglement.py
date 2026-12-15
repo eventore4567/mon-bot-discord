@@ -125,3 +125,34 @@ def test_la_page_tickets_tient_en_une_seule_carte():
     src = (Path(__file__).resolve().parents[1] / "cogs/runtime_finish_v92.py").read_text()
     assert '"**Types de tickets**\\n-# ' in src
     assert 'lines = ["## 🎫 Types de tickets"]' not in src
+
+
+def test_options_bienvenue_tiennent_dans_40_composants_avec_salon_suggere():
+    # 15/12/2026 (remarque PR 784) : sans salon choisi mais avec un salon
+    # évident à proposer, ouvrir « Options d'affichage » montait à 43 composants.
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    code = r'''
+import asyncio, os, sys
+sys.path.insert(0, "."); sys.path.insert(0, "tools")
+import sentrix_e2e_harness as h
+async def main():
+    bot = await h.boot(quiet=True)
+    guild = await h.setup_world(bot)
+    await bot.db.set_guild_config(guild.id, "welcome_channel", None)
+    from utils import salons_evidents
+    salons_evidents.salon_evident = lambda g, besoin: guild.get_channel(h.CID)
+    from cogs.complete_welcome_setup import WelcomeSetupView
+    view = WelcomeSetupView(bot, guild, h.ADMIN_ID, "welcome")
+    view.options = True
+    await view.build()
+    print("TOTAL", view._total_children); sys.stdout.flush(); os._exit(0)
+asyncio.run(main())
+'''
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True,
+                         env={**__import__("os").environ, "DISCORD_TOKEN": "ci.fake.token"}, timeout=120)
+    total = int(out.stdout.split("TOTAL")[-1].split()[0])
+    assert total <= 40, total
