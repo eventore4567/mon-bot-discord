@@ -83,12 +83,12 @@ class DeleteBackupView(CompleteView):
             )
             self.owner.selected = None
             await self.owner.build()
-            await i.edit_original_response(view=self.owner)
+            await i.edit_original_response(view=self.owner, attachments=self.owner.fichiers())
             self.stop()
 
         async def no(i):
             await i.response.defer()
-            await i.edit_original_response(view=await self.owner.build())
+            await i.edit_original_response(view=await self.owner.build(), attachments=self.owner.fichiers())
             self.stop()
 
         box.add_item(
@@ -193,9 +193,8 @@ class BackupSetupView(CompleteView):
                 return await i.response.send_message(
                     "Choisissez une sauvegarde.", ephemeral=True
                 )
-            await i.response.edit_message(
-                view=await DeleteBackupView(self, current).build()
-            )
+            confirmation = await DeleteBackupView(self, current).build()
+            await i.response.edit_message(view=confirmation, attachments=confirmation.fichiers())
 
         restore_button = button("Préparer la restauration", restore)
         delete_button = button("Supprimer la sauvegarde", remove, danger=True)
@@ -226,12 +225,8 @@ class BackupSetupView(CompleteView):
             from cogs.complete_security_setup import SecurityCenterView
 
             await i.response.defer()
-            await i.edit_original_response(
-                view=await SecurityCenterView(
-                    self.bot, self.guild, self.owner_id, "antinuke"
-                ).build(),
-                attachments=[],
-            )
+            centre = await SecurityCenterView(self.bot, self.guild, self.owner_id, "antinuke").build()
+            await i.edit_original_response(view=centre, attachments=centre.fichiers())
 
         async def refresh(i):
             await self.refresh(i)

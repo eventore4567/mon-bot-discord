@@ -148,3 +148,35 @@ def test_sous_vue_joint_la_bande_quand_elle_se_reaffiche():
 
     asyncio.run(scenario())
     assert len(envoye["attachments"]) == 1
+
+
+def test_ouvrir_un_centre_depuis_setup_joint_la_bande():
+    # Revue Codex (16/12/2026) : l'ouverture d'un centre (sauvegardes, bienvenue,
+    # sécurité) depuis /setup vidait les pièces jointes alors que la vue affiche
+    # la bande : galerie sans image, message refusé par Discord.
+    from unittest.mock import AsyncMock, patch
+
+    import sentrix_setup_v116 as setup
+    from cogs.complete_backup_setup import BackupSetupView
+    from cogs.setup_components_v73 import entete_banniere
+
+    if entete_banniere() is None:
+        return
+
+    async def build(self):
+        box = discord.ui.Container()
+        box.add_item(discord.ui.TextDisplay("## Sauvegardes"))
+        self.finish(box)
+        self.add_item(box)
+        return self
+
+    interaction = SimpleNamespace(
+        guild=SimpleNamespace(id=1),
+        user=SimpleNamespace(id=42, guild_permissions=SimpleNamespace(administrator=True)),
+        response=SimpleNamespace(defer=AsyncMock()),
+        edit_original_response=AsyncMock(),
+    )
+    owner = SimpleNamespace(bot=SimpleNamespace(), _v116_module="security", _v116_section="backups")
+    with patch.object(BackupSetupView, "build", build):
+        asyncio.run(setup._run_action(owner, interaction))
+    assert len(interaction.edit_original_response.call_args.kwargs["attachments"]) == 1
