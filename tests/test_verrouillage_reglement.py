@@ -94,3 +94,14 @@ def test_le_reglement_se_regle_sur_place_sans_second_configurateur(monkeypatch):
     textes = " ".join(i.content for i in items if isinstance(i, discord.ui.TextDisplay))
     assert "Respect" in textes
     assert sum(1 for c in ajoutes for _ in c.walk_children()) + len(ajoutes) <= 40
+
+
+def test_la_page_bienvenue_presente_une_ligne_par_reglage():
+    # 15/12/2026 : même présentation que l'accueil à onglets (nom en gras, état
+    # dessous) ; plus de bloc « État : … / Format : … » en vrac.
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "cogs/complete_welcome_setup.py").read_text()
+    for ligne in ("**Salon**", "**Message**", "**Apparence**", "**Tester**"):
+        assert ligne in src
+    assert "**État : " not in src and "### Message actuel" not in src

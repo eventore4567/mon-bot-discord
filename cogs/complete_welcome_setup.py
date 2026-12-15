@@ -84,13 +84,23 @@ class WelcomeSetupView(CompleteView):
         name = "Bienvenue" if self.kind == "welcome" else "Départ"
         modekey = "mode" if self.kind == "welcome" else "goodbye_mode"
         pingkey = "ping" if self.kind == "welcome" else "goodbye_ping"
+        # 15/12/2026 : même présentation que l'accueil à onglets. Une ligne par
+        # réglage (nom, état réel) avec son bouton ou son menu juste dessous.
         box = heading(
             icons.titre(
                 "member_join" if self.kind == "welcome" else "member_leave", name
             ),
-            f"**État : {'Activé' if enabled else 'Désactivé'}**\n**Salon :** {channel.mention if channel else 'Aucun salon choisi'}\n**Format :** {'Texte simple' if p[modekey] == 'text' else 'Carte SentriX'}\n**Notification du membre :** {'Oui' if p[pingkey] else 'Non'}",
+            (
+                "Le message envoyé quand un membre arrive."
+                if self.kind == "welcome"
+                else "Le message envoyé quand un membre part."
+            )
+            + f"\n-# {'Activé' if enabled else 'Désactivé'}",
         )
-        box.add_item(discord.ui.TextDisplay("### Message actuel\n" + message[:1200]))
+        box.add_item(discord.ui.Separator())
+        box.add_item(discord.ui.TextDisplay(
+            f"**Salon**\n-# {channel.mention if channel else 'Aucun salon choisi'}"
+        ))
         picker = discord.ui.ChannelSelect(
             placeholder="Salon de bienvenue"
             if self.kind == "welcome"
@@ -160,9 +170,29 @@ class WelcomeSetupView(CompleteView):
             ids = await welcome_autoroles.configured_ids(self.bot, self.guild.id)
             roles = " ".join(f"<@&{v}>" for v in ids if self.guild.get_role(v)) or "Aucun"
             box.add_item(discord.ui.TextDisplay(
-                f"**Rôles donnés à l’arrivée :** {roles}\n"
-                "-# Se règlent dans /setup → Rôles."
+                f"**Rôles donnés à l’arrivée**\n-# {roles} · se règlent dans Rôles automatiques"
             ))
+
+        # text et options sont définis plus bas : ces relais les appellent au clic.
+        async def ouvrir_texte(i):
+            await text(i)
+
+        async def basculer_options(i):
+            await options(i)
+
+        apercu = " ".join(message.split())
+        if len(apercu) > 140:
+            apercu = apercu[:137].rstrip() + "…"
+        box.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(f"**Message**\n-# {apercu}"),
+            accessory=button("Modifier le message", ouvrir_texte),
+        ))
+        apparence = "Texte simple" if p[modekey] == "text" else "Carte SentriX"
+        apparence += " · notification " + ("oui" if p[pingkey] else "non")
+        box.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(f"**Apparence**\n-# {apparence}"),
+            accessory=button("Masquer les options" if self.options else "Options d’affichage", basculer_options),
+        ))
 
         async def toggle(i):
             if not enabled and channel is None:
@@ -182,13 +212,6 @@ class WelcomeSetupView(CompleteView):
             self.options = not self.options
             await self.refresh(i)
 
-        box.add_item(
-            discord.ui.ActionRow(
-                button("Désactiver" if enabled else "Activer", toggle, danger=enabled),
-                button("Modifier le message", text),
-                button("Options d’affichage", options),
-            )
-        )
         if self.options:
             fmt = discord.ui.Select(
                 placeholder="Format du message",
@@ -294,21 +317,25 @@ class WelcomeSetupView(CompleteView):
             self.options = False
             await self.refresh(i)
 
+        box.add_item(discord.ui.Section(
+            discord.ui.TextDisplay("**Tester**\n-# Envoie le message dans le salon, comme pour un vrai membre"),
+            accessory=button("Envoyer un test dans le salon", test),
+        ))
+        box.add_item(discord.ui.TextDisplay("-# Variables du message : {mention}, {username}, {server}."))
+        box.add_item(discord.ui.Separator())
+        interrupteur = button("Désactiver" if enabled else "Activer", toggle)
+        if not enabled:
+            interrupteur.style = discord.ButtonStyle.success
         box.add_item(
             discord.ui.ActionRow(
+                interrupteur,
                 button("Aperçu du texte en privé", preview),
-                button("Envoyer un test dans le salon", test),
                 button(
                     "Configurer le départ"
                     if self.kind == "welcome"
                     else "Configurer la bienvenue",
                     other,
                 ),
-            )
-        )
-        box.add_item(
-            discord.ui.TextDisplay(
-                "-# Variables : {mention}, {username}, {server}. Les images choisies ici sont les cartes d’accueil existantes ; aucune bannière décorative n’est ajoutée à la configuration."
             )
         )
         return self.finish(box)
