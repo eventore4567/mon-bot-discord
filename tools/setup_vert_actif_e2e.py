@@ -39,12 +39,19 @@ async def main() -> int:
     states = await setup_ui.module_switch_states(bot, guild.id)
     view.clear_items()
     await view._build_home()
-    ouvrir = [i for i in view.walk_children() if isinstance(i, discord.ui.Button) and i.label == "Ouvrir"]
-    attendus = [any(states.get(p) == "enabled" for p in pages) for *_, pages in v74.SECTIONS]
-    styles = [b.style == discord.ButtonStyle.success for b in ouvrir]
-    check(len(ouvrir) == len(v74.SECTIONS) and styles == attendus,
-          "accueil : « Ouvrir » vert si la section a un module actif, gris sinon", f"{styles} / {attendus}")
-    check(any(styles), "au moins une section active est en vert", str(styles))
+    # 15/12/2026 : accueil à onglets (maquette validée). Le vert reste la règle
+    # DANS les sections ; sur l'accueil, « Configurer » est bleu quand il reste
+    # quelque chose à faire, gris sinon, et l'état est écrit sur la ligne.
+    lignes = [i for i in view.walk_children() if isinstance(i, discord.ui.Section)
+              and isinstance(i.accessory, discord.ui.Button) and i.accessory.label == "Configurer"]
+    a_faire = [l for l in lignes if l.accessory.style == discord.ButtonStyle.primary]
+    texte = {l.accessory: l.children[0].content for l in lignes}
+    check(lignes and all(("À configurer" in texte[l.accessory]) or ("Pas encore" in texte[l.accessory])
+                         or ("pas encore publié" in texte[l.accessory]) for l in a_faire),
+          "accueil : « Configurer » bleu seulement quand il reste à faire", str(list(texte.values())))
+    check(all(l.accessory.style == discord.ButtonStyle.secondary for l in lignes if "Activé" in texte[l.accessory]
+              and "À configurer" not in texte[l.accessory]),
+          "accueil : un réglage actif garde un bouton gris discret", str(list(texte.values())))
 
     view.page = "section:securite"
     view.clear_items()

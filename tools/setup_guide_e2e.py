@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Navigation de /setup sur le bot booté : accueil en six sections (22/11/2026 ; avant, menu unique).
+"""Navigation de /setup sur le bot booté : accueil à onglets (15/12/2026).
 
 31/10/2026 : l'assistant guidé (Sécurité → Logs → Tickets → Bienvenue → Rôles)
 doublonnait les pages ; il est remplacé par UN menu sur l'accueil. On vérifie :
@@ -39,6 +39,17 @@ def bouton(view, debut: str):
                  if isinstance(it, discord.ui.Button) and str(it.label or "").startswith(debut)), None)
 
 
+def configurer(view, nom: str):
+    """Le « Configurer » de la ligne « nom » sur l'accueil à onglets."""
+    for top in view.children:
+        for it in walk(top):
+            if isinstance(it, discord.ui.Section) and any(
+                isinstance(c, discord.ui.TextDisplay) and c.content.startswith(f"**{nom}**") for c in it.children
+            ):
+                return it.accessory
+    raise AssertionError(f"ligne « {nom} » absente de l'accueil")
+
+
 def textes(view) -> str:
     return "\n".join(it.content for top in view.children for it in walk(top) if isinstance(it, discord.ui.TextDisplay))
 
@@ -73,32 +84,22 @@ async def main() -> int:
     view = await build(bot, guild, None)
     check(not any(isinstance(it, discord.ui.Select) for top in view.children for it in walk(top)),
           "l'accueil n'a plus de menu de 22 entrées")
+    # 15/12/2026 : accueil à onglets. On choisit l'onglet, puis « Configurer »
+    # sur la ligne du réglage ; « Retour » ramène à l'accueil.
+    chemins = {"security": ("Protection", "Réglages avancés"), "logs": ("Modération", "Logs"),
+               "tickets": ("Fonctions", "Tickets"), "welcome": ("Arrivées", "Bienvenue"),
+               "roles": ("Arrivées", "Rôles automatiques")}
     for page in pages:
-        section = next(s for s in v74.SECTIONS if page in s[6])
-        # 23/11/2026 : l'accueil présente des fiches ; chacune a son « Ouvrir ».
-        ouvrir = [it for top in view.children for it in walk(top)
-                  if isinstance(it, discord.ui.Button) and it.label == "Ouvrir"]
-        await ouvrir[[s[0] for s in v74.SECTIONS].index(section[0])].callback(interaction(bot))
+        onglet, ligne = chemins[page]
+        tab = bouton(view, onglet)
+        if not tab.disabled:
+            await tab.callback(interaction(bot))
+            await h.settle(idle=0.2, maximum=2)
+        await configurer(view, ligne).callback(interaction(bot))
         await h.settle(idle=0.2, maximum=2)
-        check(view.page == f"section:{section[0]}", f"la section {section[1]} s'ouvre", str(view.page))
-        if section[0] == "moderation" and page == "logs":
-            # Étape 3 : la section Modération résume les logs ; le détail
-            # s'ouvre par « Réglages détaillés ».
-            await bouton(view, "Réglages détaillés").callback(interaction(bot))
-        elif section[0] == "securite" and page == "security":
-            # Étape 2 : la section Sécurité est tout-en-un ; le panneau complet
-            # s'ouvre par « Réglages avancés », directement sur « Personnaliser ».
-            await bouton(view, "Réglages avancés").callback(interaction(bot))
-        else:
-            ouvrir = [it for top in view.children for it in walk(top)
-                      if isinstance(it, discord.ui.Button) and it.label == "Ouvrir"]
-            await ouvrir[section[6].index(page)].callback(interaction(bot))
-        await h.settle(idle=0.2, maximum=2)
-        check(view.page == page and bouton(view, "Retour") is not None, f"la section ouvre la page {page}")
+        check(view.page == page and bouton(view, "Retour") is not None, f"l'onglet {onglet} ouvre la page {page}", str(view.page))
         view = await cliquer(view, "Retour")
-        check(view.page == f"section:{section[0]}", f"« Retour » ramène à la section depuis {page}")
-        view = await cliquer(view, "Retour")
-        check(view.page is None, f"« Retour » de la section ramène à l'accueil ({page})")
+        check(view.page is None, f"« Retour » ramène à l'accueil ({page})", str(view.page))
 
     apres = {m: await core.module_state(bot, h.GID, m) for m in avant}
     check(apres == avant, "parcourir les pages n'a activé ni coupé aucun module", f"{avant} → {apres}")
