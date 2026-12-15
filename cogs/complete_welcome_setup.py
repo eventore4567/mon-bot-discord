@@ -343,7 +343,7 @@ def private_preview(title, text):
 
 async def build_welcome_page(owner, kind):
     view = WelcomeSetupView(owner.bot, owner.guild, owner.author_id, kind)
-    view._hote = owner
+    view._lignes_en = getattr(owner, "_lignes_en", False)
     await view.build()
     for item in list(view.children):
         view.remove_item(item)

@@ -34,7 +34,8 @@ def _entete(texte: str) -> str | None:
     if not lignes or not lignes[0].startswith("#") or lignes[0].startswith("-#"):
         return None
     titre = _EMOJI_DEBUT.sub("", lignes[0].lstrip("#").strip()).strip()
-    garde = [l for l in lignes[1:] if l.startswith("-# ") or "⚠️" in l]
+    # Une ligne en gras porte une donnée (ex. la sauvegarde à supprimer) : gardée.
+    garde = [l for l in lignes[1:] if l.startswith(("-# ", "**")) or "⚠️" in l]
     return "\n".join([f"## {titre}", *garde])
 
 
