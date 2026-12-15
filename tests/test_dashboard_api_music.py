@@ -33,7 +33,7 @@ def test_music_routes_are_registered():
 
 def test_unified_dashboard_contains_music_page():
     html = dashboard_unified_v2.build_index_html()
-    assert "['Musique', [['music', 'Musique']]]" in html
+    assert "['music', 'Musique']" in html
     assert "music: renderMusic" in html
     assert "async function renderMusic()" in html
     assert "/music/connect" in html

@@ -7,23 +7,18 @@ const NAV_GLOBAL = [
   ['Propriétaire', [['botservers', 'Serveurs du bot']]],
 ];
 const NAV_SERVER = [
-  ['Accueil', [['overview', 'Vue d’ensemble']]],
-  ['Communauté', [['welcome', 'Accueil & Départs'], ['roles', 'Rôles']]],
-  ['Progression', [['levels', 'Niveaux'], ['economy', 'Économie']]],
-  ['Modération', [['moderation', 'Centre de modération'], ['security', 'Sécurité'], ['logs', 'Logs'], ['tickets', 'Tickets']]],
+  ['Pilotage', [['overview', 'Vue d’ensemble'], ['diagnostic', 'Diagnostic'], ['onboarding', 'Démarrage guidé']]],
+  ['Protection', [['security', 'Sécurité'], ['moderation', 'Modération'], ['logs', 'Journaux'], ['tickets', 'Tickets']]],
+  ['Communauté', [['welcome', 'Accueil & Départs'], ['roles', 'Rôles'], ['levels', 'Niveaux'], ['economy', 'Économie'], ['games', 'Jeux'], ['music', 'Musique']]],
+  ['Publication', [['embeds', 'Embeds'], ['notifications', 'Notifications'], ['automation', 'Automatisation'], ['ai', 'Intelligence artificielle']]],
   ['Administration', [['access', 'Commandes & accès'], ['settings', 'Paramètres'], ['backups', 'Sauvegardes & historique']]],
-  ['Jeux', [['games', 'Jeux']]],
-  ['Musique', [['music', 'Musique']]],
-  ['Automatisation', [['notifications', 'Notifications'], ['automation', 'Automatisation']]],
-  ['Création & personnalisation', [['embeds', 'Embeds'], ['ai', 'Intelligence artificielle']]],
-  ['Assistant SentriX', [['diagnostic', 'Diagnostic'], ['onboarding', 'Démarrage guidé'], ['feedback', 'Bug / Avis']]],
 ];
 const NAV = NAV_SERVER;
 /* Plus d'outils : trois groupes courts. Le groupe Développeur n'apparaît que pour le
    propriétaire du bot (/api/me.developer) ; il porte aussi, le temps de la migration, les
    anciennes interfaces dont toutes les fonctions ne sont pas encore reprises ici. */
 const TOOL_GROUPS = [
-  ['Outils', [['invites', 'Invitations & webhooks']]],
+  ['Plus d’outils', [['invites', 'Invitations & webhooks'], ['feedback', 'Bug / Avis']]],
   ['Développeur', [['botservers', 'Serveurs du bot'], ['advanced', 'Centre avancé']]],
 ];
 const TOOLS = TOOL_GROUPS.flatMap(([, items]) => items);
@@ -41,7 +36,7 @@ const META = {
   roles: ['Rôles', 'Rôles donnés automatiquement ou choisis par les membres.'],
   moderation: ['Centre de modération', 'Recherchez un membre, consultez son dossier et gérez les sanctions.'],
   security: ['Sécurité', 'Protections automatiques et vérification du serveur.'],
-  logs: ['Logs', 'Ce qui se passe sur le serveur, écrit dans vos salons.'],
+  logs: ['Journaux', 'Ce qui se passe sur le serveur, écrit dans vos salons.'],
   tickets: ['Tickets', 'Support des membres : panneaux, types et suivi.'],
   notifications: ['Notifications', 'Annonce les nouvelles vidéos et lives dans un salon.'],
   automation: ['Automatisation', 'Réactions automatiques et autres règles.'],
@@ -85,22 +80,34 @@ function moduleDot(key) {
 }
 const NAV_MODULE = { welcome: 'welcome', levels: 'levels', economy: 'economy', games: 'economy', music: 'music', roles: 'roles', security: 'automod', logs: 'logs', tickets: 'tickets', notifications: 'notifications' };
 function navButton(page, label) {
-  return `<button type="button" data-tab="${page}" class="${state.page === page ? 'active' : ''}" ${state.page === page ? 'aria-current="page"' : ''}>${esc(label)}</button>`;
+  return `<button type="button" data-tab="${page}" class="${state.page === page ? 'active' : ''}" ${state.page === page ? 'aria-current="page"' : ''}>${navIcon(page)}${esc(label)}</button>`;
 }
 function renderNav() {
   const nav = $('navigation');
   const globalMode = !state.guildId || !state.guild;
+  $('dashboard').classList.toggle('server-mode', !globalMode);
+  $('quickLaunch').classList.toggle('hidden', state.page !== 'overview' || globalMode);
+  $('pinPage').classList.toggle('hidden', !canPin(state.page) || globalMode);
+  updatePin();
+  document.body.dataset.page = state.page;
   const activeNav = globalMode ? NAV_GLOBAL : NAV_SERVER;
   let html = activeNav.filter(([group]) => group !== 'Propriétaire' || state.developer).map(([group, items]) => `<div class="nav-group">${esc(group)}</div>` + items.map(([p, l]) => navButton(p, l)).join('')).join('');
   if (!globalMode) {
     html += TOOL_GROUPS.map(([g, items]) => {
       if (g === 'Développeur' && !state.developer) return '';
+      if (g === 'Plus d’outils' && state.toolsHidden && !items.some(([page])=>page===state.page)) return '';
       // 02/11/2026 : plus de liens « Migration » vers d'anciennes pages hors du
       // dashboard : tout se fait ici, sans ouvrir d'onglet.
       return items.length ? `<div class="nav-group">${esc(g)}</div>${items.map(([p, l]) => navButton(p, l)).join('')}` : '';
     }).join('');
   }
   nav.innerHTML = html;
+  if (!globalMode) {
+    nav.querySelector('.nav-group')?.remove();
+    const pins = pinnedPages();
+    if (pins.length) nav.querySelector('[data-tab="onboarding"]').insertAdjacentHTML('afterend',
+      '<div class="nav-group">Épinglés</div>' + pins.map(p => navButton(p,pageMeta(p)[0])).join(''));
+  }
   nav.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => go(b.dataset.tab));
 }
 function renderSubnav() {
@@ -132,16 +139,21 @@ function syncUrl() {
     history.replaceState({}, '', `/app?${q}`);
   } catch (_) {}
 }
-async function go(page, sub = '') {
+async function go(page, sub = '', rule = '') {
+  if (state.saving) return;
   if (LEGACY[page]) { const target = LEGACY[page]; page = target[0]; sub = target[1] || sub; }
+  if (!Object.hasOwn(META, page)) page = "";
   if (!META[page]) page = state.guildId ? 'overview' : 'profile';
+  if (!state.developer && ['advanced','botservers'].includes(page)) return;
   const globalTarget = ['profile', 'servers', 'preferences'].includes(page);
   if (globalTarget && state.guildId) return exitGuildToGlobal(page);
-  if (!globalTarget && !state.guildId) page = 'servers';
+  if (!globalTarget && !state.guildId && page !== 'botservers') page = 'servers';
   const targetSub = sub || (SUBS[page] ? SUBS[page][0][0] : '');
   const resetTicketEditor = page === 'tickets' && targetSub === 'panneaux' && Boolean(state.ticketEditorOpen || state.ticketCreate);
-  if (page === state.page && targetSub === (state.sub || '') && content().children.length && !resetTicketEditor) return;
+  if (page === state.page) closeSidebar();
+  if (!rule && page === state.page && targetSub === (state.sub || '') && content().children.length && !resetTicketEditor) return;
   if (!(await guardDirty())) return;
+  if (page === 'security' && AUTOMOD.some(([key])=>key===rule)) state.securityPolicyFilter = rule;
   state.page = page;
   state.sub = targetSub;
   if (page === 'tickets' && targetSub === 'panneaux') {
@@ -152,6 +164,7 @@ async function go(page, sub = '') {
   if (!globalTarget) { try { localStorage.setItem('sentrix:page', page); } catch (_) {} }
   closeSidebar();
   await render({ navigation: true });
+  if (rule && innerWidth <= 860) content().querySelector('.rule-editor')?.scrollIntoView({block:'start'});
 }
 function openSidebar() {
   const sidebar = $('sidebar'), overlay = $('mobileOverlay'), button = $('mobileMenu');
@@ -200,7 +213,8 @@ const PALETTE_KEYWORDS = {
   advanced: 'avancé automation template audit accès',
 };
 function paletteItems(q = '') {
-  const n = q.toLocaleLowerCase('fr').trim();
+  const fold = value => String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('fr');
+  const terms = fold(q).trim().split(/\s+/);
   const items = [];
   const globalMode = !state.guildId || !state.guild;
   const activeNav = globalMode ? NAV_GLOBAL : NAV_SERVER;
@@ -211,22 +225,50 @@ function paletteItems(q = '') {
       for (const [p, l] of pages) items.push({ page: p, label: l, group: g, keywords: PALETTE_KEYWORDS[p] || '' });
     }
     for (const [p, subs] of Object.entries(SUBS)) {
+      if (p === 'advanced' && !state.developer) continue;
       for (const [k, l] of subs) items.push({
         page: p, sub: k, label: `${pageMeta(p)[0]} · ${l}`, group: pageMeta(p)[0],
         keywords: `${PALETTE_KEYWORDS[p] || ''} ${k} ${l}`,
       });
     }
   }
-  return items.filter(x => !n || `${x.label} ${x.group} ${x.keywords || ''}`.toLocaleLowerCase('fr').includes(n));
+  if (!globalMode && q.trim()) {
+    for (const [rule,label,description] of AUTOMOD) items.push({
+      page:'security', sub:'protections', rule, label, group:'Sécurité',
+      keywords:`${rule} ${description}${rule==='antiscam'?' arnaques':''}${rule==='antinuke'?' anti-nuke':''}`,
+    });
+  }
+  const rank = x => fold(x.label).startsWith(fold(q.trim())) || x.rule===fold(q.trim()) ? 0 : 1;
+  return items.filter(x => terms.every(term => fold(`${x.label} ${x.group} ${x.keywords || ''}`).includes(term))).sort((a,b)=>rank(a)-rank(b));
 }
 function drawPalette() {
   const items = paletteItems($('paletteInput').value);
-  $('paletteResults').innerHTML = items.length ? items.map((x, i) => `<button class="palette-item ${i === 0 ? 'active' : ''}" type="button" data-palette-page="${x.page}" data-palette-sub="${x.sub || ''}"><span>${esc(x.label)}</span><small>${esc(x.group)}</small></button>`).join('') : '<div class="empty">Aucun résultat.</div>';
-  $('paletteResults').querySelectorAll('[data-palette-page]').forEach(b => b.onclick = () => { closePalette(); go(b.dataset.palettePage, b.dataset.paletteSub); });
+  $('paletteResults').innerHTML = items.length ? items.map((x, i) => `<button class="palette-item ${i === 0 ? 'active' : ''}" type="button" data-rule="${x.rule || ''}" data-palette-page="${x.page}" data-palette-sub="${x.sub || ''}"><span>${navIcon(x.page)}${esc(x.label)}</span><small>${esc(x.group)}</small></button>`).join('') : '<div class="empty">Aucun résultat.</div>';
+  $('paletteResults').querySelectorAll('[data-palette-page]').forEach(b => b.onclick = () => { closePalette(); go(b.dataset.palettePage, b.dataset.paletteSub, b.dataset.rule); });
 }
-function openPalette() { $('paletteBackdrop').classList.remove('hidden'); $('paletteInput').value = ''; drawPalette(); setTimeout(() => $('paletteInput').focus(), 0); }
-function closePalette() { $('paletteBackdrop').classList.add('hidden'); }
+let paletteTrigger;
+function openPalette() {
+  if (!$('modalBackdrop').classList.contains('hidden') || !$('paletteBackdrop').classList.contains('hidden')) return;
+  paletteTrigger = document.activeElement;
+  $('paletteBackdrop').classList.remove('hidden'); $('paletteInput').value = ''; drawPalette(); setTimeout(() => $('paletteInput').focus(), 0); }
+function closePalette() {
+  $('paletteBackdrop').classList.add('hidden');
+  paletteTrigger?.focus({preventScroll:true});
+  paletteTrigger = null;
+}
 $('globalSearch').onclick = openPalette;
 $('paletteInput').oninput = drawPalette;
-$('paletteInput').onkeydown = e => { if (e.key === 'Enter') { const first = $('paletteResults').querySelector('.palette-item'); if (first) first.click(); } };
+$('paletteInput').onkeydown = e => {
+  const rows = [...$('paletteResults').querySelectorAll('button')];
+  if (!rows.length) return;
+  const index = Math.max(0,rows.findIndex(x=>x.classList.contains('active')));
+  if (e.key === 'Enter') { e.preventDefault(); rows[index].click(); }
+  if (['ArrowDown','ArrowUp'].includes(e.key)) {
+    e.preventDefault();
+    const next = rows[(index+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length];
+    rows[index].classList.remove('active');
+    next.classList.add('active');
+    next.scrollIntoView({block:'nearest'});
+  }
+};
 $('paletteBackdrop').onclick = e => { if (e.target === $('paletteBackdrop')) closePalette(); };

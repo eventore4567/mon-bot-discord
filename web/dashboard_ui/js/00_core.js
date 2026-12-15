@@ -91,7 +91,9 @@ async function api(url, options = {}) {
   try {
     const r = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...request, headers });
     let data = {};
-    try { data = await r.json(); } catch (_) {}
+    try { data = await r.json(); } catch (_) {
+      if (r.ok && r.status !== 204) throw new Error('Réponse illisible. Vérifiez le résultat avant de réessayer.');
+    }
     if (!r.ok) {
       const servedBy = r.headers?.get?.('X-SentriX-HA-Served-By') || '';
       const branchSkew = r.status === 404 && servedBy === 'peer' && new URL(String(url), location.origin).pathname.startsWith('/api/guilds/');
@@ -144,7 +146,9 @@ const opsOverview = (force = false) => cached('ops-overview', () => gget('/ops/o
 async function v62Action(payload) { const r = await gpost('/v62', payload); invalidate('v62', 'diagnostics'); toast(r.message || 'Enregistré.'); return r; }
 async function setupAction(payload) { const r = await gpost('/setup-tools', payload); invalidate('setup-tools', 'diagnostics'); toast(r.message || 'Action appliquée.'); return r; }
 async function reloadGuild() {
+  const guildId = state.guildId;
   const data = await gget('');
+  if (state.guildId !== guildId) return;
   state.guild = data;
   invalidate('diagnostics');
   updateChrome();
@@ -152,9 +156,18 @@ async function reloadGuild() {
 
 /* ---------- modifications non enregistrées ---------- */
 function hasDirty() { return Object.values(state.dirty).some(x => Object.keys(x).length); }
+function draftSource(kind) {
+  return kind === 'welcome' ? state.cache.get(`${state.guildId}:welcome`)?.value : state.guild?.[kind];
+}
 function markDirty(kind, key, value) {
-  state.dirty[kind][key] = value;
-  $('saveState').textContent = 'Modifications non enregistrées';
+  const source = draftSource(kind);
+  const old = source?.[key];
+  if (old !== undefined && (typeof value === 'boolean' ? Number(old) === Number(value) : String(old ?? '') === String(value))) {
+    delete state.dirty[kind][key];
+  } else state.dirty[kind][key] = value;
+  if (!hasDirty()) return clearDirty();
+  const count = Object.values(state.dirty).reduce((n, bucket)=>n+Object.keys(bucket).length,0);
+  $('saveState').textContent = count === 1 ? '1 modification en attente' : `${count} modifications en attente`;
   $('saveBar').classList.remove('hidden');
   document.body.classList.add('save-pending');
 }
@@ -177,22 +190,69 @@ function showFieldError(message) {
   el.addEventListener('input', () => { holder.classList.remove('invalid'); slot.remove(); }, { once: true });
   return true;
 }
+function reviewDraft() {
+  const rows = [];
+  for (const [kind, bucket] of Object.entries(state.dirty)) {
+    const source = draftSource(kind);
+    for (const [key, value] of Object.entries(bucket)) {
+      const field = content().querySelector(`[data-${kind==='settings'?'setting':kind}="${CSS.escape(key)}"]`);
+      const label = field?.closest('.field, .switch-row')?.querySelector('label, b, .label')?.textContent ||
+        ({mode:'Message de bienvenue',goodbye_mode:'Message de départ'})[key] || key.replaceAll('_',' ');
+      const describe = v => {
+        if (v == null || v === '') return 'Non défini';
+        if (field?.type==='checkbox' || typeof value==='boolean') return Number(v) ? 'Activé' : 'Désactivé';
+        if (field?.options) return [...field.options].find(o=>o.value===String(v))?.textContent || String(v);
+        if (field?.type==='password' || /token|secret|api_key/i.test(key)) return '••••••';
+        return String(v);
+      };
+      const previous = source?.[key];
+      rows.push(`<div class="draft-row"><b>${esc(label)}</b>
+        ${previous===undefined?'':`<del>${esc(describe(previous))}</del>`}<ins>${esc(describe(value))}</ins></div>`);
+    }
+  }
+  openModal({ title:'Relire les modifications', body:`<p>${esc(state.guild?.guild?.name)} · ${esc(pageMeta(state.page)[0])}</p>${rows.join('')}`,
+    actions:[{label:'Revenir'},{label:'Enregistrer',kind:'primary',onClick:saveDirty}] });
+}
+$('reviewDraft').onclick = reviewDraft;
 async function saveDirty() {
-  if (!hasDirty() || !state.guildId) return;
+  if (!hasDirty() || !state.guildId || state.saving) return;
+  if (state.policyDirty) return toast('Enregistrez d’abord les exceptions ou annulez leur saisie.',true);
+  state.saving = true;
+  const guild = state.guildId;
+  const root = guildUrl();
+  $('dashboard').inert = true;
+  $('reviewDraft').disabled = $('discardButton').disabled = true;
+  let applied = false;
   const btn = $('saveButton'); btn.disabled = true; $('saveState').textContent = 'Enregistrement…';
   try {
     const { welcome, ...settings } = state.dirty;
-    if (Object.values(settings).some(x => Object.keys(x).length)) await api(guildUrl('/settings'), { method: 'PUT', body: JSON.stringify(settings) });
+    if (Object.values(settings).some(x => Object.keys(x).length)) {
+      await api(root+'/settings', { method: 'PUT', body: JSON.stringify(settings) });
+      if (guild !== state.guildId) return;
+      applied = true;
+      for (const key of Object.keys(settings)) state.dirty[key] = {};
+    }
     if (Object.keys(welcome || {}).length) {
-      const current = state.cache.get(`${state.guildId}:welcome`)?.value || {};
-      await api(guildUrl('/welcome'), { method: 'PUT', body: JSON.stringify({ title: current.title, show_avatar: current.show_avatar, show_member_count: current.show_member_count, mode: current.mode, goodbye_mode: current.goodbye_mode, ...welcome }) });
+      const current = await welcomePresentation(true);
+      if (guild !== state.guildId) return;
+      await api(root+'/welcome', { method: 'PUT', body: JSON.stringify({ title: current.title, show_avatar: current.show_avatar, show_member_count: current.show_member_count, mode: current.mode, goodbye_mode: current.goodbye_mode, ...welcome }) });
+      if (guild !== state.guildId) return;
       invalidate('welcome');
     }
     clearDirty();
+    invalidate('security-overview','guidance-v56');
     toast('Modifications enregistrées.');
     await reloadGuild();
     await render();
-  } catch (e) { $('saveState').textContent = 'Modifications non enregistrées'; if (!showFieldError(e.message)) toast(e.message, true); } finally { btn.disabled = false; }
+  } catch (e) {
+    if (!hasDirty()) return toast('Enregistrement effectué. Actualisation impossible.', true);
+    $('saveState').textContent = applied ? 'Réglages enregistrés. Présentation en attente.' : 'Modifications non enregistrées';
+    if (!showFieldError(e.message)) toast(e.message, true);
+  } finally {
+    state.saving = false;
+    $('dashboard').inert = false;
+    btn.disabled = $('reviewDraft').disabled = $('discardButton').disabled = false;
+  }
 }
 function readControl(el) { return el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; }
 function bindEditable(root = content()) {
@@ -212,9 +272,10 @@ function bindEditable(root = content()) {
   });
 }
 async function guardDirty() {
-  if (!hasDirty()) return true;
+  if (state.saving) return false;
+  if (!hasDirty() && !state.policyDirty) return true;
   const ok = await confirmDialog({ title: 'Modifications non enregistrées', body: 'Vous avez des modifications non enregistrées sur cette page.', confirm: 'Quitter sans enregistrer', cancel: 'Rester' });
-  if (ok) clearDirty();
+  if (ok) { state.policyDirty = false; clearDirty(); }
   return ok;
 }
 
@@ -370,9 +431,10 @@ function discordMessage({ content: text = '', embed = null } = {}) {
 }
 
 /* ---------- modales ---------- */
-let modalResolve = null;
+let modalResolve = null, modalTrigger = null;
 function openModal({ title, body, actions = [], onOpen }) {
   closeModal();
+  modalTrigger = document.activeElement;
   $('modalTitle').textContent = title || '';
   $('modalBody').innerHTML = body || '';
   $('modalActions').innerHTML = actions.map((a, i) => `<button class="btn ${a.kind || ''}" type="button" data-modal-action="${i}">${esc(a.label)}</button>`).join('');
@@ -388,7 +450,26 @@ function openModal({ title, body, actions = [], onOpen }) {
   onOpen?.();
   return new Promise(res => { modalResolve = res; });
 }
-function closeModal(value) { $('modalBackdrop').classList.add('hidden'); const r = modalResolve; modalResolve = null; r?.(value); }
+function closeModal(value) {
+  $('modalBackdrop').classList.add('hidden');
+  modalTrigger?.focus({preventScroll:true});
+  modalTrigger = null;
+  const r = modalResolve;
+  modalResolve = null;
+  r?.(value);
+}
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Tab') return;
+  const dialog = document.querySelector('.modal-backdrop:not(.hidden) [role="dialog"]');
+  if (!dialog) return;
+  const controls = [...dialog.querySelectorAll('button,input,textarea,select,a[href],[tabindex="0"]')].filter(el=>!el.disabled && el.getClientRects().length);
+  if (!controls.length) return;
+  const first = controls[0], last = controls.at(-1);
+  if (!dialog.contains(document.activeElement) || document.activeElement === (e.shiftKey?first:last)) {
+    e.preventDefault();
+    (e.shiftKey?last:first).focus();
+  }
+});
 function confirmDialog({ title, body, confirm = 'Confirmer', cancel = 'Annuler', danger = false }) {
   return openModal({ title, body: `<p>${esc(body || '')}</p>`, actions: [{ label: cancel, value: false }, { label: confirm, value: true, kind: danger ? 'danger' : 'primary' }] }).then(Boolean);
 }
@@ -426,7 +507,7 @@ function updateChrome() {
   if (!d) {
     const user = state.user || {};
     $('sideGuildName').textContent = 'Mon espace';
-    $('sideGuildMeta').textContent = 'Choisissez un serveur pour le configurer';
+    $('sideGuildMeta').textContent = 'Changer de serveur';
     if (user.avatar_url) $('sideGuildIcon').innerHTML = `<img src="${esc(user.avatar_url)}" alt="">`;
     else $('sideGuildIcon').textContent = String(user.global_name || user.username || 'ME').slice(0, 2).toUpperCase();
     return;

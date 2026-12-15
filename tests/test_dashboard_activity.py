@@ -64,3 +64,16 @@ def test_la_route_est_branchee_sur_l_application_du_dashboard():
 
     source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
     assert "register_activity_routes(app, dashboard_module)" in source
+
+
+def test_mesure_indisponible_distincte_du_zero():
+    class PartialDB:
+        async def fetchall(self, sql, args):
+            if "command_logs" in sql:
+                raise RuntimeError("unavailable")
+            return []
+
+    data = asyncio.run(activity.activity_payload(SimpleNamespace(db=PartialDB()), _guild()))
+    assert data["unavailable"] == ["commands"]
+    assert data["series"]["arrivals"] == [0] * activity.DAYS
+    assert len(data["series"]["commands"]) == activity.DAYS

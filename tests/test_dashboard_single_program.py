@@ -109,23 +109,20 @@ def test_navigation_is_short_and_grouped():
     assert "group !== 'Propriétaire' || state.developer" in program
 
     pages = re.findall(r"\['([a-z]+)', '", server_nav)
-    # Refonte 2026-09 : groupes Administration et Assistant SentriX ajoutés.
     assert pages == [
-        "overview", "welcome", "roles", "levels", "economy", "moderation", "security",
-        "logs", "tickets", "access", "settings", "backups", "games", "music",
-        "notifications", "automation", "embeds", "ai", "diagnostic", "onboarding", "feedback",
+        "overview", "diagnostic", "onboarding", "security", "moderation", "logs", "tickets",
+        "welcome", "roles", "levels", "economy", "games", "music", "embeds",
+        "notifications", "automation", "ai", "access", "settings", "backups",
     ]
     groups = re.findall(r"\['([^']+)', \[\[", server_nav)
-    assert groups == [
-        "Accueil", "Communauté", "Progression", "Modération", "Administration", "Jeux",
-        "Musique", "Automatisation", "Création & personnalisation", "Assistant SentriX",
-    ]
+    assert groups == ["Pilotage", "Protection", "Communauté", "Publication", "Administration"]
     # Chaque page de la navigation a son titre et sa description.
     meta = re.search(r"const META = \{(.*?)\n\};", program, re.S).group(1)
     for page in pages:
         assert re.search(rf"\b{page}: \[", meta), page
 
     tools = re.search(r"const TOOL_GROUPS = \[(.*?)\n\];", program, re.S).group(1)
+    assert "['feedback', 'Bug / Avis']" in tools
     assert len(re.findall(r"\['([a-z]+)', '", tools)) <= 10
     assert "(ancien)" not in program
     # Plus de liens « Migration » hors du dashboard (02/11/2026).

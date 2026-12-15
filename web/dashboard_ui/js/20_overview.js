@@ -41,38 +41,24 @@ function moduleStatus(m) {
   return m.code;
 }
 async function toggleModule(module, action) {
+  if (state.saving || hasDirty() || state.policyDirty) return toast('Enregistrez ou annulez vos modifications avant de changer l’état du module.',true);
+  if (action === 'disable' && !await confirmDialog({title:'Désactiver ce module ?',body:`Cette modification prendra effet sur ${state.guild?.guild?.name}.`,confirm:'Désactiver',danger:true})) return;
   try {
+    state.saving = true;
+    $('dashboard').inert = true;
     await gpost('/modules', { module, action });
     toast(action === 'enable' ? 'Module activé.' : 'Module désactivé.');
-    invalidate('diagnostics');
+    invalidate('diagnostics','guidance-v56','security-overview');
+    await reloadGuild();
     await render();
   } catch (e) { toast(e.message, true); }
+  finally { state.saving = false; $('dashboard').inert = false; }
 }
 function bindModuleButtons(root = content()) {
   root.querySelectorAll('[data-module]').forEach(b => b.onclick = () => toggleModule(b.dataset.module, b.dataset.action));
   root.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go, b.dataset.goSub || ''));
 }
 
-function renderProfile() {
-  const installed = state.guilds.filter(g => g.installed);
-  const missing = state.guilds.filter(g => !g.installed);
-  const user = state.user || {};
-  const display = user.global_name || user.username || 'Compte Discord';
-  const avatar = user.avatar_url ? `<img src="${esc(user.avatar_url)}" alt="">` : esc(String(display).slice(0, 2).toUpperCase());
-  const details = [
-    ['Identifiant', user.id],
-    ['Nom Discord', user.username],
-    ['Bio', user.bio],
-    ['Anniversaire', user.birthday],
-    ['Localisation', user.location],
-  ].filter(([, value]) => value != null && String(value).trim() !== '');
-  const serverItem = (g, add = false) => `<div class="row"><span class="server-icon">${g.icon_url ? `<img src="${esc(g.icon_url)}" alt="">` : esc((g.name || 'S').slice(0, 2).toUpperCase())}</span><div class="row-main"><b>${esc(g.name)}</b><small>${add ? 'SentriX n’est pas encore installé' : (g.owner ? 'Propriétaire' : 'Administrateur')}</small></div>${add ? `<a class="btn sm" href="${esc(g.invite_url || '#')}">Ajouter</a>` : `<button class="btn sm primary" type="button" data-profile-guild="${esc(g.id)}">Configurer</button>`}</div>`;
-  content().innerHTML = `<div class="grid"><section class="card full"><div class="profile-line"><span class="avatar big">${avatar}</span><div><h2>${esc(display)}</h2><p>Votre espace SentriX avant de configurer un serveur.</p></div></div>${details.length ? `<div class="list compact" style="margin-top:14px">${details.map(([k, v]) => `<div class="row"><div class="row-main"><b>${esc(k)}</b><small>${esc(v)}</small></div></div>`).join('')}</div>` : `<p class="info" style="margin-top:12px">Aucune donnée de profil étendue n’est fournie par le backend actuel.</p>`}</section><section class="card full"><div class="card-head"><div><h2>Mes serveurs</h2><p>Choisissez où travailler. Aucun identifiant à coller.</p></div><button class="btn" type="button" id="profilePickServer">Choisir un serveur</button></div><div class="list">${installed.length ? installed.map(g => serverItem(g)).join('') : emptyState('Aucun serveur avec SentriX', 'Ajoutez SentriX à un serveur dont vous êtes administrateur.')}</div></section><section class="card"><h2>Préférences dashboard</h2><div class="list compact"><label class="switch-row"><span class="switch-copy"><b>Ouvrir le dernier serveur utilisé</b><span>Cette préférence reste dans ce navigateur.</span></span><input class="switch" id="prefLastGuild" type="checkbox" ${localStorage.getItem('sentrix:guild') ? 'checked' : ''}></label><label class="switch-row"><span class="switch-copy"><b>Garder “Plus d’outils” ouvert</b><span>Utile si vous utilisez souvent les pages avancées.</span></span><input class="switch" id="prefMoreTools" type="checkbox" ${state.navMore ? 'checked' : ''}></label></div></section><section class="card"><h2>Ajouter SentriX</h2><div class="list">${missing.length ? missing.slice(0, 6).map(g => serverItem(g, true)).join('') : '<p class="info">Tous les serveurs visibles ont déjà SentriX, ou Discord ne fournit pas d’autre serveur administrable.</p>'}</div></section></div>`;
-  $('profilePickServer').onclick = openServerPicker;
-  content().querySelectorAll('[data-profile-guild]').forEach(b => b.onclick = () => selectGuild(b.dataset.profileGuild));
-  $('prefLastGuild').onchange = () => { if (!$('prefLastGuild').checked) localStorage.removeItem('sentrix:guild'); else if (state.guildId) localStorage.setItem('sentrix:guild', state.guildId); };
-  $('prefMoreTools').onchange = () => { state.navMore = $('prefMoreTools').checked; localStorage.setItem('sentrix:nav:more', state.navMore ? '1' : '0'); renderNav(); };
-}
 /* Icônes au trait (24×24, currentColor) : une forme reconnaissable par domaine,
    à la place des abréviations « SE », « LG »… illisibles d'un coup d'œil. */
 const SX_ICONS = {
@@ -143,10 +129,6 @@ function relativeTime(ts) {
   const d = Math.floor(diff / 86400);
   return d === 1 ? 'hier' : `il y a ${d} j`;
 }
-function dayLabel(offsetFromToday, opts = { weekday: 'short', day: 'numeric' }) {
-  const d = new Date(Date.now() - offsetFromToday * 86400000);
-  return d.toLocaleDateString('fr-FR', opts);
-}
 function healthState(score, bad) {
   if (bad || score < 50) return ['bad', 'Critique'];
   if (score < 80) return ['warn', 'À surveiller'];
@@ -154,84 +136,92 @@ function healthState(score, bad) {
 }
 
 function healthRing(score, kind, label) {
-  // 04/11/2026 : plus de jauge circulaire animée « 68 % santé » (effet tableau de
-  // bord générique) : un état écrit, le score en petit.
-  const value = Math.max(0, Math.min(100, Number(score) || 0));
-  return `<div class="cc-ring cc-etat cc-${kind}" role="status" aria-label="État du serveur : ${esc(label)}, ${value} sur 100">
-    <small>État du serveur</small>
-    <strong>${esc(label)}</strong>
-    <span>Score ${value} / 100</span>
+  const valid = Number.isFinite(score);
+  const value = valid ? Math.max(0, Math.min(100,score)) : 0;
+  return `<div class="cc-ring ${valid?kind:''}">
+    <div><strong>${valid ? value : '—'}</strong><small> / 100</small><b>${valid ? esc(label) : 'Indisponible'}</b></div>
+    <div class="meter" aria-hidden="true"><i style="width:${value}%"></i></div>
   </div>`;
-}
-
-function sumLast(list, from, to) { return (list || []).slice(from, to).reduce((a, b) => a + Number(b || 0), 0); }
-
-function trendTile(icon, label, series) {
-  const days = (series || []).length;
-  const now = sumLast(series, days - 7, days), before = sumLast(series, days - 14, days - 7);
-  let trend = '<span class="cc-trend">stable</span>';
-  if (before === 0 && now > 0) trend = '<span class="cc-trend up">nouveau</span>';
-  else if (before > 0) {
-    const pct = Math.round((now - before) / before * 100);
-    trend = pct === 0 ? '<span class="cc-trend">stable</span>'
-      : `<span class="cc-trend ${pct > 0 ? 'up' : 'down'}">${pct > 0 ? '▲' : '▼'} ${Math.abs(pct)} %</span>`;
-  }
-  return `<div class="cc-tile">${sxIcon(icon)}<div><small>${esc(label)} · 7 j</small><strong>${number(now)}</strong>${trend}</div></div>`;
 }
 
 const ACTIVITY_SERIES = [
   ['commands', 'Commandes'], ['arrivals', 'Arrivées'], ['automod', 'Blocages AutoMod'],
-  ['sanctions', 'Sanctions'], ['tickets', 'Tickets ouverts'],
+  ['sanctions', 'Sanctions'], ['tickets', 'Tickets créés'],
 ];
-
 function activityChart(a) {
-  const s = a.series || {}, cmds = s.commands || [], n = cmds.length || 14;
-  const W = 640, H = 190, left = 34, right = 8, top = 12, bottom = 24;
-  const plotW = W - left - right, plotH = H - top - bottom;
-  const rawMax = Math.max(1, ...cmds.map(Number));
-  const step = Math.pow(10, Math.floor(Math.log10(rawMax)));
-  const max = Math.ceil(rawMax / step) * step;
-  const slot = plotW / n, bw = Math.max(4, slot - 6);
-  const y = v => top + plotH - (v / max) * plotH;
-  const bars = cmds.map((v, i) => {
-    const h = Math.max(v ? 3 : 0, (v / max) * plotH), x = left + i * slot + (slot - bw) / 2, yt = top + plotH - h, rr = Math.min(4, h / 2, bw / 2);
-    const path = h ? `M${x},${top + plotH} V${yt + rr} Q${x},${yt} ${x + rr},${yt} H${x + bw - rr} Q${x + bw},${yt} ${x + bw},${yt + rr} V${top + plotH} Z` : '';
-    const today = i === n - 1;
-    return `<g class="cc-bar${today ? ' today' : ''}" data-i="${i}">
-      <rect class="cc-hit" x="${left + i * slot}" y="${top}" width="${slot}" height="${plotH}" tabindex="0" aria-label="${esc(dayLabel(n - 1 - i, { weekday: 'long', day: 'numeric', month: 'long' }))} : ${number(v)} commandes"/>
-      ${path ? `<path class="cc-bar-mark" d="${path}"/>` : ''}
-    </g>`;
-  }).join('');
-  const ticks = [0, max / 2, max].map(v => `<g class="cc-grid"><line x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 3}" text-anchor="end">${number(v)}</text></g>`).join('');
-  const labels = cmds.map((_, i) => (i % 2 === (n - 1) % 2) ? `<text class="cc-x" x="${left + i * slot + slot / 2}" y="${H - 6}" text-anchor="middle">${esc(i === n - 1 ? 'auj.' : dayLabel(n - 1 - i, { day: 'numeric' }))}</text>` : '').join('');
-  const rows = cmds.map((_, i) => `<tr><th scope="row">${esc(dayLabel(n - 1 - i, { weekday: 'short', day: 'numeric', month: 'short' }))}</th>${ACTIVITY_SERIES.map(([k]) => `<td>${number((s[k] || [])[i] || 0)}</td>`).join('')}</tr>`).reverse().join('');
-  return `<div class="cc-chart">
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Commandes par jour sur ${n} jours">${ticks}${bars}${labels}</svg>
-      <div class="cc-tooltip hidden" role="status" aria-live="polite"></div>
-    </div>
-    <details class="cc-table"><summary>Voir le tableau</summary><div class="table-wrap"><table><thead><tr><th scope="col">Jour</th>${ACTIVITY_SERIES.map(([, l]) => `<th scope="col">${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div></details>`;
+  return `<div class="obs-title"><h2>Activité du serveur</h2>
+    <div class="obs-range"><button aria-pressed="true" data-days="7">7 j</button><button aria-pressed="false" data-days="14">14 j</button></div></div>
+    <div class="obs-metric"><select id="obsMetric" aria-label="Mesure affichée">${ACTIVITY_SERIES.map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
+    <button id="obsTable" title="Afficher les données" aria-label="Afficher les données">${navIcon('table')}</button></div>
+    <div id="obsPlot"></div>`;
 }
-
 function bindActivityChart(a) {
-  const root = content().querySelector('.cc-chart'); if (!root) return;
-  const tip = root.querySelector('.cc-tooltip'), s = a.series || {}, n = (s.commands || []).length;
-  const show = g => {
-    const i = Number(g.dataset.i);
-    root.querySelectorAll('.cc-bar.on').forEach(x => x.classList.remove('on')); g.classList.add('on');
-    tip.innerHTML = `<b>${esc(i === n - 1 ? 'Dernières 24 h' : dayLabel(n - 1 - i, { weekday: 'long', day: 'numeric', month: 'long' }))}</b>${ACTIVITY_SERIES.map(([k, l]) => `<span><em>${esc(l)}</em><strong>${number((s[k] || [])[i] || 0)}</strong></span>`).join('')}`;
-    tip.classList.remove('hidden');
-    const box = root.getBoundingClientRect(), hit = g.querySelector('.cc-hit').getBoundingClientRect();
-    const x = hit.left - box.left + hit.width / 2;
-    tip.style.left = `${Math.max(8, Math.min(box.width - tip.offsetWidth - 8, x - tip.offsetWidth / 2))}px`;
-  };
-  const hide = () => { tip.classList.add('hidden'); root.querySelectorAll('.cc-bar.on').forEach(x => x.classList.remove('on')); };
-  root.querySelectorAll('.cc-bar').forEach(g => {
-    g.addEventListener('mouseenter', () => show(g));
-    const hit = g.querySelector('.cc-hit');
-    hit.addEventListener('focus', () => show(g));
-    hit.addEventListener('blur', hide);
+  const root = $('obsPlot'), metric = $('obsMetric');
+  const end = a.generated_at ? a.generated_at*1000 : Date.now();
+  const day = (i,opts={day:'numeric',month:'short'}) => new Date(end-i*86400000).toLocaleDateString('fr-FR',opts);
+  const unavailable = k => a.unavailable?.includes(k) || !Array.isArray(a.series?.[k]);
+  const cell = (k,i) => unavailable(k) ? '—' : number(a.series[k].at(-i-1));
+  let days = 7;
+  const sum = ys => ys.reduce((n,v)=>n+v,0);
+  function paint() {
+    const key = metric.value;
+    if (unavailable(key)) {
+      root.innerHTML = emptyState('Mesure indisponible','Essayez une autre mesure ou actualisez la page.');
+      return;
+    }
+    const all = a.series[key].map(Number), points = all.slice(-days), old = days===7 ? all.slice(-14,-7) : [];
+    const total = sum(points), prior = sum(old), pct = prior ? Math.round((total/prior-1)*100) : null;
+    const max = Math.max(1,...points,...old);
+    const step = Math.pow(10, Math.floor(Math.log10(max/4)));
+    const ceiling = Math.max(4,4*Math.ceil(max/4/step)*step);
+    const x = i => i*600/(days-1), y = v => 146-v*138/ceiling;
+    const curve = values => values.map((v,i)=>{
+      if (!i) return `M0 ${y(v)}`;
+      const mid = (x(i-1)+x(i))/2;
+      return `C${mid} ${y(values[i-1])} ${mid} ${y(v)} ${x(i)} ${y(v)}`;
+    }).join(' ');
+    const line = curve(points);
+    root.innerHTML = `<div class="obs-total"><strong>${number(total)}</strong>
+      ${pct !== null ? `<span>${pct>0?'↗ +':pct<0?'↘ ':''}${pct} %</span>` : ''}
+      <small>${old.length?'7 jours précédents':'14 derniers jours'}</small></div>
+      <div class="cc-chart">
+        <div class="scale">${[4,3,2,1,0].map(i=>`<span>${number(i*ceiling/4)}</span>`).join('')}</div>
+        <svg viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id="tint" x2="0" y2="1"><stop stop-color="var(--blue)" stop-opacity=".38"/><stop offset="1" stop-color="var(--blue)" stop-opacity=".01"/></linearGradient></defs>
+          ${[0,1,2,3,4].map(i=>`<path d="M0 ${y(i*ceiling/4)}h600" stroke="var(--line2)" stroke-dasharray="3 5"/>`).join('')}
+          <path d="${line}V146H0Z" fill="url(#tint)"/>
+          ${old.length?`<path d="${curve(old)}" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="5 6" opacity=".8" vector-effect="non-scaling-stroke"/>`:''}
+          <path d="${line}" fill="none" stroke="var(--blue)" stroke-width="3" vector-effect="non-scaling-stroke"/>
+        </svg>
+        ${points.map((v,i)=>`<button class="sample" style="left:${x(i)/6}%;--sample-y:${y(v)/1.5}%;width:${96/(days-1)}%" data-day="${days-1-i}" aria-label="${esc(day(days-1-i))}, ${number(v)}">${days===7 || i%2===1?`<span>${esc(day(days-1-i))}</span>`:''}</button>`).join('')}
+        <div class="cc-tooltip hidden" role="status"></div>
+      </div>`;
+    const tip = root.querySelector('.cc-tooltip');
+    for (const b of root.querySelectorAll('.sample')) {
+      const i = Number(b.dataset.day);
+      b.onmouseenter = b.onfocus = b.onclick = () => {
+        tip.innerHTML = `<b>24 h au ${esc(day(i))}</b>${ACTIVITY_SERIES.map(([k,l])=>`<span>${l}<strong>${cell(k,i)}</strong></span>`).join('')}${old.length?`<span>7 jours avant<strong>${cell(key,i+7)}</strong></span>`:''}`;
+        tip.classList.remove('hidden');
+        tip.style.left = i < days/2 ? '0' : 'auto';
+        tip.style.right = i < days/2 ? 'auto' : '0';
+      };
+      b.onblur = b.onmouseleave = () => tip.classList.add('hidden');
+    }
+  }
+  $('obsTable').onclick = () => openModal({
+    title:`Activité sur ${days} jours`,
+    body:`<p>Tranches de 24 h se terminant à ${new Date(end).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}. Un tiret indique une mesure indisponible.</p>
+    <div class="table-wrap"><table><thead><tr><th>Fin</th>${ACTIVITY_SERIES.map(([,l])=>`<th>${l}</th>`).join('')}</tr></thead>
+    <tbody>${Array.from({length:days},(_,i)=>`<tr><th scope="row">${esc(day(i))}</th>${ACTIVITY_SERIES.map(([k])=>`<td>${cell(k,i)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
+    actions:[{label:'Fermer'}],
   });
-  root.addEventListener('mouseleave', hide);
+  const ranges = content().querySelectorAll('[data-days]');
+  ranges.forEach(b=>b.onclick=()=>{
+    ranges.forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+    days=Number(b.dataset.days); paint();
+  });
+  metric.onchange = paint;
+  paint();
 }
 
 const FEED_ICON = { sanction: 'sanction', automod: 'automod', arrival: 'arrival', ticket: 'ticket' };
@@ -239,7 +229,7 @@ function feedItem(e) {
   const who = e.member?.name || (e.member?.id ? `Membre ${String(e.member.id).slice(-4)}` : 'Membre');
   const initial = esc(who.slice(0, 1).toUpperCase());
   // Avatar supprimé ou CDN injoignable : l'initiale reprend sa place.
-  const avatar = e.member?.avatar_url ? `<img src="${esc(e.member.avatar_url)}" alt="" onerror="this.replaceWith(document.createTextNode('${initial}'))">` : initial;
+  const avatar = initial + (e.member?.avatar_url ? `<img src="${esc(e.member.avatar_url)}" alt="" loading="lazy">` : '');
   const by = e.actor?.name ? (e.kind === 'arrival' ? ` · invité par ${esc(e.actor.name)}` : ` · par ${esc(e.actor.name)}`) : '';
   return `<li class="cc-event cc-${esc(e.kind)}">
     <span class="cc-avatar">${avatar}<i>${sxIcon(FEED_ICON[e.kind] || 'activity', 'sx-icon sm')}</i></span>
@@ -261,89 +251,84 @@ function attentionItems(d, guide) {
   return items;
 }
 
-function animateCommandCenter() {
-  const root = content();
-  const still = typeof REDUCED_MOTION === 'function' && REDUCED_MOTION();
-  root.querySelectorAll('.cc-ring-value').forEach(c => { const t = c.dataset.target; if (still) c.style.transition = 'none'; requestAnimationFrame(() => { c.style.strokeDashoffset = t; }); });
-  root.querySelectorAll('[data-count]').forEach(el => {
-    const end = Number(el.dataset.count || 0);
-    if (still || !end) { el.textContent = number(end); return; }
-    const t0 = performance.now(), dur = 900;
-    const tick = t => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = number(Math.round(end * e)); if (k < 1) requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
-  });
-}
-
 async function renderOverview() {
+  const token = renderToken;
   const [d, guide, activity, live] = await Promise.all([
-    diagnostics(),
-    guidanceDiagnostic().catch(() => null),
-    activityData().catch(() => null),
-    api(guildUrl('/live/metrics'), { background: true }).catch(() => null),
+    diagnostics(), guidanceDiagnostic().catch(() => null),
+    activityData().catch(() => null), liveMetrics().catch(() => null),
   ]);
+  if (token !== renderToken) return;
   const mods = d.modules || {};
   const g = state.guild?.guild || {};
-  const a = state.guild?.automod || {};
   const configured = Object.values(mods).some(m => m.configured || m.code === 'active');
   const activeCount = OVERVIEW_CARDS.filter(card => moduleStatus(mods[card.key]) === 'active').length;
-  const protections = AUTOMOD.filter(([k]) => Boolean(a[k])).length;
-  const score = Number(guide?.score ?? d.score ?? 0);
-  const issues = attentionItems(d, guide);
+  const protections = AUTOMOD.filter(([k]) => Boolean(state.guild?.automod?.[k])).length;
+  const score = Number(guide?.score ?? d.score ?? NaN);
+  const issues = attentionItems(d, guide).sort((a,b)=>Number(b.kind==='bad')-Number(a.kind==='bad'));
   const [kind, label] = healthState(score, issues.some(x => x.kind === 'bad'));
-  const online = live ? Boolean(live.online) : true;
-  const latency = live?.latency_ms;
-  const icon = g.icon_url ? `<img src="${esc(g.icon_url)}" alt="">` : esc(String(g.name || 'S').slice(0, 1).toUpperCase());
-  const steps = Array.isArray(guide?.onboarding) ? guide.onboarding : [];
-  const done = steps.filter(x => x.ready).length;
-  const series = activity?.series || {};
-  const commands24 = Number(live?.commands_24h ?? (series.commands || []).slice(-1)[0] ?? 0);
-  const onboarding = !configured ? `<section class="card full cc-welcome"><div class="card-head"><div><h2>Bienvenue dans SentriX</h2><p>Configurez les fonctions principales en quelques étapes. Rien n’est modifié avant la dernière étape.</p></div><button class="btn primary" type="button" id="startWizard">Commencer</button></div></section>` : '';
-
-  content().innerHTML = `<div class="grid sx-overview-layout cc">
-    <section class="cc-hero full" aria-label="Centre de commande">
-      <div class="cc-identity">
-        <span class="cc-server-icon">${icon}</span>
-        <div>
-          <h2>${esc(g.name || 'Serveur')}</h2>
-          <span class="cc-live ${online ? 'on' : 'off'}"><i aria-hidden="true"></i>${online ? `SentriX en ligne${Number.isFinite(latency) ? ` · ${number(latency)} ms` : ''}` : 'SentriX se reconnecte à Discord'}</span>
-        </div>
-      </div>
-      ${healthRing(score, kind, label)}
-      <div class="cc-stats">
-        <div class="cc-stat">${sxIcon('arrival')}<div><strong data-count="${Number(g.members || 0)}">0</strong><small>membres</small></div></div>
-        <div class="cc-stat">${sxIcon('activity')}<div><strong>${number(activeCount)}<em>/${number(OVERVIEW_CARDS.length)}</em></strong><small>modules actifs</small></div></div>
-        <div class="cc-stat">${sxIcon('automod')}<div><strong>${number(protections)}<em>/${number(AUTOMOD.length)}</em></strong><small>protections</small></div></div>
-        <div class="cc-stat">${sxIcon('command')}<div><strong data-count="${commands24}">0</strong><small>commandes · 24 h</small></div></div>
-      </div>
-      <div class="cc-actions">
-        ${issues.length ? `<button class="btn primary" type="button" data-go="diagnostic">${sxIcon('alert', 'sx-icon sm')} Corriger ${plural(issues.length, 'point')}</button>` : `<span class="badge ok">Aucun point bloquant</span>`}
-        ${steps.length && done < steps.length ? `<button class="btn" type="button" data-go="onboarding">Démarrage guidé · ${done}/${steps.length}</button>` : ''}
-        <button class="btn ghost" type="button" data-go="security">Sécurité</button>
-      </div>
+  const steps = guide?.onboarding || [];
+  const done = steps.filter(x=>x.ready).length;
+  const stats = [
+    ['people','Membres',live?.members ?? g.members],
+    ['hash','Salons',g.channels_count],
+    ['ticket','Tickets ouverts',live?.open_tickets ?? metrics().open_tickets],
+    ['command','Commandes · 24 h',live?.commands_24h],
+  ];
+  content().innerHTML = `<div class="observatory">
+    <section class="cc-hero full" aria-label="Résumé du serveur">
+      ${horizon()}
+      <h2>${esc(g.name || 'Serveur')}</h2>
+      <div class="horizon-stats">${stats.map(([icon,name,value])=>`<div><span>${navIcon(icon)}${name}</span><b>${value==null?'—':number(value)}</b></div>`).join('')}</div>
     </section>
-    ${onboarding}
-    <section class="card cc-activity" aria-labelledby="ccActivityTitle">
-      <div class="card-head"><div><h2 id="ccActivityTitle">${sxIcon('activity', 'sx-icon sm')} Activité · 14 jours</h2><p>Commandes utilisées chaque jour. Survolez une barre pour le détail.</p></div></div>
-      ${activity ? activityChart(activity) : emptyState('Activité indisponible', 'Les statistiques reviendront à la prochaine actualisation.')}
-      ${activity ? `<div class="cc-tiles">${trendTile('arrival', 'Arrivées', series.arrivals)}${trendTile('automod', 'Blocages', series.automod)}${trendTile('sanction', 'Sanctions', series.sanctions)}${trendTile('ticket', 'Tickets', series.tickets)}</div>` : ''}
+    ${configured ? '' : `<section class="card full cc-welcome"><div class="card-head"><div><h2>Bienvenue dans SentriX</h2><p>Choisissez vos salons et vos premières protections.</p></div><button class="btn primary" type="button" id="startWizard">Commencer</button></div></section>`}
+    <section class="card cc-activity">
+      ${activity ? activityChart(activity) : emptyState('Activité indisponible', 'Actualisez la page pour réessayer.')}
     </section>
-    <section class="card cc-feed" aria-labelledby="ccFeedTitle">
-      <div class="card-head"><div><h2 id="ccFeedTitle"><span class="cc-pulse" aria-hidden="true"></span> En direct</h2><p>Les derniers événements du serveur.</p></div><button class="btn sm ghost" type="button" data-go="logs">Logs</button></div>
-      ${(activity?.feed || []).length ? `<ol class="cc-events">${activity.feed.map(feedItem).join('')}</ol>` : emptyState('Rien pour l’instant', 'Sanctions, blocages, arrivées et tickets apparaîtront ici dès qu’ils se produisent.')}
+    <section class="card obs-health">
+      <div class="obs-title"><h2>État du serveur</h2>${navIcon('automod')}</div>
+      ${healthRing(score,kind,label)}
+      <div class="obs-issues">
+        ${issues.length ? issues.map(x=>`<button data-go="${esc(x.page)}" title="${esc(x.detail)}" class="${x.kind}">${navIcon('alert')}<span>${esc(x.title)}</span>${navIcon('arrow')}</button>`).join('') :
+          `<p>${guide ? 'Aucun point à corriger.' : 'Diagnostic incomplet. Actualisez pour réessayer.'}</p>`}
+      </div>
+      <button class="obs-link" data-go="diagnostic">Diagnostic complet ${navIcon('jump')}</button>
     </section>
-    ${issues.length ? `<section class="card full cc-attention" aria-labelledby="ccAttentionTitle">
-      <div class="card-head"><div><h2 id="ccAttentionTitle">${sxIcon('alert', 'sx-icon sm')} À corriger en priorité</h2><p>Les points qui peuvent réellement bloquer SentriX.</p></div><span class="badge warn">${number(issues.length)}</span></div>
-      <div class="list">${issues.slice(0, 6).map(x => `<div class="row"><div class="row-main"><b>${esc(x.title)}</b><small>${esc(x.detail)}</small></div><div class="row-actions"><span class="badge ${x.kind}">${x.kind === 'bad' ? 'Bloquant' : 'À vérifier'}</span><button class="btn sm" type="button" data-go="${esc(x.page)}">Ouvrir</button></div></div>`).join('')}</div>
-    </section>` : ''}
+    <section class="card cc-feed">
+      <div class="obs-title"><h2>Événements récents</h2><select aria-label="Filtrer les événements" id="feedFilter"><option value="">Tous</option><option value="arrival">Arrivées</option><option value="ticket">Tickets</option><option value="automod">AutoMod</option><option value="sanction">Sanctions</option></select></div>
+      <div id="obsFeed"></div>
+    </section>
+    <section class="card obs-checks">
+      <div class="obs-title"><h2>Configuration</h2>${navIcon('settings')}</div>
+      ${[['security','Protections actives',protections,AUTOMOD.length],['onboarding','Démarrage guidé',done,steps.length],['modules','Modules actifs',activeCount,OVERVIEW_CARDS.length]].map(([key,title,n,max])=>`<button ${key==='modules'?'id="showModules"':`data-go="${key}"`}><span>${title}</span><b>${max?`${n} / ${max}`:'—'}</b>${navIcon('arrow')}</button>`).join('')}
+    </section>
     <section class="sx-module-section full" aria-labelledby="sx-modules-title">
-      <div class="sx-section-heading"><div><h2 id="sx-modules-title">Modules de votre serveur</h2><p>Activez seulement ce dont vous avez besoin. Chaque carte mène à ses réglages.</p></div><span class="sx-section-counter">${number(activeCount)} / ${number(OVERVIEW_CARDS.length)} actifs</span></div>
+      <div class="obs-title"><h2 id="sx-modules-title" tabindex="-1">Modules du serveur</h2><select id="moduleFilter" aria-label="Filtrer les modules"><option value="">Tous</option><option value="active">Actifs</option><option value="other">Autres</option></select></div>
       <div class="module-grid">${OVERVIEW_CARDS.map(card => moduleCard(card, mods[card.key])).join('')}</div>
+      <p class="hidden" id="noModules">Aucun module dans cette sélection.</p>
     </section>
   </div>`;
+  $('showModules').onclick = () => $('sx-modules-title').focus();
+  $('moduleFilter').onchange = e => {
+    const value = e.target.value;
+    let visible = 0;
+    for (const card of content().querySelectorAll('[data-sx-status]')) {
+      const shown = !value || (card.dataset.sxStatus==='active') === (value==='active');
+      card.classList.toggle('hidden',!shown);
+      if (shown) visible++;
+    }
+    $('noModules').classList.toggle('hidden',visible>0);
+  };
+  const filterFeed = () => {
+    const value = $('feedFilter').value;
+    const items = (activity?.feed||[]).filter(x=>!value || value===x.kind);
+    $('obsFeed').innerHTML = !activity ? '<p>Fil indisponible.</p>' : items.length ?
+      `<ol class="cc-events" tabindex="0" aria-label="Événements récents">${items.map(feedItem).join('')}</ol>` : '<p>Aucun événement correspondant dans le fil récent.</p>';
+    $('obsFeed').querySelectorAll('img').forEach(img=>img.onerror=()=>img.remove());
+  };
+  $('feedFilter').onchange = filterFeed;
+  filterFeed();
   bindModuleButtons();
   if (activity) bindActivityChart(activity);
-  animateCommandCenter();
-  renderNav();
   const w = $('startWizard'); if (w) w.onclick = openWizard;
 }
 
@@ -384,8 +369,14 @@ async function openWizard() {
     if (!ok) return;
     try {
       await api(guildUrl('/settings'), { method: 'PUT', body: JSON.stringify({ settings: answers.settings, automod: answers.automod, ai: {} }) });
-      for (const m of new Set(answers.modules)) { try { await gpost('/modules', { module: m, action: 'enable' }); } catch (_) {} }
-      toast('Configuration appliquée.');
+      const failed = [];
+      for (const m of new Set(answers.modules)) {
+        try { await gpost('/modules', { module: m, action: 'enable' }); }
+        catch { failed.push(pageMeta(m)[0]); }
+      }
+      if (failed.length) toast(`Réglages enregistrés. Activation à vérifier pour ${failed.join(', ')}.`, true);
+      else toast('Configuration appliquée.');
+      invalidate('guidance-v56','security-overview');
       await reloadGuild();
       await render();
     } catch (e) { toast(e.message, true); }
