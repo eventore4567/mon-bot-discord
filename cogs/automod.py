@@ -4432,13 +4432,17 @@ class AutoMod(commands.Cog, name="Automod"):
         # (_purger_messages_raideur) une fois l'auteur sanctionné.
         suivi = self.__dict__.setdefault("_salons_raid", {})
         cle = (message.guild.id, auteur.id)
-        debut, salons, _depuis = suivi.get(cle, (0.0, set(), None))
-        if time.monotonic() - debut > 600:
+        maintenant = time.monotonic()
+        incident = suivi.get(cle)
+        if incident is None or maintenant - incident[0] > 600:
+            # Initialiser explicitement le suivi : l'origine de monotonic() est arbitraire.
             # Heure du premier ping : la purge remonte jusque-là, même au-delà de 500 messages (Codex, PR 756).
             depuis_ping = getattr(message, "created_at", None)
             depuis_ping = depuis_ping - timedelta(seconds=5) if depuis_ping else None
-            debut, salons = time.monotonic(), set()
-            suivi[cle] = (debut, salons, depuis_ping)
+            salons = set()
+            suivi[cle] = (maintenant, salons, depuis_ping)
+        else:
+            salons = incident[1]
         deja = bool(salons)
         salons.add(message.channel.id)
         if rafale:
