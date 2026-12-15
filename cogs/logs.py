@@ -194,9 +194,11 @@ def _salon_lisible(salon) -> str:
     brut, sans lien, sans type, sans catégorie.
     """
     type_ = _TYPES_SALON.get(getattr(getattr(salon, "type", None), "name", ""), "")
-    categorie = getattr(getattr(salon, "category", None), "name", None)
+    # 15/12/2026 : « pk il @ pas la catégorie » — la catégorie est mentionnée
+    # (cliquable, avec son nom à jour) au lieu d'un nom en gras.
+    categorie = getattr(salon, "category_id", None)
     return " ".join(p for p in (
-        type_, f"<#{salon.id}>", f"dans **{categorie}**" if categorie else "",
+        type_, f"<#{salon.id}>", f"dans <#{categorie}>" if categorie else "",
     ) if p)
 
 
@@ -1797,7 +1799,7 @@ class Logs(commands.Cog, name="Logs"):
         # Une catégorie passe par le même évènement qu'un salon. L'annoncer comme
         # un « salon » ferait chercher un salon qui n'existe pas.
         est_categorie = _est_categorie(after)
-        fields = [("Catégorie" if est_categorie else "Salon", f"`{after.name}`", True)]
+        fields = [("Catégorie" if est_categorie else "Salon", _channel_ref(after.id), True)]
         if before.name != after.name:
             fields.append(("Nom", f"`{before.name}` → `{after.name}`", False))
         if before.category_id != after.category_id:

@@ -147,16 +147,21 @@ def test_entree_dont_la_cible_leve_ne_casse_pas_le_log():
     assert par.id == MODO
 
 
+CATEGORIE = 555000000000000001
+
+
 def test_salon_cree_lien_type_et_categorie():
     """« Les salons ne sont pas bien @ » : nom brut, sans lien, sans type ni catégorie."""
     from cogs import logs as logs_mod
 
     salon = SimpleNamespace(id=SALON_A, name="vocal", type=discord.ChannelType.voice,
-                            category=SimpleNamespace(name="Serveur"))
+                            category_id=CATEGORIE)
     emplacement = logs_mod._salon_lisible(salon)
-    assert emplacement == f"vocal <#{SALON_A}> dans **Serveur**"
+    # 15/12/2026 : la catégorie est mentionnée (« pk il @ pas la catégorie »),
+    # plus écrite en gras.
+    assert emplacement == f"vocal <#{SALON_A}> dans <#{CATEGORIE}>"
     texte = _rendu("Salon créé", (
         ("Salon", "`vocal`", True), ("Type", "voice", True), ("Emplacement", emplacement, False),
         ("Responsable", f"<@{MODO}>", True),
     ), "channel_create")
-    assert f"Le salon vocal <#{SALON_A}> dans **Serveur** a été créé par <@{MODO}>" in texte
+    assert f"Le salon vocal <#{SALON_A}> dans <#{CATEGORIE}> a été créé par <@{MODO}>" in texte
