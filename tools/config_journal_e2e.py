@@ -36,9 +36,16 @@ async def main() -> int:
 
     # 1 — /setup : le salon de bienvenue changé par le vrai point de dispatch des menus.
     view = await setup_page(bot, guild, "welcome")
-    # 15/12/2026 : le menu du salon est derrière « Modifier » ; on ouvre la ligne.
-    view._edition = ("welcome", "Salon")
-    await view.rebuild()
+    # 15/12/2026 : le menu du salon est derrière « Modifier ». Le clic ouvre la
+    # ligne dans la sous-vue Bienvenue, qui devient la vue du message.
+    modifier = next(c.accessory for c in view.walk_children() if isinstance(c, discord.ui.Section)
+                    and c.children[0].content.startswith("**Salon") and getattr(c.accessory, "label", None) == "Modifier")
+    clic = _base(h.ADMIN_ID, (h.ADMIN_ROLE_ID,), kind=3, data={"custom_id": modifier.custom_id, "component_type": 2},
+                 message=h.message_payload(h.next_id(), h.CID, ""))
+    await view._scheduled_task(modifier, discord.Interaction(data=clic, state=bot._connection))
+    await h.settle(idle=0.3, maximum=2)
+    from cogs.complete_welcome_setup import WelcomeSetupView
+    view = next(v for v in bot._connection._view_store._synced_message_views.values() if isinstance(v, WelcomeSetupView))
     select = control(view, lambda i: isinstance(i, discord.ui.ChannelSelect))
     data = _base(h.ADMIN_ID, (h.ADMIN_ROLE_ID,), kind=3, data={
         "custom_id": select.custom_id, "component_type": 8, "values": [str(h.LOGCID)],
