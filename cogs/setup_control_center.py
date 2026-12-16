@@ -408,12 +408,14 @@ async def security_protections_actives(bot, guild_id: int) -> int:
     return total + int(bool(_get(v71, "honeypot_enabled", 0))) + int(bool(_get(v71, "verification_enabled", 0)))
 
 
-async def module_switch_states(bot, guild_id: int) -> dict[str, str]:
-    """État ON/OFF de chaque interrupteur du premier écran."""
+async def module_switch_states(bot, guild_id: int, *, keys: set[str] | None = None) -> dict[str, str]:
+    """État ON/OFF des interrupteurs demandés (tous par défaut)."""
     from cogs import setup_v2_core as core
 
     states: dict[str, str] = {}
     for key, _label in MODULE_SWITCHES:
+        if keys is not None and key not in keys:
+            continue
         if key == "antispam":
             row = await bot.db.fetchone("SELECT antispam FROM automod_settings WHERE guild_id = ?", (guild_id,))
             states[key] = "enabled" if row and _get(row, "antispam", 0) and await core.module_enabled(bot, guild_id, "security") else ("disabled" if row else "not_configured")
