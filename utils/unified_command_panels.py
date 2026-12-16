@@ -84,7 +84,7 @@ def _semantic(embed: discord.Embed) -> discord.Embed:
     clone = embed.copy()
     image_url = getattr(getattr(clone, "image", None), "url", None)
     if visuals._is_command_banner(image_url):
-        clone.remove_image()
+        clone.set_image(url=None)
     return clone
 
 

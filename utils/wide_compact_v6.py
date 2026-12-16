@@ -234,7 +234,7 @@ def enrich_ping(embed: discord.Embed, bot: Any) -> discord.Embed:
     )
     embed.clear_fields()
     try:
-        embed.remove_image()
+        embed.set_image(url=None)
     except Exception:
         logger.warning("Étape non critique ignorée dans enrich_ping", exc_info=True)
     if latency_ms <= 80:
@@ -266,7 +266,7 @@ def style_existing(
     image_url = str(getattr(getattr(embed, "image", None), "url", "") or "")
     if image_url and _BANNER_URL and image_url == _BANNER_URL:
         try:
-            embed.remove_image()
+            embed.set_image(url=None)
         except Exception:
             logger.warning("Étape non critique ignorée dans style_existing", exc_info=True)
 
