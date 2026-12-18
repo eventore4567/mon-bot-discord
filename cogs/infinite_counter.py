@@ -413,15 +413,20 @@ class InfiniteCounter(commands.Cog, name="InfiniteCounter"):
         now_mono = time.monotonic()
         if cached is not None and now_mono - cached[0] < self._ENABLED_TTL:
             return cached[1]
+        generation = getattr(self, "_enabled_generation", 0)
         row = await self.bot.db.fetchone(
             "SELECT * FROM infinite_counter_config WHERE guild_id=? AND enabled=1", (int(guild_id),)
         )
+        # Une sauvegarde intervenue pendant cette lecture rend ce remplissage caduc.
+        if generation != getattr(self, "_enabled_generation", 0):
+            return row
         if len(cache) > 5000:
             cache.clear()
         cache[int(guild_id)] = (now_mono, row)
         return row
 
     def _invalidate_enabled(self, guild_id: int) -> None:
+        self._enabled_generation = getattr(self, "_enabled_generation", 0) + 1
         self.__dict__.setdefault("_enabled_cache", {}).pop(int(guild_id), None)
 
     @commands.Cog.listener()
