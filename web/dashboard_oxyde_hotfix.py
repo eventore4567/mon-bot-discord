@@ -183,11 +183,14 @@ def patch_dashboard_runtime(dashboard=None) -> None:
 
         ai_settings = None
         try:
-            await db.execute(
-                "INSERT OR IGNORE INTO ai_settings (guild_id, updated_at) VALUES (?, ?)",
-                (guild_id, dashboard.now()),
-            )
-            ai_settings = await db.fetchone("SELECT * FROM ai_settings WHERE guild_id = ?", (guild_id,))
+            query = "SELECT * FROM ai_settings WHERE guild_id = ?"
+            ai_settings = await db.fetchone(query, (guild_id,))
+            if ai_settings is None:
+                await db.execute(
+                    "INSERT OR IGNORE INTO ai_settings (guild_id, updated_at) VALUES (?, ?)",
+                    (guild_id, dashboard.now()),
+                )
+                ai_settings = await db.fetchone(query, (guild_id,))
         except Exception:
             logger.exception("Dashboard: lecture IA impossible pour %s", guild_id)
 
