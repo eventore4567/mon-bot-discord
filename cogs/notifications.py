@@ -517,6 +517,17 @@ class Notifications(commands.Cog, name="Notifications"):
         )
         try:
             await channel.send(view=notification)
+        except discord.HTTPException:
+            logger.warning(
+                "Envoi impossible abonnement=%s provider=%s item=%s",
+                row["id"],
+                event.provider,
+                event.item_id,
+                exc_info=True,
+            )
+            return False
+        # La carte est déjà publiée : un échec du ping seul ne doit pas la republier.
+        try:
             await channel.send(
                 content=role.mention,
                 allowed_mentions=discord.AllowedMentions(
@@ -528,14 +539,7 @@ class Notifications(commands.Cog, name="Notifications"):
                 delete_after=5,
             )
         except discord.HTTPException:
-            logger.warning(
-                "Envoi impossible abonnement=%s provider=%s item=%s",
-                row["id"],
-                event.provider,
-                event.item_id,
-                exc_info=True,
-            )
-            return False
+            logger.warning("Mention impossible après publication abonnement=%s", row["id"], exc_info=True)
         return True
 
     async def _check_subscription(self, row):
