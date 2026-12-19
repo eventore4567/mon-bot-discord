@@ -853,13 +853,20 @@ class Levels(commands.Cog, name="Levels"):
                 # Exige une action EXPLICITE du staff : un ancien réglage
                 # sauvegardé à True par défaut ne suffit plus à envoyer un MP/une annonce.
                 if settings.get("level_announce_enabled", False) and settings.get("level_announce_opt_in", False):
-                    channel = message.guild.get_channel(conf["level_channel"]) if conf and conf["level_channel"] else message.channel
-                    if channel:
-                        await self._send_level_announcement(
-                            channel,
-                            message.author,
-                            level,
-                            ping=True,
+                    try:
+                        channel = message.guild.get_channel(conf["level_channel"]) if conf and conf["level_channel"] else message.channel
+                        if channel:
+                            await self._send_level_announcement(
+                                channel,
+                                message.author,
+                                level,
+                                ping=True,
+                            )
+                    except Exception:
+                        # Une annonce est facultative ; le rôle reste à attribuer.
+                        logger.exception(
+                            "Annonce XP impossible guild=%s user=%s level=%s",
+                            message.guild.id, message.author.id, level,
                         )
                 await self._assign_level_role(message.guild, message.author, level, settings)
         except Exception:
