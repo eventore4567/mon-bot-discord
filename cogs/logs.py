@@ -105,9 +105,7 @@ def _attach_message_transcript(
 
 _TICKET_SYSTEM_TOPIC_RE = re.compile(
     r"^Opened\s+<t:\d+:[A-Za-z]>\s+by\s+<@!?\d+>"
-    r"(?:\s*[•·]\s*Claimed\s+by\s+<@!?\d+>\s+at\s+<t:\d+:[A-Za-z]>)?\s*$"
-    # Sujet écrit par cogs/community_v31.ticket_topic.
-    r"|^SentriX • Ticket #\d+ • (?:🔴 PRIORITÉ HAUTE|⚪ Priorité normale) • (?:🟡 EN ATTENTE DU STAFF|🟢 PRIS EN CHARGE • .+)$",
+    r"(?:\s*[•·]\s*Claimed\s+by\s+<@!?\d+>\s+at\s+<t:\d+:[A-Za-z]>)?\s*$",
     re.IGNORECASE,
 )
 
@@ -711,6 +709,23 @@ class Logs(commands.Cog, name="Logs"):
         if local_id and (actor is None or getattr(actor, "id", None) == bot_id):
             actor = guild.get_member(local_id) or discord.Object(id=local_id)
         return actor, audit
+
+    async def _sujet_ecrit_par_sentrix(self, channel, sujet) -> bool:
+        """Sujet de ticket posé par SentriX (cogs/community_v31.ticket_topic).
+
+        Le texte seul ne prouve rien : un membre du staff peut l'imiter. Le journal
+        d'audit doit attribuer CE sujet au bot ; sans preuve, la carte est envoyée.
+        """
+        if not str(sujet or "").startswith("SentriX • Ticket #"):
+            return False
+        actor, _audit = await self._audit_actor(
+            channel.guild, discord.AuditLogAction.channel_update, channel.id,
+            extra_match=lambda entry: getattr(
+                getattr(getattr(entry, "changes", None), "after", None), "topic", None
+            ) == sujet,
+        )
+        bot_id = getattr(getattr(self.bot, "user", None), "id", None)
+        return bot_id is not None and getattr(actor, "id", None) == bot_id
 
     async def _audit_actor(
         self,
@@ -1816,11 +1831,10 @@ class Logs(commands.Cog, name="Logs"):
             # Les tickets mettent à jour leur sujet interne ("Opened … · Claimed …").
             # Le journal Tickets couvre déjà ces actions ; les recopier dans Salons
             # exposait du texte technique et créait un log CH-UPD inutile.
-            # À l'ouverture, le sujet passe de vide au sujet du ticket : même cas.
             if not (
-                (not before_topic or _is_ticket_system_topic(before_topic))
+                _is_ticket_system_topic(before_topic)
                 and _is_ticket_system_topic(after_topic)
-            ):
+            ) and not await self._sujet_ecrit_par_sentrix(after, after_topic):
                 fields.append(
                     (
                         "Sujet",

@@ -239,24 +239,31 @@ def test_ticket_ouvert_tient_en_quelques_lignes():
     ]
 
 
-def test_sujet_ecrit_par_le_ticket_ne_fait_pas_de_log():
+def test_seul_le_sujet_ecrit_par_sentrix_est_ignore():
+    """Revue de sécurité : un sujet de ticket imité par le staff doit rester journalisé."""
     from cogs import community_v31, logs
 
-    assert logs._is_ticket_system_topic(community_v31.ticket_topic(103, None))
-    assert logs._is_ticket_system_topic(community_v31.ticket_topic(103, "haute", "Co | Modo"))
-    assert not logs._is_ticket_system_topic("SentriX • Ticket #103 • venez ici")
-    cog = logs.Logs.__new__(logs.Logs)
-    cog.bot, cog._send = SimpleNamespace(), AsyncMock()
-    cog._audit_actor = AsyncMock(return_value=(None, None))
+    BOT, sujet = 99, community_v31.ticket_topic(103, None)
 
-    def salon(sujet):
-        return SimpleNamespace(id=SALON, name="t", type=discord.ChannelType.text, topic=sujet, category_id=None,
+    def salon(texte):
+        return SimpleNamespace(id=SALON, name="t", type=discord.ChannelType.text, topic=texte, category_id=None,
                                slowmode_delay=0, overwrites={}, guild=SimpleNamespace(id=1))
 
-    async def changer(avant, apres):
-        await cog.on_guild_channel_update(salon(avant), salon(apres))
+    def cartes(auteur_id, sujet_audit=sujet):
+        cog = logs.Logs.__new__(logs.Logs)
+        cog.bot, cog._send = SimpleNamespace(user=SimpleNamespace(id=BOT)), AsyncMock()
 
-    asyncio.run(changer(None, community_v31.ticket_topic(103, None)))
-    assert not cog._send.await_count
-    asyncio.run(changer("règles du salon", community_v31.ticket_topic(103, None)))
-    assert cog._send.await_count == 1  # effacer un vrai sujet reste journalisé
+        async def audit(_guild, _action, _cible, extra_match=None):
+            entree = SimpleNamespace(id=1, changes=SimpleNamespace(after=SimpleNamespace(topic=sujet_audit)))
+            if auteur_id is None or (extra_match and not extra_match(entree)):
+                return None, None
+            return SimpleNamespace(id=auteur_id), entree
+
+        cog._audit_actor = audit
+        asyncio.run(cog.on_guild_channel_update(salon(None), salon(sujet)))
+        return cog._send.await_count
+
+    assert cartes(BOT) == 0
+    assert cartes(5) == 1  # un modérateur imite le sujet
+    assert cartes(None) == 1  # journal d'audit illisible
+    assert cartes(BOT, "autre sujet") == 1  # SentriX a écrit autre chose juste avant
