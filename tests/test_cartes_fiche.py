@@ -39,8 +39,9 @@ def test_carte_ban_est_une_fiche_sans_bruit(monkeypatch):
     })
     vue = wide_logs.WideLogView(e, "", log_type="member_ban", identity_id=4, identity_name="Pseudo")
     texte = _texte(vue)
-    assert "<:sentrix_admin:9> **Modérateur :** <@3>" in texte
-    assert "<:sentrix_note:8> **Raison :** Pub en MP" in texte
+    # 20/12/2026 (« trop de trucs collés ») : plus d'icône devant chaque ligne.
+    assert "\n**Modérateur :** <@3>" in texte and "<:sentrix_admin:9>" not in texte
+    assert "\n**Raison :** Pub en MP" in texte
     for bruit in ("Action réussie", "Protection", "Date"):
         assert bruit not in texte
     assert vue.children[0].accent_colour.value == 0xE24B4A
@@ -161,3 +162,101 @@ def test_arrivee_sans_phrase_qui_redit_le_titre():
                                    description="**Toxic**\nID : `111111111111111111`\n\nToxic a rejoint le serveur.")
     texte = _texte(wide_logs.WideLogView(e, "", log_type="member_join", identity_id=111111111111111111, identity_name="Toxic"))
     assert "a rejoint le serveur" not in texte
+
+
+# 20/12/2026, trois captures : « trop de trucs collés, trop moche, trop de trucs inutiles ».
+SALON, CATEGORIE, MEMBRE = 222222222222222222, 333333333333333333, 1427641693947166761
+
+
+def _libelles(vue) -> list[str]:
+    return [getattr(getattr(b, "item", b), "label", None) for rangee in vue.walk_children()
+            if isinstance(rangee, discord.ui.ActionRow) for b in rangee.children]
+
+
+def test_salon_modifie_ne_repete_pas_le_salon():
+    from utils import log_service
+
+    boutons = log_service.log_actions(
+        ids=[("Copier l'ID du salon", SALON), ("Copier l'ID du responsable", MEMBRE)],
+        links=[("Accéder au salon", "https://discord.com/channels/1/2")],
+    )
+    e = embeds.canonical_log_embed("Salon modifié", fields=[
+        ("Salon", f"<#{SALON}>", True), ("Emplacement", f"textuel <#{SALON}> dans <#{CATEGORIE}>", False),
+        ("Nom", "`a` → `b`", False), ("Responsable", f"<@{MEMBRE}>", True)])
+    vue = wide_logs.WideLogView(e, "", boutons, log_type="channel_update", identity_id=SALON)
+    texte = _texte(vue)
+    assert texte.count(f"<#{SALON}>") == 1 and f"**Catégorie :** <#{CATEGORIE}>" in texte
+    assert "`a` → `b`" in texte and f"**Responsable :** <@{MEMBRE}>" in texte
+    assert _libelles(vue) == ["Accéder au salon"]
+
+
+def test_salon_supprime_garde_son_nom_et_son_id():
+    from utils import log_service
+
+    boutons = log_service.log_actions(ids=[("Copier l'ID du salon", SALON)])
+    e = embeds.canonical_log_embed("Salon supprimé", fields=[
+        ("Salon", "`général`", True), ("Emplacement", f"textuel **général** dans <#{CATEGORIE}>", False)])
+    vue = wide_logs.WideLogView(e, "", boutons, log_type="channel_delete", identity_id=SALON)
+    assert "**Salon :** **général**" in _texte(vue)
+    assert _libelles(vue) == ["Copier l'ID du salon"]
+
+
+def test_carte_automod_dit_chaque_chose_une_fois():
+    from utils import automod_incident_card
+
+    champs, _ = automod_incident_card.champs(
+        filter_name="antilink", reason="Lien interdit : mode anti-liens strict actif.", guild_id=1,
+        channel_id=SALON, message_id=5, created_at=1790000000, contenu="https://evil.example/a.gif",
+        deleted=1, deleted_ok=True, action=None, duree_s=None, infractions=1, spam_stage=0,
+        memoire="3e incident AutoMod en 30 j · 3 sanctions en 30 j · sur le serveur depuis 5 j", ref="SX-T")
+    e = embeds.canonical_log_embed("Lien bloqué", fields=[(k, v, False) for k, v in champs.items()])
+    texte = _texte(wide_logs.WideLogView(e, "", log_type="automod", identity_id=MEMBRE))
+    for utile in ("Message supprimé", "mode anti-liens strict", "evil[.]example/a.gif", "3 sanctions en 30 j"):
+        assert utile in texte
+    for bruit in ("Règle", "Élément détecté", "Infractions", "ouvrir", "sur le serveur depuis"):
+        assert bruit not in texte
+
+
+def test_element_detecte_reste_quand_rien_d_autre_ne_le_dit():
+    # Blocage par Discord : pas de motif, la règle et le mot détecté sont la seule raison.
+    e = embeds.canonical_log_embed("Message bloqué", fields=[
+        ("Statut", "Message bloqué par Discord", False), ("Règle", "Insultes", False),
+        ("Élément détecté", "`mot`", False), ("Contenu", "> un mot", False)])
+    texte = _texte(wide_logs.WideLogView(e, "", log_type="automod", identity_id=MEMBRE))
+    assert "**Règle :** Insultes" in texte and "**Élément détecté :** `mot`" in texte
+
+
+def test_ticket_ouvert_tient_en_quelques_lignes():
+    e = discord.Embed(title="📬 Ticket ouvert")
+    for nom, valeur in (("🎟️ Ticket", "#103"), ("Ouvert par", f"<@{MEMBRE}>\n`{MEMBRE}`"),
+                        ("📌 Salon", f"#candidature · <#{SALON}>"), ("Type", "Recrutement"),
+                        ("🕒 Ouvert", "<t:1790000000:F>"), ("🔖 Référence", "`TK-0103-84`")):
+        e.add_field(name=nom, value=valeur)
+    vue = wide_logs.WideLogView(e, "", log_type="ticket_open", identity_id=MEMBRE, identity_name="uhqlol")
+    assert _texte(vue).splitlines() == [
+        "### Ticket ouvert · #103", f"<@{MEMBRE}> a ouvert un ticket.",
+        f"**Salon :** <#{SALON}>", "**Type :** Recrutement", "-# SentriX · TK-0103-84",
+    ]
+
+
+def test_sujet_ecrit_par_le_ticket_ne_fait_pas_de_log():
+    from cogs import community_v31, logs
+
+    assert logs._is_ticket_system_topic(community_v31.ticket_topic(103, None))
+    assert logs._is_ticket_system_topic(community_v31.ticket_topic(103, "haute", "Co | Modo"))
+    assert not logs._is_ticket_system_topic("SentriX • Ticket #103 • venez ici")
+    cog = logs.Logs.__new__(logs.Logs)
+    cog.bot, cog._send = SimpleNamespace(), AsyncMock()
+    cog._audit_actor = AsyncMock(return_value=(None, None))
+
+    def salon(sujet):
+        return SimpleNamespace(id=SALON, name="t", type=discord.ChannelType.text, topic=sujet, category_id=None,
+                               slowmode_delay=0, overwrites={}, guild=SimpleNamespace(id=1))
+
+    async def changer(avant, apres):
+        await cog.on_guild_channel_update(salon(avant), salon(apres))
+
+    asyncio.run(changer(None, community_v31.ticket_topic(103, None)))
+    assert not cog._send.await_count
+    asyncio.run(changer("règles du salon", community_v31.ticket_topic(103, None)))
+    assert cog._send.await_count == 1  # effacer un vrai sujet reste journalisé

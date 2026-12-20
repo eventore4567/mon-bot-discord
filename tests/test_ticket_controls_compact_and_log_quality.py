@@ -77,9 +77,13 @@ def test_ticket_open_date_does_not_get_confused_with_opened_by_actor():
         identity_id=155500000000000002,
     )
 
-    assert "Ouvert : <t:1791000000:F>" in body
-    assert "Ouvert : <@155500000000000002>" not in body
-    assert "#ticket-tomioka" in body
+    # 20/12/2026 (« trop de trucs inutiles ») : à l'ouverture, la date est celle du
+    # pied de carte et le salon est sa seule mention. L'acteur n'est jamais pris
+    # pour une date, et la date reste affichée sur les autres événements.
+    assert "Ouvert :" not in body
+    assert "**Salon :** <#155500000000000001>" in body
+    autre = wide_logs.narrative_body(embed, log_type="ticket_claim", identity_id=155500000000000002)
+    assert "**Ouvert :** <t:1791000000:F>" in autre
 
 
 def test_ticket_owner_events_recover_the_ticket_owner_from_durable_state():

@@ -105,7 +105,9 @@ def _attach_message_transcript(
 
 _TICKET_SYSTEM_TOPIC_RE = re.compile(
     r"^Opened\s+<t:\d+:[A-Za-z]>\s+by\s+<@!?\d+>"
-    r"(?:\s*[•·]\s*Claimed\s+by\s+<@!?\d+>\s+at\s+<t:\d+:[A-Za-z]>)?\s*$",
+    r"(?:\s*[•·]\s*Claimed\s+by\s+<@!?\d+>\s+at\s+<t:\d+:[A-Za-z]>)?\s*$"
+    # Sujet écrit par cogs/community_v31.ticket_topic.
+    r"|^SentriX • Ticket #\d+ • (?:🔴 PRIORITÉ HAUTE|⚪ Priorité normale) • (?:🟡 EN ATTENTE DU STAFF|🟢 PRIS EN CHARGE • .+)$",
     re.IGNORECASE,
 )
 
@@ -1814,8 +1816,9 @@ class Logs(commands.Cog, name="Logs"):
             # Les tickets mettent à jour leur sujet interne ("Opened … · Claimed …").
             # Le journal Tickets couvre déjà ces actions ; les recopier dans Salons
             # exposait du texte technique et créait un log CH-UPD inutile.
+            # À l'ouverture, le sujet passe de vide au sujet du ticket : même cas.
             if not (
-                _is_ticket_system_topic(before_topic)
+                (not before_topic or _is_ticket_system_topic(before_topic))
                 and _is_ticket_system_topic(after_topic)
             ):
                 fields.append(
