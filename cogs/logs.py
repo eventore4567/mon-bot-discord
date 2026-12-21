@@ -710,6 +710,23 @@ class Logs(commands.Cog, name="Logs"):
             actor = guild.get_member(local_id) or discord.Object(id=local_id)
         return actor, audit
 
+    async def _sujet_ecrit_par_sentrix(self, channel, sujet) -> bool:
+        """Sujet de ticket posé par SentriX (cogs/community_v31.ticket_topic).
+
+        Le texte seul ne prouve rien : un membre du staff peut l'imiter. Le journal
+        d'audit doit attribuer CE sujet au bot ; sans preuve, la carte est envoyée.
+        """
+        if not str(sujet or "").startswith("SentriX • Ticket #"):
+            return False
+        actor, _audit = await self._audit_actor(
+            channel.guild, discord.AuditLogAction.channel_update, channel.id,
+            extra_match=lambda entry: getattr(
+                getattr(getattr(entry, "changes", None), "after", None), "topic", None
+            ) == sujet,
+        )
+        bot_id = getattr(getattr(self.bot, "user", None), "id", None)
+        return bot_id is not None and getattr(actor, "id", None) == bot_id
+
     async def _audit_actor(
         self,
         guild: discord.Guild,
@@ -1817,7 +1834,7 @@ class Logs(commands.Cog, name="Logs"):
             if not (
                 _is_ticket_system_topic(before_topic)
                 and _is_ticket_system_topic(after_topic)
-            ):
+            ) and not await self._sujet_ecrit_par_sentrix(after, after_topic):
                 fields.append(
                     (
                         "Sujet",

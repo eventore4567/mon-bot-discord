@@ -50,7 +50,8 @@ async def main() -> int:
     # 14/12/2026 (refonte en fiche) : « **Récidive :** » au lieu de « **Récidive** · ».
     check("**Récidive :** 1er incident AutoMod en 30 j" in shown, "premier incident : « 1er incident AutoMod en 30 j »",
           shown[-260:])
-    check("sur le serveur depuis" in shown, "la mémoire AutoMod reprend le contexte du membre", shown[-260:])
+    # 20/12/2026 (« trop de trucs inutiles ») : l'ancienneté n'est plus sur la carte.
+    check("sur le serveur depuis" not in shown, "la récidive tient sur une ligne", shown[-260:])
 
     # La carte telle que la voit le staff (format complet du 29/10/2026) : statut,
     # protection, règle, contenu neutralisé (lien non cliquable), action réelle.
@@ -63,9 +64,9 @@ async def main() -> int:
     # « Action réussie », « Protection » et « Date » (redits par le titre, le liseré et
     # le pied de carte) disparaissent. Restent la sanction réelle, la règle et les infractions.
     check("### 🔗 Lien bloqué" in shown and "**Sanction :** Message supprimé" in shown
-          and "**Règle :** Lien hors de la liste blanche" in shown and "**Infractions (1 h) :** 1" in shown
+          and "**Motif :** " in shown and "**Règle :**" not in shown and "Infractions" not in shown
           and "Protection" not in shown and "-# SentriX · AutoMod · " in shown,
-          "titre, sanction réelle, règle et infractions affichés, sans redites", shown[-500:])
+          "titre, sanction réelle et motif affichés, sans redites", shown[-500:])
 
     shown = await post(INVITE, h.TARGET_ID)
     check("2e incident AutoMod en 30 j (1 invitation, 1 lien)" in shown,

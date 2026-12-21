@@ -123,7 +123,15 @@ class CompleteView(AdminView):
         if not i.response.is_done():
             await i.response.defer()
         await self.build()
-        await i.edit_original_response(view=self, attachments=[])
+        await i.edit_original_response(view=self, attachments=self.fichiers())
+
+    def fichiers(self) -> list:
+        """Pièces jointes de la vue : la bande d'en-tête référence la sienne, et
+        Discord refuse un message dont la galerie pointe vers un fichier absent.
+        À passer à CHAQUE édition qui affiche cette vue (fichier neuf à chaque appel)."""
+        from cogs.setup_components_v73 import _banniere_locale, pieces_jointes_banniere
+
+        return pieces_jointes_banniere() if _banniere_locale(self) else []
 
 
 def setting_line(box, title, description, action):

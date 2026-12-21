@@ -904,16 +904,18 @@ def narrative_body(
             membre=member or "Un membre",
             acteur=acteur_ticket or "Un membre du staff",
         ))
+        # 20/12/2026 : une information par ligne. Le numéro est dans le titre.
         details: list[str] = []
-        numero = _field_value(embed, "ticket", "numéro", "numero")
-        if numero:
-            details.append(f"Ticket : {numero}")
         salon_ticket = _field_value(embed, "salon", "channel")
         if salon_ticket:
-            details.append(f"Salon : {salon_ticket}")
+            # Le nom brut ne sert que si le salon disparaît (mention « #inconnu »).
+            if event_type not in {"ticket_close", "ticket_autoclose", "ticket_delete"}:
+                mention = _CHANNEL_MENTION_RE.search(salon_ticket)
+                salon_ticket = mention.group(0) if mention else salon_ticket
+            details.append(f"**Salon :** {salon_ticket}")
         type_ticket = _field_value(embed, "type")
         if type_ticket:
-            details.append(f"Type : {type_ticket}")
+            details.append(f"**Type :** {type_ticket}")
         # « Avant » et « Après » ne sont PAS dans cette liste, volontairement :
         # compact_fields() les rend déjà en blocs de code (ils font partie de sa
         # courte liste de champs toujours conservés), et les ajouter ici les
@@ -939,10 +941,11 @@ def narrative_body(
                 if libelle == "Ouvert"
                 else _field_value(embed, *noms)
             )
-            if valeur:
-                details.append(f"{libelle} : {valeur}")
+            # À l'ouverture, la date est déjà en pied de carte.
+            if valeur and not (libelle == "Ouvert" and event_type == "ticket_open"):
+                details.append(f"**{libelle} :** {valeur}")
         if details:
-            lines.append(" · ".join(details))
+            lines.append("\n".join(details))
         # Ticket fermé : restituer tous les champs courts importants. Sans ce bloc,
         # compact_fields() les écarte (<70 caractères) et les logs n'affichent
         # jamais qui a pris le ticket, les heures ni la durée. Ne pas répéter
@@ -1218,7 +1221,14 @@ def build_rows(old_view: discord.ui.View | None) -> list[discord.ui.ActionRow]:
     if old_view is None:
         return []
     buttons: list[discord.ui.Button] = []
+    # Boutons qui redisent la carte : le responsable y est mentionné, et le salon
+    # a déjà son bouton d'accès. Un salon supprimé garde « Copier l'ID ».
+    inutiles = {"Copier l'ID du responsable"}
+    if any(getattr(item, "label", None) == "Accéder au salon" for item in old_view.children):
+        inutiles.add("Copier l'ID du salon")
     for item in old_view.children:
+        if getattr(getattr(item, "item", item), "label", None) in inutiles:
+            continue
         # « Copier l'ID » est un DynamicItem, pas un Button : il était jeté ici.
         if isinstance(item, discord.ui.DynamicItem):
             buttons.append(item)
@@ -1743,6 +1753,8 @@ def _ticket_general_blocks(
         embed, log_type=event_type, identity_name=identity_name,
         identity_id=identity_id,
     ).strip()
+    # La référence va en pied de carte (voir WideLogView).
+    text = re.sub(r"\n*^\*\*Référence :\*\* .*$", "", text, flags=re.MULTILINE)
     if not text:
         return ["Action de ticket enregistrée."]
     parts = [line.strip() for line in text.splitlines() if line.strip()]
@@ -1768,12 +1780,10 @@ def _add_ticket_log_content(
                 container.add_item(_sep())
             container.add_item(discord.ui.TextDisplay(part[:1900]))
     else:
-        for index, part in enumerate(_ticket_general_blocks(
+        for part in _ticket_general_blocks(
             embed, event_type=event_type, identity_name=identity_name,
             identity_id=identity_id,
-        )):
-            if index:
-                container.add_item(_sep())
+        ):
             container.add_item(discord.ui.TextDisplay(part[:2600]))
 
     if transcript_filename:
@@ -1798,28 +1808,10 @@ def _add_ticket_log_content(
 
 # ---------------------------------------------------------------- 14/12/2026
 # Refonte demandée par Jayden (« les cartes sont dégueulasses, trop de trucs,
-# pas d'emojis personnalisés ») : une carte = un titre et une info par ligne,
-# icône SentriX + libellé en gras + valeur, comme une fiche. Les tickets gardent
-# leur mise en page dédiée.
-
-#: Libellé (normalisé, sous-chaîne) → icône SentriX. Le premier qui correspond gagne.
-_ICONES_LIBELLES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("supprimé par", "supprime par", "modérateur", "moderateur", "responsable", "créé par", "cree par",
-      "invité par", "invite par", "par", "staff", "auteur de l'action", "exécuteur", "executeur"), "admin"),
-    (("raison", "motif", "note", "pourquoi"), "note"),
-    (("rôle", "rôles", "role", "roles"), "role"),
-    (("contenu", "message", "avant", "après", "apres"), "message"),
-    (("salon", "catégorie", "categorie", "fil"), "channel"),
-    (("durée", "duree", "resté", "reste", "présence", "presence", "compte créé", "compte cree",
-      "expire", "fin", "délai", "delai", "heure"), "clock"),
-    (("sanction", "action", "mesure"), "ban"),
-    (("règle", "regle", "protection", "niveau", "infraction", "récidive", "recidive"), "security"),
-    (("mémoire", "memoire", "historique"), "logs"),
-    (("supprimés", "supprimes", "nombre", "total", "recréés", "recrees"), "trash"),
-    (("membre", "utilisateur", "auteur", "compte", "cible", "joueur", "raideur", "bot"), "user"),
-    (("échec", "echec", "problème", "probleme", "erreur"), "error"),
-    (("à faire", "a faire", "conseil"), "warning"),
-)
+# pas d'emojis personnalisés ») : une carte = un titre et une info par ligne.
+# 20/12/2026 (« trop de trucs collés, trop de trucs inutiles ») : l'icône reste
+# sur le titre seul, la carte respire en blocs séparés (qui et où, détails,
+# contenu cité) et aucune information n'est écrite deux fois.
 
 #: Champs qui ne disent rien de plus que le titre, la couleur ou le pied de carte.
 _CHAMPS_BRUIT = frozenset({
@@ -1831,16 +1823,6 @@ _CHAMPS_BRUIT = frozenset({
 #: du contenu que pour un message ; un nom de salon ou un pseudo reste en ligne.
 _CHAMPS_CITES = ("contenu", "message", "nouveau contenu", "ancien contenu")
 _CHAMPS_CITES_MESSAGE = ("avant", "après", "apres")
-
-
-def _icone_libelle(libelle: str) -> str:
-    from utils.sentrix_emojis import emoji
-
-    bas = _normalise_field_name(libelle)
-    for mots, nom in _ICONES_LIBELLES:
-        if any(bas == m or bas.startswith(m + " ") or f" {m}" in f" {bas}" for m in mots):
-            return emoji(nom)
-    return emoji("info")
 
 
 def couleur_fiche(event_type: str) -> int:
@@ -1857,7 +1839,21 @@ def couleur_fiche(event_type: str) -> int:
     return 0x888780
 
 
-def fiche_body(
+def _valeur_automod(bas: str, valeur: str, embed: discord.Embed) -> str:
+    """Valeur utile au staff sur une carte AutoMod, "" si elle répète le reste."""
+    motif = _field_value_exact(embed, "Motif")
+    if bas.startswith("infractions") or (bas == "règle" and motif):
+        return ""
+    if bas == "élément détecté" and motif and valeur.strip("`") in _field_value_exact(embed, "Contenu", "Message"):
+        return ""
+    if bas == "récidive":
+        return " · ".join(x for x in valeur.split(" · ") if not x.startswith("sur le serveur depuis"))
+    if bas == "salon":
+        return re.sub(r" · \[ouvrir\]\([^)]*\)", "", valeur)
+    return valeur
+
+
+def fiche_blocs(
     embed: discord.Embed,
     *,
     event_type: str,
@@ -1865,17 +1861,33 @@ def fiche_body(
     identity_label: str,
     identity_display: str,
     identity_id: int | None,
-) -> str:
-    """Titre + une ligne par information utile ; les longs contenus sont cités."""
-    from utils.sentrix_emojis import emoji, traduire
+) -> list[str]:
+    """Blocs de la carte : titre avec qui et où, puis détails et contenus cités."""
+    from utils.sentrix_emojis import traduire
 
     icone_titre = traduire(marqueur_evenement(event_type) or "").strip()
-    lignes = [f"### {icone_titre} {titre_court(titre)}".replace("###  ", "### ")]
-    def ligne(icone: str, texte: str) -> str:
-        return f"{icone} {texte}" if icone else texte
-
+    entete = [f"### {icone_titre} {titre_court(titre)}".replace("###  ", "### ")]
     if identity_display:
-        lignes.append(ligne(emoji("user"), f"**{identity_label} :** {identity_display}"))
+        entete.append(f"**{identity_label} :** {identity_display}")
+    blocs: list[str] = []
+    courtes: list[str] = []
+
+    def clore() -> None:
+        if courtes:
+            blocs.append("\n".join(courtes))
+            courtes.clear()
+
+    automod = event_type in {"automod", "antiraid", "spam", "raid"} or event_type.startswith("automod_")
+    emplacement = event_type.startswith("channel_") and _field_value_exact(embed, "Emplacement")
+    # Salon supprimé : sa mention est morte, seul son nom reste lisible.
+    nom_supprime = re.search(r"\*\*.+\*\*", emplacement or "")
+    if nom_supprime and identity_display:
+        entete[1] = f"**{identity_label} :** {nom_supprime.group(0)}"
+    # Salon créé : « Salon » n'a que le nom brut, la mention est dans « Emplacement ».
+    mention_salon = re.match(r"(?:\S+ )?(<#\d+>)", emplacement or "")
+    if mention_salon and mention_salon.group(1) not in "\n".join(entete):
+        ligne = f"**{identity_label if identity_display else 'Salon'} :** {mention_salon.group(1)}"
+        entete[1:2] = [ligne]
     vus: set[str] = set()
     titre_bas = titre.casefold()
     for nom, valeur in _field_map(embed):
@@ -1897,8 +1909,19 @@ def fiche_body(
             continue
         if bas in {"action", "sanction"} and valeur.casefold() in titre_bas:
             continue
+        if automod:
+            valeur = _valeur_automod(bas, valeur, embed)
+            if not valeur:
+                continue
+        if emplacement and bas == "type":
+            valeur = emplacement.split(" ", 1)[0] if emplacement[0] not in "<*" else valeur
+        if emplacement and bas == "emplacement":
+            # Le salon est déjà sur la ligne d'identité : il ne reste que sa catégorie.
+            categorie = re.search(r"dans (<#\d+>)$", valeur)
+            if categorie:
+                entete.append(f"**Catégorie :** {categorie.group(1)}")
+            continue
         vus.add(bas)
-        icone = _icone_libelle(nom)
         cites = _CHAMPS_CITES + (_CHAMPS_CITES_MESSAGE if event_type.startswith("message_") else ())
         if bas in cites or bas.startswith(("contenu ", "nouveau contenu", "ancien contenu")):
             # Un long message arrive découpé en « Contenu (suite N) », quel que soit le nom du 1er champ.
@@ -1906,14 +1929,16 @@ def fiche_body(
             suites = [v for n, v in _field_map(embed) if _normalise_field_name(n).startswith(racine + " suite")]
             texte = "\n".join([valeur, *suites])
             cite = texte if texte.startswith(">") or texte.startswith("```") else _message_quote(texte)
-            lignes.append(ligne(icone, f"**{nom} :**\n{cite}"))
+            clore()
+            blocs.append(f"**{nom} :**\n{cite}")
         elif "\n" in valeur or len(valeur) > 160:
-            lignes.append(ligne(icone, f"**{nom} :**\n{valeur}"))
+            courtes.append(f"**{nom} :**\n{valeur}")
         else:
             # Une mention seule garde son ID copiable : elle ne survit pas au départ du membre
             # ou à la suppression du salon (« logs : ID toujours affiché »).
             # Les IDs sont dans les boutons « Copier l'ID » : la ligne garde la mention seule.
-            lignes.append(ligne(icone, f"**{nom} :** {valeur}"))
+            (entete if bas == "salon" else courtes).append(f"**{nom} :** {valeur}")
+    clore()
     # La phrase du producteur : seule information s'il n'y a pas de champ, sinon elle
     # porte parfois ce qu'aucun champ ne dit (score et seuil de la vérification…).
     phrase = _strip_identity_prelude(_clean_lines(embed.description), None, identity_id)
@@ -1928,12 +1953,19 @@ def fiche_body(
     # « Toxic a rejoint le serveur. » redit le titre de la carte.
     if re.fullmatch(r"[^\n]{0,80}\ba (?:rejoint|quitté) le serveur\.?", phrase):
         phrase = ""
-    if phrase and phrase not in "\n".join(lignes):
-        lignes.append((couper_a_la_phrase(phrase, 1500 if len(lignes) <= 2 else 400)))
-    texte = "\n".join(lignes)
+    blocs.insert(0, "\n".join(entete))
+    if phrase and phrase not in "\n".join(blocs):
+        blocs.append(couper_a_la_phrase(phrase, 400 if len(blocs) > 1 else 1500))
     if "rôles déplacés" in titre.casefold() or "roles moved" in titre.casefold():
-        texte = _clean_role_positions(texte)
-    return texte[:3800]
+        blocs = [_clean_role_positions(bloc) for bloc in blocs]
+    # Discord : 4000 caractères de texte par message, tous blocs confondus.
+    reste, gardes = 3800, []
+    for bloc in blocs:
+        if reste <= 0:
+            break
+        gardes.append(bloc[:reste])
+        reste -= len(bloc)
+    return gardes
 
 
 class WideLogView(discord.ui.LayoutView):
@@ -2045,8 +2077,13 @@ class WideLogView(discord.ui.LayoutView):
             header_lines.append(" · ".join(context_bits))
 
         fiche_mode = not event_type.startswith("ticket_")
-        if fiche_mode:
-            texte = fiche_body(
+        blocs: list[str] = []
+        if not fiche_mode:
+            # 20/12/2026 : le corps du ticket nomme déjà le membre ; le répéter avec
+            # sa famille (« Tickets ») et son ID chargeait l'en-tête pour rien.
+            header_lines = [f"### {titre_court(title)}"]
+        else:
+            blocs = fiche_blocs(
                 embed, event_type=event_type, titre=title, identity_label=identity_label,
                 identity_display=(
                     identity_display if event_type in {"member_join", "member_leave"} else mention_seule or identity_display
@@ -2056,7 +2093,7 @@ class WideLogView(discord.ui.LayoutView):
             if not getattr(container, "_sentrix_liseré_voulu", False):
                 container.accent_colour = discord.Colour(couleur_fiche(event_type))
                 container._sentrix_liseré_voulu = True
-            header_lines = [texte]
+            header_lines = [blocs[0]]
         header = _bold_log_labels_as_badges("\n".join(header_lines))
         placed_header = False
         if identity_icon:
@@ -2073,11 +2110,8 @@ class WideLogView(discord.ui.LayoutView):
         if not placed_header:
             container.add_item(discord.ui.TextDisplay(header))
 
-        if not fiche_mode:
-            try:
-                container.add_item(_sep())
-            except Exception:
-                logger.exception("SENTRIX TRACE V7 separator")
+        for bloc in blocs[1:]:
+            container.add_item(discord.ui.TextDisplay(bloc))
 
         # 3 — résumé d'abord, détails secondaires ensuite. Plus de titre « Détails »
         # vide ou répétitif lorsqu'une seule phrase suffit.
@@ -2201,12 +2235,13 @@ class WideLogView(discord.ui.LayoutView):
         footer_text = _trace_footer(event_type, footer)
         if time_text:
             footer_text = f"{time_text} · {footer_text}"
+        if event_type.startswith("ticket_") and not _field_value_exact(embed, "Fermeture"):
+            reference = _field_value_exact(embed, "Référence").strip("`")
+            footer_text = " · ".join(x for x in ("SentriX", reference, time_text) if x)
         if fiche_mode:
-            from utils.sentrix_emojis import emoji as _emoji
-
             famille = CATEGORIES.get(category_for(event_type), "")
             heure = time_text or re.sub(r"^SentriX\s*[·•]?\s*", "", _trace_footer(event_type, footer))
-            footer_text = " · ".join(x for x in (f"{_emoji('security')} SentriX".strip(), famille, heure) if x)
+            footer_text = " · ".join(x for x in ("SentriX", famille, heure) if x)
         # Plus de référence technique SX/BAN dans les logs visibles.
         # Les numéros internes restent accessibles à la base de données.
         container.add_item(discord.ui.TextDisplay(f"-# {footer_text}"))

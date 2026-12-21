@@ -156,10 +156,8 @@ class WelcomeSetupView(CompleteView):
                     await self.refresh(i)
 
                 box.add_item(discord.ui.Section(
-                    discord.ui.TextDisplay(
-                        "### Rien à choisir\n"
-                        + salons_evidents.pourquoi(self.guild, besoin, propose)
-                    ),
+                    # 15/12/2026 : le salon seul, sans phrase d'explication.
+                    discord.ui.TextDisplay(f"**Salon proposé**\n{propose.mention}"),
                     accessory=button(f"Utiliser {propose.name}", adopter),
                 ))
         if self.kind == "welcome":

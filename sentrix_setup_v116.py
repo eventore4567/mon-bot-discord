@@ -772,7 +772,7 @@ async def _run_action(view, interaction: discord.Interaction) -> None:
             subview = SecurityCenterView(view.bot, interaction.guild, interaction.user.id, action.split(":", 1)[1] if ":" in action else None)
             if action == "security-exceptions":
                 subview.section = "global"
-        return await interaction.edit_original_response(view=await subview.build(), attachments=[])
+        return await interaction.edit_original_response(view=await subview.build(), attachments=subview.fichiers())
     elif action == "security":
         view.page = v4.PAGE_SECURITY
     elif action == "logs":
