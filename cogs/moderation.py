@@ -225,8 +225,9 @@ _CLEAR_COOLDOWN_SECONDS = 2.0
 #: Attente maximale de la suppression avant de répondre. Au-delà (messages de plus
 #: de 14 jours : Discord impose un appel chacun), elle se termine en arrière-plan.
 _CLEAR_ATTENTE_SECONDES = 0.8
-#: Purges encore en cours, par salon : un second +clear recompterait les mêmes messages.
-_CLEAR_EN_COURS: dict[int, asyncio.Task] = {}
+#: Salons réservés par un +clear (None tant que sa purge n'est pas lancée) : un second
+#: recompterait les mêmes messages.
+_CLEAR_EN_COURS: dict[int, asyncio.Task | None] = {}
 _CLEAR_COOLDOWNS: dict[tuple[int, int], float] = {}
 
 
@@ -1925,6 +1926,21 @@ class Moderation(commands.Cog):
             if is_prefix:
                 return await panels.texte_court(ctx.channel, message, supprimer_apres=3)
             return await panels.texte_court(ctx, message, ephemere=True)
+        # Réservé avant le premier await : deux +clear simultanés lisaient sinon le même
+        # historique (revue Codex, 21/12/2026).
+        salon = ctx.channel.id
+        _CLEAR_EN_COURS[salon] = None
+        try:
+            await self._clear_salon(ctx, requested)
+        finally:
+            purge = _CLEAR_EN_COURS[salon]
+            if purge is None or purge.done():
+                del _CLEAR_EN_COURS[salon]
+            else:
+                purge.add_done_callback(lambda _t: _CLEAR_EN_COURS.pop(salon, None))
+
+    async def _clear_salon(self, ctx: commands.Context, requested: int) -> None:
+        is_prefix = ctx.interaction is None
         protected_ids: set[int] = set()
         # Chronométrage par étape : /clear prend 4 à 6 s en prod (mesuré du
         # 24 au 26/10) sans limitation de débit visible. Journalisé seulement
@@ -1981,7 +1997,6 @@ class Moderation(commands.Cog):
             _TACHES_TYPING.add(purge)
             purge.add_done_callback(_TACHES_TYPING.discard)
             _CLEAR_EN_COURS[ctx.channel.id] = purge
-            purge.add_done_callback(lambda _t, salon=ctx.channel.id: _CLEAR_EN_COURS.pop(salon, None))
             finie, _ = await asyncio.wait({purge}, timeout=_CLEAR_ATTENTE_SECONDES)
             deleted = purge.result() if finie else candidates
         except discord.Forbidden:

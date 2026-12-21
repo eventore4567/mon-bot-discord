@@ -427,3 +427,50 @@ async def test_clear_dit_quand_la_fin_de_la_purge_echoue(monkeypatch):
         await asyncio.sleep(0.1)
     assert court.await_args.args[1] == "Certains messages n'ont pas pu être supprimés."
     cog._send_clear_log.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_deux_clear_simultanes_ne_lisent_pas_le_meme_historique():
+    """21/12/2026 (revue Codex) : le salon est réservé avant la lecture de l'historique."""
+    cog = _cog()
+    cog._send_clear_log = AsyncMock()
+    messages = [_message(1), _message(2)]
+    lectures = 0
+    suite = asyncio.Event()
+
+    async def historique(**_):
+        nonlocal lectures
+        lectures += 1
+        await suite.wait()
+        for message in messages:
+            yield message
+
+    premier, second = _clear_ctx(messages), _clear_ctx(messages)
+    second.channel = premier.channel
+    premier.channel.history = historique
+    with patch.object(panels, "texte_court", AsyncMock()) as court:
+        tache = asyncio.create_task(Moderation.clear.callback(cog, premier, 2))
+        await asyncio.sleep(0.01)
+        moderation_module._CLEAR_COOLDOWNS.clear()  # un autre modérateur
+        autre = asyncio.create_task(Moderation.clear.callback(cog, second, 2))
+        await asyncio.sleep(0.01)
+        suite.set()
+        await asyncio.gather(tache, autre)
+        await asyncio.sleep(0.01)
+    assert lectures == 1
+    assert "Une suppression est déjà en cours dans ce salon." in [a.args[1] for a in court.await_args_list]
+    assert premier.channel.id not in moderation_module._CLEAR_EN_COURS
+
+
+@pytest.mark.asyncio
+async def test_un_historique_refuse_libere_le_salon():
+    ctx = _clear_ctx([])
+
+    async def refus(**_):
+        raise discord.Forbidden(SimpleNamespace(status=403, reason="non"), "non")
+        yield
+
+    ctx.channel.history = refus
+    with patch.object(panels, "texte_court", AsyncMock()), pytest.raises(discord.Forbidden):
+        await Moderation.clear.callback(_cog(), ctx, 2)
+    assert ctx.channel.id not in moderation_module._CLEAR_EN_COURS

@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import json
 import pathlib
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -242,3 +244,29 @@ asyncio.run(borne())
     # 19 = champ d'envoi de fichier de Discord.
     assert [l for l in sortie.splitlines() if l.startswith("RESULTAT")] == [
         "RESULTAT welcome True 19", "RESULTAT goodbye True 19"], sortie[-800:]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node absent")
+@pytest.mark.parametrize("change", [True, False])
+def test_changer_de_serveur_pendant_l_envoi_ne_touche_pas_l_autre(change):
+    """21/12/2026 (revue Codex) : la fin de l'envoi concerne le serveur de départ."""
+    source = (pathlib.Path(__file__).resolve().parents[1] / "web/dashboard_ui/js/30_modules.js").read_text()
+    fonction = source[source.index("function bindBackground"):source.index("/* L'aperçu est la vraie carte")]
+    code = """
+const input = { files: [{}], isConnected: true };
+const state = { guildId: 'A', guild: { settings: {} }, dirty: { settings: { welcome_image_url: 'preset:dark' } } };
+const $ = () => input, guildUrl = p => state.guildId + p, resizeBackground = async f => f, toast = () => {};
+const settings = () => state.guild.settings;
+let rendus = 0, url, cardStamp; const render = async () => { rendus++; };
+const api = async u => { url = u; if (CHANGE) { state.guildId = 'B'; state.guild = { settings: {} }; } return { message: 'ok' }; };
+""".replace("CHANGE", json.dumps(change)) + fonction + """
+bindBackground('welcome');
+input.onchange().then(() => console.log(JSON.stringify([url, state.guild.settings, state.dirty.settings, rendus])));
+"""
+    url, reglages, brouillon, rendus = json.loads(subprocess.run(
+        ["node", "-e", code], capture_output=True, text=True, check=True, timeout=30).stdout)
+    assert url == "A/welcome/background/welcome"
+    if change:
+        assert (reglages, brouillon, rendus) == ({}, {"welcome_image_url": "preset:dark"}, 0)
+    else:
+        assert (reglages, brouillon, rendus) == ({"welcome_image_url": "preset:custom"}, {}, 1)

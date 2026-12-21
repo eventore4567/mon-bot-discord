@@ -53,12 +53,15 @@ function bindBackground(kind) {
   const input = $('backgroundFile'); if (!input) return;
   input.onchange = async () => {
     if (!input.files[0]) return;
+    const guildId = state.guildId;
     input.disabled = true;
     try {
       const r = await api(guildUrl(`/welcome/background/${kind}`), { method: 'POST', body: await resizeBackground(input.files[0]), headers: { 'Content-Type': 'image/jpeg' } });
+      // L'administrateur a pu changer de serveur pendant l'envoi : ne pas toucher à l'autre.
+      if (state.guildId !== guildId) return toast(r.message);
       settings()[`${kind}_image_url`] = 'preset:custom';
       delete state.dirty.settings[`${kind}_image_url`];
-      cardStamp = Date.now(); toast(r.message); await render();
+      cardStamp = Date.now(); toast(r.message); if (input.isConnected) await render();
     } catch (e) { toast(e.message, true); input.disabled = false; }
   };
 }
