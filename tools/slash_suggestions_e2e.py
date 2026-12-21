@@ -120,11 +120,12 @@ async def main() -> int:
     # 07/12/2026 : /protection words retirée (jamais utilisée) ; les mots se gèrent dans /setup.
     check(param_of_or_none("protection word-remove") is None and param_of_or_none("protection words") is None,
           "les mots interdits se gèrent dans /setup")
-    await asyncio.wait_for(h.run_prefix(bot, guild, "+mots-interdits-retirer arnaque-test",
+    # 21/12/2026 : +mots-interdits-retirer supprimée (jamais utilisée), +blacklist-remove fait pareil.
+    await asyncio.wait_for(h.run_prefix(bot, guild, "+blacklist-remove arnaque-test",
                                         author_id=h.ADMIN_ID, author_roles=(h.ADMIN_ROLE_ID,)), 15)
     await h.settle(idle=0.3, maximum=2)
     left = await db.fetchone("SELECT 1 FROM blacklist_words WHERE guild_id=? AND word=?", (h.GID, "arnaque-test"))
-    check(left is None, "+mots-interdits-retirer retire le mot enregistré")
+    check(left is None, "+blacklist-remove retire le mot enregistré")
 
     # Un membre qui tape ne déclenche rien d'autre qu'une liste (aucun message, aucune action).
     since = len(h.CALLS)

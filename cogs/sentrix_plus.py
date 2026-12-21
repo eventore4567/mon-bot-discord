@@ -806,7 +806,7 @@ class SentriXPlus(commands.Cog, name="SentriXPlus"):
             return await ctx.send("Impossible de publier le sticky dans ce salon.")
         await ctx.send(
             f"Sticky configuré dans {channel.mention} ({mode}). "
-            "Pour le choix interactif : +sticky add #salon Texte.",
+            "Pour le choix interactif : +sticky.",
             allowed_mentions=discord.AllowedMentions.none(),
         )
 

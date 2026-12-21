@@ -276,3 +276,16 @@ def test_salon_cree_sans_id_d_identite_garde_sa_mention():
         ("Emplacement", f"vocal <#{SALON}> dans <#{CATEGORIE}>", False), ("Responsable", f"<@{MEMBRE}>", True)])
     texte = _texte(wide_logs.WideLogView(e, "", log_type="channel_create"))
     assert texte.count(f"<#{SALON}>") == 1 and f"**Catégorie :** <#{CATEGORIE}>" in texte
+
+
+def test_deux_boutons_du_meme_id_ne_font_pas_refuser_la_carte():
+    """21/12/2026, production : « Component custom id cannot be duplicated », log perdu."""
+    from utils import log_service
+
+    boutons = log_service.log_actions(ids=[
+        ("Copier l'ID du membre", MEMBRE), ("Copier l'ID de l'auteur", MEMBRE), ("Copier l'ID du salon", SALON)])
+    e = embeds.canonical_log_embed("Membre déconnecté", fields=[("Membre", f"<@{MEMBRE}>", True)])
+    vue = wide_logs.WideLogView(e, "", boutons, log_type="voice_state", identity_id=MEMBRE)
+    ids = [c["custom_id"] for ligne in vue.to_components()[0]["components"] if ligne["type"] == 1
+           for c in ligne["components"] if c.get("custom_id")]
+    assert ids == [f"sxid:{MEMBRE}", f"sxid:{SALON}"]

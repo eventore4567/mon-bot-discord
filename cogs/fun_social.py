@@ -269,8 +269,8 @@ async def fetch_gif(category: str) -> tuple[str | None, str | None]:
 
 def menu_embed(page: str = "social") -> discord.Embed:
     pages = {
-        "social": ("💗 Réactions & câlins", REACTIONS, "Utilisation : +hug @membre ou +fun hug @membre"),
-        "solo": ("🎭 Émotions & animations", SOLO, "Utilisation : +dance ou +fun laugh"),
+        "social": ("💗 Réactions & câlins", REACTIONS, "Utilisation : +fun hug @membre"),
+        "solo": ("🎭 Émotions & animations", SOLO, "Utilisation : +fun laugh"),
         "fun": ("🔮 Tests & délires", {s: () for s in FUN_MODES}, "Utilisation : +aura @membre ou +fun fortune"),
     }
     title, entries, example = pages.get(page, pages["social"])

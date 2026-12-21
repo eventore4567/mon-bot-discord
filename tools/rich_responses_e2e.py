@@ -57,9 +57,9 @@ async def main() -> int:
     check("n°999" in t and "/shop view" in t, "article inconnu : la commande qui liste les articles", t[:200])
     t = await say("+mbuy 999")
     check("n°999" in t and "+market" in t, "annonce indisponible : pourquoi et où regarder", t[:200])
+    # 21/12/2026 : commandes d'événements supprimées (aucun événement créé depuis le 05/08/2026).
     t = await say("+joinevent inconnu")
-    # /events a quitté le menu « / » (02/11/2026) : le texte cite le « + » qui marche.
-    check("+event-list" in t, "événement introuvable : la liste des noms exacts", t[:200])
+    check(not t.strip(), "+joinevent ne répond plus (commande supprimée)", t[:200])
     t = await say("+afk pause café")
     # 03/11/2026 (commit « fix(afk) ») : la réponse ne répète plus comment le statut
     # se retire ; elle confirme le statut et sa raison.

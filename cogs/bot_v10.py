@@ -222,7 +222,7 @@ class BotV10(commands.Cog, name="BotV10"):
   if security<85: recommendations.append("Lancez `+security all` puis vérifiez les exemptions.")
   if configuration<80: recommendations.append("Lancez `+setup auto community` ou ouvrez `/setup`.")
   if operations<80: recommendations.append("Créez une sauvegarde et vérifiez `+health`.")
-  if economy<80: recommendations.append("Contrôlez `+economy-audit` et les alertes anti-abus.")
+  if economy<80: recommendations.append("Contrôlez les alertes anti-abus de l'économie.")
   if engagement<70: recommendations.append("Activez niveaux, suggestions, quêtes/saisons ou événements.")
   payload={"total_score":total,**scores,"recommendations":recommendations,"missing_permissions":missing,"generated_at":now()}
   if persist: await self.bot.db.execute("INSERT INTO v10_server_audits (guild_id,actor_id,total_score,security_score,configuration_score,moderation_score,operations_score,economy_score,engagement_score,payload_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",(guild.id,actor_id,total,security,configuration,moderation,operations,economy,engagement,json.dumps(payload,ensure_ascii=False),now()))

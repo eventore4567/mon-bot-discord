@@ -50,8 +50,8 @@ async def main() -> int:
                         ("mood", r"Bonne humeur : (\d+)%"),
                         ("luck", r"Chance : (\d+)%"),
                         ("rizz", r"Charisme : (\d+)%")):
-        commande = "+ship" if mode == "ship" else f"+fun {mode}"  # ship a un raccourci, pas les autres
-        shown, raw = await run(f"{commande} <@{h.TARGET_ID}>")
+        # 21/12/2026 : le raccourci +ship est supprimé (jamais utilisé), +fun ship reste.
+        shown, raw = await run(f"+fun {mode} <@{h.TARGET_ID}>")
         m = re.search(motif, shown)
         score = int(m.group(1)) if m else None
         attendu = fun.gif_selon_score(mode, score) if score is not None else None
