@@ -4,6 +4,9 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import pathlib
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest import mock
 
@@ -86,7 +89,7 @@ def _envoi(bot, corps: bytes, *, kind="welcome", csrf=None):
     lecteur.feed_eof()
     requete = make_mocked_request(
         "POST", f"/api/guilds/900/welcome/background/{kind}", match_info={"guild_id": "900", "kind": kind},
-        app={"bot": bot}, payload=lecteur,
+        app={"bot": bot, "write_limits": {}}, payload=lecteur,
     )
     session = {"user": {"id": "42"}}
     return requete, mock.patch.multiple(
@@ -123,3 +126,119 @@ def test_la_carte_est_centree_et_nomme_le_membre():
         claires = carte.convert("L").point(lambda p: 255 if p > 200 else 0)
         gauche, _, droite, _ = claires.getbbox()
     assert abs((gauche + droite) / 2 - 600) < 12
+
+
+def _modale(bot, contenu: bytes, taille=None):
+    from cogs.complete_welcome_setup import FondPersonnaliseModal
+
+    vue = SimpleNamespace(
+        bot=bot, guild=SimpleNamespace(id=900), kind="goodbye",
+        interaction_check=mock.AsyncMock(return_value=True), refresh=mock.AsyncMock(),
+    )
+    modale = FondPersonnaliseModal(vue)
+    piece = SimpleNamespace(size=len(contenu) if taille is None else taille, read=mock.AsyncMock(return_value=contenu))
+    modale.fichier = SimpleNamespace(values=[piece])
+    interaction = mock.MagicMock()
+    interaction.user.id = 42
+    interaction.response.defer = mock.AsyncMock()
+    interaction.followup.send = mock.AsyncMock()
+    return vue, modale, interaction, piece
+
+
+def test_la_modale_du_setup_enregistre_l_image_et_explique_un_refus(bot):
+    async def scenario():
+        for contenu, taille, attendu in ((b"non", None, "PNG"), (b"", event_backgrounds.MAX_OCTETS + 1, "8 Mo")):
+            vue, modale, interaction, piece = _modale(bot, contenu, taille)
+            await modale.on_submit(interaction)
+            assert attendu in interaction.followup.send.await_args.args[0]
+            vue.refresh.assert_not_awaited()
+        piece.read.assert_not_awaited()  # trop lourde : jamais téléchargée
+        vue, modale, interaction, _ = _modale(bot, _image((0, 0, 255)))
+        await modale.on_submit(interaction)
+        vue.refresh.assert_awaited_once()
+        assert await event_backgrounds.lire(bot, 900, "goodbye")
+        assert (await bot.db.get_guild_config(900))["goodbye_image_url"] == event_backgrounds.PERSONNALISE
+        await event_backgrounds.supprimer(bot, 900, "goodbye")
+        assert await event_backgrounds.lire(bot, 900, "goodbye") is None
+
+    asyncio.run(scenario())
+
+
+def test_le_stockage_est_compatible_avec_postgres():
+    """La production est en PostgreSQL : identifiants sur 64 bits, image en BYTEA."""
+    from database import pg_dialect
+
+    requetes = []
+
+    async def noter(sql, params=()):
+        requetes.append(sql)
+
+    asyncio.run(event_backgrounds.ensure_schema(SimpleNamespace(db=SimpleNamespace(execute=noter))))
+    ddl = pg_dialect.translate(requetes[0]).sql
+    assert "guild_id BIGINT NOT NULL" in ddl and "data BYTEA NOT NULL" in ddl and "PRIMARY KEY (guild_id, kind)" in ddl
+
+
+@pytest.mark.skipif(not os.getenv("SENTRIX_TEST_PG_URL"), reason="SENTRIX_TEST_PG_URL absent (PostgreSQL réel)")
+def test_sur_postgres_reel_l_image_revient_identique():
+    from database.pg_backend import PgConnection
+
+    async def scenario():
+        conn = await PgConnection.connect(os.environ["SENTRIX_TEST_PG_URL"], schema="test_fonds", pool_size=2)
+
+        async def fetchone(sql, params=()):
+            return await (await conn.execute(sql, params)).fetchone()
+
+        db = SimpleNamespace(execute=conn.execute, fetchone=fetchone, set_guild_config=mock.AsyncMock())
+        faux = SimpleNamespace(db=db)
+        gid = 1498738131530518680
+        try:
+            for couleur in ((255, 0, 0), (0, 255, 0)):
+                await event_backgrounds.enregistrer(faux, gid, "welcome", _image(couleur))
+                assert await event_backgrounds.lire(faux, gid, "welcome") == event_backgrounds.preparer(_image(couleur))
+        finally:
+            await conn.execute("DROP TABLE IF EXISTS event_backgrounds")
+            await conn.close()
+
+    asyncio.run(scenario())
+
+
+def test_le_menu_du_setup_propose_votre_image_et_ouvre_l_envoi():
+    """La vraie page /setup, ligne « Apparence » ouverte, reste sous 40 composants."""
+    racine = pathlib.Path(__file__).resolve().parents[1]
+    code = """
+import asyncio, os, sys
+sys.path[:0] = [".", "tools"]
+import discord
+import sentrix_e2e_harness as h
+from unittest import mock
+async def main():
+    bot = await h.boot(quiet=True)
+    guild = await h.setup_world(bot)
+    from cogs.complete_welcome_setup import WelcomeSetupView
+    for kind in ("welcome", "goodbye"):
+        view = WelcomeSetupView(bot, guild, h.ADMIN_ID, kind)
+        view.options, view._edition = True, (getattr(view, "page", None), "Apparence")
+        await view.build()
+        menu = next(c for c in view.walk_children() if isinstance(c, discord.ui.Select)
+                    and any(o.value == "preset:custom" for o in c.options))
+        menu._values = ["preset:custom"]
+        clic = mock.AsyncMock()
+        clic.response.is_done = mock.Mock(return_value=False)
+        clic.guild_id, clic.user = guild.id, guild.get_member(h.ADMIN_ID)
+        await menu.callback(clic)
+        modale = clic.response.send_modal.await_args.args[0]
+        print("RESULTAT", kind, view._total_children <= 40, modale.to_dict()["components"][0]["component"]["type"])
+async def borne():
+    try:
+        await asyncio.wait_for(main(), 100)
+    except BaseException as exc:
+        print("RESULTAT", repr(exc))
+    sys.stdout.flush()
+    os._exit(0)
+asyncio.run(borne())
+"""
+    sortie = subprocess.run([sys.executable, "-c", code], cwd=racine, capture_output=True, text=True,
+                            env={**os.environ, "DISCORD_TOKEN": "ci.fake.token"}, timeout=120).stdout
+    # 19 = champ d'envoi de fichier de Discord.
+    assert [l for l in sortie.splitlines() if l.startswith("RESULTAT")] == [
+        "RESULTAT welcome True 19", "RESULTAT goodbye True 19"], sortie[-800:]

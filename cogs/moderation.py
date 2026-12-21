@@ -225,6 +225,8 @@ _CLEAR_COOLDOWN_SECONDS = 2.0
 #: Attente maximale de la suppression avant de répondre. Au-delà (messages de plus
 #: de 14 jours : Discord impose un appel chacun), elle se termine en arrière-plan.
 _CLEAR_ATTENTE_SECONDES = 0.8
+#: Purges encore en cours, par salon : un second +clear recompterait les mêmes messages.
+_CLEAR_EN_COURS: dict[int, asyncio.Task] = {}
 _CLEAR_COOLDOWNS: dict[tuple[int, int], float] = {}
 
 
@@ -1918,6 +1920,11 @@ class Moderation(commands.Cog):
             )
 
         is_prefix = ctx.interaction is None
+        if ctx.channel.id in _CLEAR_EN_COURS:
+            message = "Une suppression est déjà en cours dans ce salon."
+            if is_prefix:
+                return await panels.texte_court(ctx.channel, message, supprimer_apres=3)
+            return await panels.texte_court(ctx, message, ephemere=True)
         protected_ids: set[int] = set()
         # Chronométrage par étape : /clear prend 4 à 6 s en prod (mesuré du
         # 24 au 26/10) sans limitation de débit visible. Journalisé seulement
@@ -1973,6 +1980,8 @@ class Moderation(commands.Cog):
             purge = asyncio.create_task(self._purge_messages(ctx, candidates))
             _TACHES_TYPING.add(purge)
             purge.add_done_callback(_TACHES_TYPING.discard)
+            _CLEAR_EN_COURS[ctx.channel.id] = purge
+            purge.add_done_callback(lambda _t, salon=ctx.channel.id: _CLEAR_EN_COURS.pop(salon, None))
             finie, _ = await asyncio.wait({purge}, timeout=_CLEAR_ATTENTE_SECONDES)
             deleted = purge.result() if finie else candidates
         except discord.Forbidden:

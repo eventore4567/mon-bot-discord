@@ -72,6 +72,10 @@ def api(monkeypatch):
         return FakeWelcome
 
     monkeypatch.setattr(dashboard, "_welcome_module", module)
+    # 21/12/2026 : l'aperçu suit la langue du serveur, lue en base.
+    from cogs import language_runtime
+
+    monkeypatch.setattr(language_runtime, "get_language", mock.AsyncMock(return_value="fr"))
     return saved, calls
 
 

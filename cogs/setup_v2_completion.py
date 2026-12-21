@@ -396,7 +396,7 @@ async def _send_welcome(bot, member: discord.Member, *, test: bool = False) -> t
         return False, f"Discord a refusé l’envoi : {exc}"
     resultat = _welcome_result(channel, test, await _send_welcome_dm(member, presentation, body, language=language))
     if carte is None:
-        resultat += " La carte n'a pas pu être jointe : vérifiez la permission « Joindre des fichiers »."
+        resultat += " La carte n'a pas pu être créée ou jointe : vérifiez d'abord la permission « Joindre des fichiers »."
     return True, resultat
 
 
@@ -800,8 +800,10 @@ async def _reset_config(bot, guild: discord.Guild, target: str) -> str:
         elif item == "welcome":
             for key in ("welcome_channel","welcome_message","welcome_image_url"): await bot.db.set_guild_config(gid, key, None)
             await bot.db.execute("DELETE FROM welcome_presentation_v2 WHERE guild_id=?", (gid,))
+            await event_backgrounds.supprimer(bot, gid, "welcome")
         elif item == "goodbye":
             for key in ("goodbye_channel","goodbye_message","goodbye_image_url"): await bot.db.set_guild_config(gid, key, None)
+            await event_backgrounds.supprimer(bot, gid, "goodbye")
         elif item == "roles":
             for key in ("autorole","verify_role","verification_role","member_role","booster_role"): await bot.db.set_guild_config(gid, key, None)
             await bot.db.execute("DELETE FROM level_roles WHERE guild_id=?", (gid,))

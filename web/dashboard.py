@@ -1115,8 +1115,11 @@ async def handle_welcome_get(request: web.Request):
     session, guild, error = await _manageable_guild(request, guild_id)
     if error:
         return error
+    from cogs import language_runtime
+
     welcome = await _welcome_module()
     presentation = await welcome._welcome_presentation(request.app["bot"], guild.id)
+    langue = await language_runtime.get_language(request.app["bot"], guild.id)
     return web.json_response({
         "ok": True,
         "title": presentation["title"],
@@ -1126,7 +1129,7 @@ async def handle_welcome_get(request: web.Request):
         "goodbye_mode": presentation.get("goodbye_mode", "embed"),
         "default_title": welcome.WELCOME_DEFAULT_TITLE,
         "default_text": welcome.WELCOME_DEFAULT_TEXT,
-        "card_text": {str(int(c)): welcome._modele_carte("fr", c, int(getattr(guild, "member_count", 0) or 0)) for c in (True, False)},
+        "card_text": {str(int(c)): welcome._modele_carte(langue, c, int(getattr(guild, "member_count", 0) or 0)) for c in (True, False)},
         "variables": ["{member}", "{username}", "{display_name}", "{server}", "{member_count}"],
     })
 
@@ -1188,6 +1191,7 @@ async def handle_welcome_test(request: web.Request):
 
 async def handle_welcome_card(request: web.Request):
     """L'aperçu : la vraie carte, dessinée par le code qui l'envoie dans Discord."""
+    from cogs import language_runtime
     from utils import event_backgrounds, member_event_cards
 
     kind = request.match_info["kind"]
@@ -1203,12 +1207,13 @@ async def handle_welcome_card(request: web.Request):
     fond = await event_backgrounds.lire(request.app["bot"], guild.id, kind) if preset == event_backgrounds.PERSONNALISE else None
     avatar = await member_event_cards.read_member_avatar(member) if request.query.get("avatar") == "1" else None
     compteur = kind == "welcome" and request.query.get("compteur") == "1"
+    langue = await language_runtime.get_language(request.app["bot"], guild.id)
     fichier = await asyncio.to_thread(
         member_event_cards.build_member_event_card, member, kind=kind, background_bytes=fond,
         background_preset=preset, avatar_bytes=avatar,
-        member_number=int(guild.member_count or 0) if compteur else None,
+        member_number=int(guild.member_count or 0) if compteur else None, language=langue,
     )
-    return web.Response(body=fichier.fp.read(), content_type="image/png", headers={"Cache-Control": "no-store"})
+    return web.Response(body=fichier.fp.read(), content_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 
 
 async def handle_welcome_background(request: web.Request):
@@ -1224,6 +1229,10 @@ async def handle_welcome_background(request: web.Request):
     csrf_error = _require_csrf(request, session)
     if csrf_error:
         return csrf_error
+    rate_key = (request.cookies.get(SESSION_COOKIE), guild.id, "welcome-background")
+    if time.time() - request.app["write_limits"].get(rate_key, 0) < 2:
+        return _json_error("Attendez quelques secondes avant un nouvel envoi.", 429)
+    request.app["write_limits"][rate_key] = time.time()
     try:
         await event_backgrounds.enregistrer(request.app["bot"], guild.id, kind, await request.read())
     except web.HTTPRequestEntityTooLarge:

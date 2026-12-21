@@ -15,7 +15,7 @@ from utils.member_event_cards import _SIZE
 PERSONNALISE = "preset:custom"
 KINDS = ("welcome", "goodbye")
 MAX_OCTETS = 8 * 1024 * 1024
-_MAX_PIXELS = 40_000_000
+_MAX_PIXELS = 25_000_000
 _FORMATS = ("PNG", "JPEG", "WEBP", "GIF")
 
 
@@ -35,6 +35,7 @@ def preparer(data: bytes) -> bytes:
         image = Image.open(io.BytesIO(data), formats=_FORMATS)
         if image.width * image.height > _MAX_PIXELS:
             raise ValueError("L'image est trop grande.")
+        image.draft("RGB", (_SIZE[0] * 2, _SIZE[1] * 2))  # JPEG : décodage réduit, donc moins de mémoire
         image = ImageOps.exif_transpose(image).convert("RGB")
         image = ImageOps.fit(image, _SIZE, method=Image.Resampling.LANCZOS)
     except ValueError:
@@ -57,6 +58,11 @@ async def enregistrer(bot, guild_id: int, kind: str, data: bytes) -> None:
         (guild_id, kind, image, int(time.time())),
     )
     await bot.db.set_guild_config(guild_id, kind + "_image_url", PERSONNALISE)
+
+
+async def supprimer(bot, guild_id: int, kind: str) -> None:
+    await ensure_schema(bot)
+    await bot.db.execute("DELETE FROM event_backgrounds WHERE guild_id=? AND kind=?", (guild_id, kind))
 
 
 async def lire(bot, guild_id: int, kind: str) -> bytes | None:

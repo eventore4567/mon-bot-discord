@@ -397,10 +397,15 @@ async def test_clear_repond_sans_attendre_les_vieux_messages(monkeypatch):
         await asyncio.wait_for(Moderation.clear.callback(cog, ctx, 3), 1)
         assert court.await_args.args[1] == "Suppression de 3 message(s) en cours."
         cog._send_clear_log.assert_not_awaited()
+        # Un second +clear pendant ce temps recompterait et rejournaliserait les mêmes messages.
+        moderation_module._CLEAR_COOLDOWNS.clear()
+        await Moderation.clear.callback(cog, ctx, 3)
+        assert court.await_args.args[1] == "Une suppression est déjà en cours dans ce salon."
         fin.set()
         await asyncio.sleep(0.05)
     assert all(m.delete.await_count == 1 for m in vieux)
     cog._send_clear_log.assert_awaited_once()
+    assert ctx.channel.id not in moderation_module._CLEAR_EN_COURS
 
 
 @pytest.mark.asyncio
