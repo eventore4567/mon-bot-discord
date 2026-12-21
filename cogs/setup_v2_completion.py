@@ -15,7 +15,7 @@ from discord.ext import commands
 
 from utils import checks, embeds, log_service
 from utils import sentrix_panels as panels
-from utils import join_dedup, welcome_autoroles, onboarding_recovery
+from utils import event_backgrounds, join_dedup, welcome_autoroles, onboarding_recovery
 from utils.member_event_cards import build_member_event_card, EVENT_BACKGROUND_PRESETS, read_member_avatar
 from . import bot_tracker
 from . import control_center_v3
@@ -197,6 +197,51 @@ def _format_welcome(value: str, member: discord.Member) -> str:
     return control_center_v3.render_member_template(value, member)
 
 
+def _modele_carte(language: str, compteur: bool, n: int) -> str:
+    """Texte par défaut au-dessus de la carte ; le dashboard montre le même."""
+    compteur = compteur and n > 0
+    if language == "en":
+        return "Welcome {member} to **{server}**!" + (" You are member **#{member_count}** 🎉" if compteur else " 🎉")
+    rang = "1ᵉʳ" if n == 1 else "{member_count}ᵉ"
+    return "Bienvenue {member} sur **{server}** !" + (f" Tu es notre **{rang}** membre 🎉" if compteur else " 🎉")
+
+
+def _texte_bienvenue_carte(template: str, title: str, member: discord.Member, *, compteur: bool, language: str) -> str:
+    """Texte au-dessus de la carte : le vrai @, une seule fois, et le titre s'il a été choisi."""
+    modele = _localized_default_template(template, "welcome_text", language)
+    if modele in {WELCOME_DEFAULT_TEXT, _LEGACY_FR_WELCOME, WELCOME_DEFAULT_TEXT_EN}:
+        modele = _modele_carte(language, compteur, int(member.guild.member_count or 0))
+    texte = _format_welcome(modele, member)
+    avant, mention, apres = texte.partition(member.mention)
+    texte = avant + mention + _without_duplicate_member_mention(apres, member) if mention else f"{member.mention}\n{texte}"
+    if title and title not in {WELCOME_DEFAULT_TITLE, WELCOME_DEFAULT_TITLE_EN, "Welcome sur {server}"}:
+        titre = _without_duplicate_member_mention(_format_welcome(title, member), member)
+        texte = f"**{titre}**\n{texte}"
+    return texte[:2000]
+
+
+async def _carte_evenement(bot, channel, member: discord.Member, conf, presentation: dict, *, kind: str, language: str):
+    """La carte à joindre, ou None : une image impossible ne bloque jamais le message."""
+    try:
+        me = member.guild.me
+        if me is None or not channel.permissions_for(me).attach_files:
+            return None
+        preset = str(_conf_value(conf, kind + "_image_url", "preset:sentrix") or "preset:sentrix")
+        fond = await event_backgrounds.lire(bot, member.guild.id, kind) if preset == event_backgrounds.PERSONNALISE else None
+        if preset not in EVENT_BACKGROUND_PRESETS:
+            preset = "preset:sentrix"
+        avatar = await read_member_avatar(member) if presentation["show_avatar"] else None
+        numero = int(member.guild.member_count or 0) if kind == "welcome" and presentation["show_member_count"] else None
+        # Dans un fil : composer l'image prend plusieurs dixièmes de seconde.
+        return await asyncio.to_thread(
+            build_member_event_card, member, kind=kind, background_bytes=fond, background_preset=preset,
+            avatar_bytes=avatar, member_number=numero, language=language,
+        )
+    except Exception:
+        logger.exception("Carte %s impossible guild=%s user=%s", kind, member.guild.id, member.id)
+        return None
+
+
 def _without_duplicate_member_mention(value: str, member: discord.Member) -> str:
     """Le @ cliquable est déjà envoyé une fois au-dessus du message de bienvenue."""
     text = str(value or "")
@@ -217,7 +262,6 @@ async def _event_destination(
     *,
     field: str,
     label: str,
-    require_embed: bool = False,
 ):
     conf = await bot.db.get_guild_config(guild.id)
     channel_id = _conf_value(conf, field)
@@ -233,30 +277,26 @@ async def _event_destination(
         missing.append("Voir le salon")
     if not perms.send_messages:
         missing.append("Envoyer des messages")
-    if require_embed and not perms.embed_links:
-        missing.append("Intégrer des liens")
     if missing:
         return None, f"Permissions manquantes dans {channel.mention} : **{', '.join(missing)}**."
     return channel, None
 
 
-async def _welcome_destination(bot, guild: discord.Guild, *, require_embed: bool = False):
+async def _welcome_destination(bot, guild: discord.Guild):
     return await _event_destination(
         bot,
         guild,
         field="welcome_channel",
         label="bienvenue",
-        require_embed=require_embed,
     )
 
 
-async def _goodbye_destination(bot, guild: discord.Guild, *, require_embed: bool = False):
+async def _goodbye_destination(bot, guild: discord.Guild):
     return await _event_destination(
         bot,
         guild,
         field="goodbye_channel",
         label="départ",
-        require_embed=require_embed,
     )
 
 
@@ -303,11 +343,7 @@ async def _send_welcome(bot, member: discord.Member, *, test: bool = False) -> t
     language = await language_runtime.get_language(bot, member.guild.id)
     conf = await bot.db.get_guild_config(member.guild.id)
     presentation = await _welcome_presentation(bot, member.guild.id)
-    channel, error = await _welcome_destination(
-        bot,
-        member.guild,
-        require_embed=presentation.get("mode") != "text",
-    )
+    channel, error = await _welcome_destination(bot, member.guild)
     if channel is None:
         return False, error or "Salon de bienvenue indisponible."
     body = _without_duplicate_member_mention(
@@ -344,52 +380,24 @@ async def _send_welcome(bot, member: discord.Member, *, test: bool = False) -> t
         except discord.HTTPException as exc:
             return False, f"Discord a refusé l’envoi : {exc}"
         return True, _welcome_result(channel, test, await _send_welcome_dm(member, presentation, body, language=language))
-    # Le vrai @ (cliquable, ouvre le profil) est le `content` posé au-dessus du
-    # panneau ; dans le titre et le corps, {user} devient le nom. Décision du
-    # 30/09 (f66f1811, « accueils propres ») : deux @ identiques l'un sous
-    # l'autre se lisaient comme un doublon. Ce commentaire disait l'inverse.
-    title = _without_duplicate_member_mention(
-        _format_welcome(
-            _localized_default_template(presentation["title"], "welcome_title", language),
-            member,
-        ),
-        member,
-    )
-    panel = discord.Embed(
-        title=title,
-        description=body,
-        colour=discord.Colour(0x4E5058),
-    )
-    panel.set_footer(text="SentriX")
-    background_preset = str(_conf_value(conf, "welcome_image_url", "preset:sentrix") or "preset:sentrix")
-    if background_preset not in EVENT_BACKGROUND_PRESETS:
-        background_preset = "preset:sentrix"
-    card_file = None
-    try:
-        avatar_bytes = await read_member_avatar(member) if presentation["show_avatar"] else None
-        perms = channel.permissions_for(member.guild.me) if member.guild.me else None
-        if perms is not None and perms.attach_files:
-            card_file = build_member_event_card(
-                member,
-                kind="welcome",
-                background_preset=background_preset,
-                avatar_bytes=avatar_bytes,
-                language=language,
-            )
-            panel.set_image(url="attachment://sentrix_welcome.png")
-    except Exception:
-        logger.exception("Carte de bienvenue automatique impossible guild=%s user=%s", member.guild.id, member.id)
-        card_file = None
+    # 21/12/2026 (Jayden, capture à l'appui) : une ligne de texte avec le vrai @, puis
+    # l'image seule. L'encadré qui les entourait répétait le titre et le nom.
+    carte = await _carte_evenement(bot, channel, member, conf, presentation, kind="welcome", language=language)
     try:
         await channel.send(
-            content=None if test else member.mention,
-            embed=panel,
-            file=card_file,
+            content=_texte_bienvenue_carte(
+                str(_conf_value(conf, "welcome_message", "") or WELCOME_DEFAULT_TEXT), presentation["title"], member,
+                compteur=presentation["show_member_count"], language=language,
+            ),
+            file=carte,
             allowed_mentions=mentions,
         )
     except discord.HTTPException as exc:
         return False, f"Discord a refusé l’envoi : {exc}"
-    return True, _welcome_result(channel, test, await _send_welcome_dm(member, presentation, body, language=language))
+    resultat = _welcome_result(channel, test, await _send_welcome_dm(member, presentation, body, language=language))
+    if carte is None:
+        resultat += " La carte n'a pas pu être jointe : vérifiez la permission « Joindre des fichiers »."
+    return True, resultat
 
 
 async def _send_goodbye(bot, member: discord.Member, *, test: bool = False) -> discord.abc.Messageable | None:
@@ -407,11 +415,7 @@ async def _send_goodbye(bot, member: discord.Member, *, test: bool = False) -> d
     language = await language_runtime.get_language(bot, member.guild.id)
     conf = await bot.db.get_guild_config(member.guild.id)
     presentation = await _welcome_presentation(bot, member.guild.id)
-    channel, _error = await _goodbye_destination(
-        bot,
-        member.guild,
-        require_embed=presentation.get("goodbye_mode") != "text",
-    )
+    channel, _error = await _goodbye_destination(bot, member.guild)
     if channel is None:
         return None
     template = _localized_default_template(
@@ -439,36 +443,10 @@ async def _send_goodbye(bot, member: discord.Member, *, test: bool = False) -> d
         except discord.HTTPException:
             return None
         return channel
-    panel = discord.Embed(
-        title="A member has left" if language == "en" else "Un membre vient de partir",
-        description=goodbye_body,
-        colour=discord.Colour(0x4E5058),
-    )
-    panel.set_footer(text="SentriX")
-    card_file = None
-    try:
-        background_preset = str(_conf_value(conf, "goodbye_image_url", "preset:sentrix") or "preset:sentrix")
-        if background_preset not in EVENT_BACKGROUND_PRESETS:
-            background_preset = "preset:sentrix"
-        avatar_bytes = await read_member_avatar(member) if presentation["show_avatar"] else None
-        perms = channel.permissions_for(member.guild.me) if member.guild.me else None
-        if perms is not None and perms.attach_files:
-            card_file = build_member_event_card(
-                member,
-                kind="goodbye",
-                background_preset=background_preset,
-                avatar_bytes=avatar_bytes,
-                language=language,
-            )
-            panel.set_image(url="attachment://sentrix_goodbye.png")
-    except Exception:
-        logger.exception("Carte de départ automatique impossible guild=%s user=%s", member.guild.id, member.id)
-        card_file = None
     try:
         await channel.send(
-            content=(None if test else member.mention),
-            embed=panel,
-            file=card_file,
+            content=goodbye_body if test else f"{member.mention}\n{goodbye_body}",
+            file=await _carte_evenement(bot, channel, member, conf, presentation, kind="goodbye", language=language),
             allowed_mentions=mentions_depart,
         )
     except discord.HTTPException:

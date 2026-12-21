@@ -299,7 +299,7 @@ async def test_clear_un_message_ou_trop_vieux():
     ctx.channel.delete_messages.assert_not_awaited()
 
     # Deux scénarios indépendants : une seconde exécution immédiate est
-    # normalement refusée par le cooldown métier de 5 secondes.
+    # normalement refusée par le cooldown métier.
     moderation_module._CLEAR_COOLDOWNS.clear()
     vieux = [_message(2, age_jours=20), _message(3)]
     ctx = _clear_ctx(vieux)
@@ -379,3 +379,46 @@ async def test_clear_supprime_les_vieux_messages_en_parallele():
     assert all(m.delete.await_count == 1 for m in vieux)
     assert pic > 1 and duree < 0.05 * len(vieux) / 2
     assert ctx._sentrix_purge_unitaire == len(vieux)
+
+
+@pytest.mark.asyncio
+async def test_clear_repond_sans_attendre_les_vieux_messages(monkeypatch):
+    """21/12/2026 : mesuré à 4,4 s en production sur 7 vieux messages, que Discord
+    oblige à supprimer un par un. La réponse part avant la fin, le journal après."""
+    monkeypatch.setattr(moderation_module, "_CLEAR_ATTENTE_SECONDES", 0.01, raising=False)
+    fin = asyncio.Event()
+    cog = _cog()
+    cog._send_clear_log = AsyncMock()
+    vieux = [_message(i, age_jours=20) for i in range(1, 4)]
+    for message in vieux:
+        message.delete = AsyncMock(side_effect=fin.wait)
+    ctx = _clear_ctx(vieux)
+    with patch.object(panels, "texte_court", AsyncMock()) as court:
+        await asyncio.wait_for(Moderation.clear.callback(cog, ctx, 3), 1)
+        assert court.await_args.args[1] == "Suppression de 3 message(s) en cours."
+        cog._send_clear_log.assert_not_awaited()
+        fin.set()
+        await asyncio.sleep(0.05)
+    assert all(m.delete.await_count == 1 for m in vieux)
+    cog._send_clear_log.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_clear_dit_quand_la_fin_de_la_purge_echoue(monkeypatch):
+    monkeypatch.setattr(moderation_module, "_CLEAR_ATTENTE_SECONDES", 0.01, raising=False)
+
+    async def refus():
+        await asyncio.sleep(0.03)
+        raise discord.Forbidden(SimpleNamespace(status=403, reason="non"), "non")
+
+    cog = _cog()
+    cog._send_clear_log = AsyncMock()
+    vieux = [_message(i, age_jours=20) for i in range(1, 3)]
+    for message in vieux:
+        message.delete = AsyncMock(side_effect=refus)
+    ctx = _clear_ctx(vieux)
+    with patch.object(panels, "texte_court", AsyncMock()) as court:
+        await Moderation.clear.callback(cog, ctx, 2)
+        await asyncio.sleep(0.1)
+    assert court.await_args.args[1] == "Certains messages n'ont pas pu être supprimés."
+    cog._send_clear_log.assert_not_awaited()

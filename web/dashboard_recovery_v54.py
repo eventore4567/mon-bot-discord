@@ -283,7 +283,7 @@ def _build_core_app(dashboard, bot) -> web.Application:
     """Reconstruit uniquement le cœur officiel quand un plugin avancé casse build_app."""
     app = web.Application(
         middlewares=[dashboard.security_headers],
-        client_max_size=64 * 1024,
+        client_max_size=512 * 1024,
     )
     app["bot"] = bot
     app["sessions"] = {}
@@ -306,6 +306,8 @@ def _build_core_app(dashboard, bot) -> web.Application:
     app.router.add_get("/api/guilds/{guild_id}/welcome", dashboard.handle_welcome_get)
     app.router.add_put("/api/guilds/{guild_id}/welcome", dashboard.handle_welcome_put)
     app.router.add_post("/api/guilds/{guild_id}/welcome/test", dashboard.handle_welcome_test)
+    app.router.add_get("/api/guilds/{guild_id}/welcome/card/{kind}", dashboard.handle_welcome_card)
+    app.router.add_post("/api/guilds/{guild_id}/welcome/background/{kind}", dashboard.handle_welcome_background)
     app.router.add_post(
         "/api/guilds/{guild_id}/notifications",
         dashboard.handle_create_social_notification,

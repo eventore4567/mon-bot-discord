@@ -221,7 +221,10 @@ async def _retirer_la_confirmation(ctx, message, delai: float) -> None:
 # Cooldown métier explicite : le runtime SentriX supprime volontairement les
 # decorators cooldown Discord globaux. Celui-ci protège seulement clear contre
 # les doubles purges / 429 et est partagé entre +clear et /clear.
-_CLEAR_COOLDOWN_SECONDS = 5.0
+_CLEAR_COOLDOWN_SECONDS = 2.0
+#: Attente maximale de la suppression avant de répondre. Au-delà (messages de plus
+#: de 14 jours : Discord impose un appel chacun), elle se termine en arrière-plan.
+_CLEAR_ATTENTE_SECONDES = 0.8
 _CLEAR_COOLDOWNS: dict[tuple[int, int], float] = {}
 
 
@@ -1967,7 +1970,11 @@ class Moderation(commands.Cog):
         log_service.mark_purged(int(message.id) for message in candidates)
 
         try:
-            deleted = await self._purge_messages(ctx, candidates)
+            purge = asyncio.create_task(self._purge_messages(ctx, candidates))
+            _TACHES_TYPING.add(purge)
+            purge.add_done_callback(_TACHES_TYPING.discard)
+            finie, _ = await asyncio.wait({purge}, timeout=_CLEAR_ATTENTE_SECONDES)
+            deleted = purge.result() if finie else candidates
         except discord.Forbidden:
             message = (
                 "Permission manquante : `Gérer les messages` "
@@ -1995,6 +2002,8 @@ class Moderation(commands.Cog):
         ]
 
         texte = f"{len(messages)} message(s) supprimé(s)."
+        if not finie:
+            texte = f"Suppression de {len(messages)} message(s) en cours."
         if is_prefix:
             # Réponse courte, sans embed ni bloc visuel. Elle disparaît
             # rapidement (delete_after : programmé côté client, pas d'appel).
@@ -2017,7 +2026,26 @@ class Moderation(commands.Cog):
                 getattr(ctx, "_sentrix_purge_unitaire", "?"),
             )
 
-        asyncio.create_task(self._log_clear_safely(ctx, messages, requested))
+        suite = asyncio.create_task(self._terminer_clear(ctx, purge, messages, requested))
+        _TACHES_TYPING.add(suite)
+        suite.add_done_callback(_TACHES_TYPING.discard)
+
+    async def _terminer_clear(self, ctx: commands.Context, purge: asyncio.Task, messages: list, requested: int) -> None:
+        """Attend la fin de la purge, puis journalise. Un échec tardif est dit au modérateur."""
+        try:
+            await purge
+        except Exception:
+            logger.warning("Purge inachevée guild=%s", getattr(ctx.guild, "id", "?"), exc_info=True)
+            try:
+                texte = "Certains messages n'ont pas pu être supprimés."
+                if ctx.interaction is None:
+                    await panels.texte_court(ctx.channel, texte, supprimer_apres=8)
+                else:
+                    await ctx.interaction.followup.send(texte, ephemeral=True)
+            except discord.HTTPException:
+                logger.debug("Échec de purge non affiché.", exc_info=True)
+            return
+        await self._log_clear_safely(ctx, messages, requested)
 
     @staticmethod
     async def _purge_messages(ctx: commands.Context, candidates: list) -> list:
@@ -2045,8 +2073,9 @@ class Moderation(commands.Cog):
                 await ctx.channel.delete_messages(batch)
             except discord.Forbidden:
                 raise
-            except (discord.HTTPException, discord.ClientException):
+            except (discord.HTTPException, discord.ClientException) as exc:
                 # Repli message par message, mais toujours sur la sélection initiale.
+                logger.info("Suppression groupée refusée (%s) : repli un par un sur %s messages.", exc, len(batch))
                 individuels.extend(batch)
 
         # Suppressions unitaires (plus de 14 jours, repli) en parallèle :

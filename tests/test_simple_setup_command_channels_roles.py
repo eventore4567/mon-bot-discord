@@ -128,18 +128,20 @@ def test_welcome_departure_backgrounds_and_level_card_are_simple():
     assert '"goodbye_image_url"' in dashboard
     assert "fetch_background_image(image_url)" not in welcome
     assert "_without_duplicate_member_mention" in welcome
-    assert "background_preset=background_preset" in welcome
+    # 21/12/2026 : bienvenue et départ passent par la même fonction de carte.
+    assert "background_preset=preset" in welcome
     assert "EVENT_BACKGROUND_PRESETS" in cards
-    assert "Carte sobre façon Discord : avatar rond, gros titre, zéro couleur néon." in cards
+    # 21/12/2026 : carte centrée, demandée par Jayden avec une capture.
+    assert "Carte centrée : avatar cerclé, gros titre, nom, puis une ligne de contexte." in cards
     assert 'kind == "level"' in cards
     # La carte NOMME la personne : son nom est la vedette, pas une variable
     # inutilisée. Elle affichait « Bienvenue / sur le serveur Discord /
     # Le Repaire » sans jamais dire qui arrivait — le nom ne servait qu'à
     # l'initiale de l'avatar. Ce test verrouillait cette version-là.
-    assert 'libelle = "Welcome" if english else "Bienvenue"' in cards
-    assert 'libelle = "Goodbye" if english else "À bientôt"' in cards
-    assert 'libelle = "Level reached" if english else "Niveau atteint"' in cards
-    assert "vedette = name" in cards, "la carte ne nomme pas le membre"
+    assert 'libelle = "WELCOME" if english else "BIENVENUE"' in cards
+    assert 'libelle = "GOODBYE" if english else "AU REVOIR"' in cards
+    assert 'libelle = f"LEVEL {current_level}" if english else f"NIVEAU {current_level}"' in cards
+    assert "(name, 398, 50, 28, _TEXT)" in cards, "la carte ne nomme pas le membre"
     assert 'detail = f"joined {server}" if english else f"vient de rejoindre {server}"' in cards
     assert 'detail = f"left {server}" if english else f"a quitté {server}"' in cards
     assert "_ACCENT" not in cards
@@ -199,13 +201,14 @@ def test_test_events_command_previews_all_three_without_mutating_member_data():
 def test_welcome_and_goodbye_share_the_same_direct_embed_renderer():
     source = (ROOT / "cogs" / "setup_v2_completion.py").read_text()
     cards = (ROOT / "utils" / "member_event_cards.py").read_text()
-    assert 'colour=discord.Colour(0x4E5058)' in source
+    # 21/12/2026 : plus d'encadré gris, le même rendu de carte pour les deux.
+    assert source.count("await _carte_evenement(") == 2
     assert 'kind="welcome"' in source
     assert 'kind="goodbye"' in source
     goodbye = source[source.index("async def _send_goodbye"):source.index("def _replace_welcome_listeners")]
     assert "await channel.send(" in goodbye
     assert "panels.depuis_embed(panel)" not in goodbye
-    assert "_paste_avatar(image, avatar_bytes, name)" in cards
+    assert "_paste_avatar(image, avatar_bytes, name, " in cards
 
 
 
@@ -217,20 +220,22 @@ def test_feature_system_commands_do_not_double_write_through_db_only_facade():
 
 
 
-def test_event_backgrounds_are_limited_to_three_presets_and_pings_are_configurable():
+def test_event_backgrounds_are_presets_or_uploaded_image_and_pings_are_configurable():
     dashboard = (ROOT / "web" / "dashboard.py").read_text()
     frontend = (ROOT / "web" / "dashboard_ui" / "js" / "30_modules.js").read_text()
     setup = (ROOT / "cogs" / "setup_v2_completion.py").read_text()
     legacy_setup = (ROOT / "cogs" / "setup_v2_ui.py").read_text()
 
-    for preset in ("preset:dark", "preset:gray", "preset:light"):
+    for preset in ("preset:sentrix", "preset:dark", "preset:gray", "preset:light", "preset:custom"):
         assert preset in dashboard
         assert preset in frontend
     assert "URL bannière / image" not in setup
     assert "URL image de bienvenue" not in legacy_setup
     assert "URL image de départ" not in legacy_setup
-    assert "Aucune image personnalisée" in frontend
-    assert 'content=(None if test else member.mention)' in setup
+    # 21/12/2026 : Jayden demande un fond personnalisable. L'image est envoyée puis
+    # stockée ; les liens libres restent refusés.
+    assert "Votre image" in frontend
+    assert "_texte_bienvenue_carte(" in setup
     assert 'content = goodbye_body if test else f"{member.mention}\\n{goodbye_body}"' in setup
     # Le ping n'est plus FORCÉ, il est CONFIGURABLE : Jayden a demandé que
     # « tout » soit personnalisable, « ping pas ping etc ». Les deux littéraux

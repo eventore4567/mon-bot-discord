@@ -41,7 +41,7 @@ function bindPreview(root, id, compute) {
   return paint;
 }
 /* Avertissement sous un champ salon quand SentriX ne peut pas y écrire. */
-function channelWarning(channelId, { embed = true } = {}) {
+function channelWarning(channelId, { embed = true, attach = false } = {}) {
   if (!channelId) return '';
   const c = (state.guild?.channels || []).find(x => String(x.id) === String(channelId));
   if (!c) return `<span class="error">Ce salon n’existe plus. Choisissez-en un autre.</span>`;
@@ -49,17 +49,18 @@ function channelWarning(channelId, { embed = true } = {}) {
   if (!p.view) return `<span class="error">SentriX ne voit pas ce salon.</span>`;
   if (!p.send) return `<span class="error">SentriX ne peut pas envoyer de messages dans ce salon.</span>`;
   if (embed && !p.embed) return `<span class="error">SentriX ne peut pas intégrer de liens (embeds) dans ce salon.</span>`;
+  if (attach && p.attach === false) return `<span class="error">SentriX ne peut pas joindre de fichiers dans ce salon : la carte n’apparaîtra pas.</span>`;
   return '';
 }
 function bindChannelWarnings(root = content()) {
   root.querySelectorAll('select[data-channel-check]').forEach(sel => {
     const slot = sel.closest('.field')?.querySelector('[data-channel-warning]'); if (!slot) return;
-    const paint = () => { slot.innerHTML = channelWarning(sel.value, { embed: sel.dataset.channelCheck !== 'text' }); sel.closest('.field').classList.toggle('invalid', Boolean(slot.innerHTML)); };
+    const paint = () => { slot.innerHTML = channelWarning(sel.value, { embed: sel.dataset.channelCheck === 'embed', attach: sel.dataset.channelCheck === 'attach' }); sel.closest('.field').classList.toggle('invalid', Boolean(slot.innerHTML)); };
     sel.addEventListener('change', paint); paint();
   });
 }
 function channelField(label, key, value, opts = {}) {
   const id = opts.id || `f-${key}`;
   const attr = key ? `data-setting="${esc(key)}"` : '';
-  return `<div class="field${opts.full ? ' full' : ''}"><div class="label-row"><label for="${esc(id)}">${esc(label)}</label></div><select id="${esc(id)}" ${attr} data-channel-check="${opts.embed === false ? 'text' : 'embed'}">${channelOptions(value, 'text', opts.placeholder || 'Choisir un salon')}</select><span data-channel-warning></span>${opts.hint ? `<small>${esc(opts.hint)}</small>` : ''}</div>`;
+  return `<div class="field${opts.full ? ' full' : ''}"><div class="label-row"><label for="${esc(id)}">${esc(label)}</label></div><select id="${esc(id)}" ${attr} data-channel-check="${opts.attach ? 'attach' : opts.embed === false ? 'text' : 'embed'}">${channelOptions(value, 'text', opts.placeholder || 'Choisir un salon')}</select><span data-channel-warning></span>${opts.hint ? `<small>${esc(opts.hint)}</small>` : ''}</div>`;
 }

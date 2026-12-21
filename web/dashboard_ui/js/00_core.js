@@ -419,7 +419,7 @@ function md(text) {
     .replace(/__(.+?)__/g, '<u>$1</u>').replace(/`([^`]+)`/g, '<code>$1</code>');
   return renderDiscordCustomEmojis(html);
 }
-function discordMessage({ content: text = '', embed = null } = {}) {
+function discordMessage({ content: text = '', embed = null, image = '' } = {}) {
   let embedHtml = '';
   if (embed && (embed.title || embed.description || embed.image || embed.footer || (embed.fields || []).length)) {
     const fields = (embed.fields || []).filter(f => f && (f.name || f.value)).map(f => `<div class="d-field"><b>${md(f.name)}</b><div>${md(f.value)}</div></div>`).join('');
@@ -427,7 +427,7 @@ function discordMessage({ content: text = '', embed = null } = {}) {
     embedHtml = `<div class="d-embed" style="border-left-color:${esc(embed.color || '#4da3ff')}"><div class="d-embed-main">${embed.author ? `<div class="d-foot">${esc(embed.author)}</div>` : ''}${embed.title ? `<div class="d-title">${md(embed.title)}</div>` : ''}${embed.description ? `<div class="d-desc">${md(embed.description)}</div>` : ''}${fields ? `<div class="d-fields">${fields}</div>` : ''}${embed.image ? `<img class="d-image" src="${esc(embed.image)}" alt="">` : ''}${embed.footer || stamp ? `<div class="d-foot">${esc(embed.footer || '')}${embed.footer && stamp ? ' • ' : ''}${stamp}</div>` : ''}</div>${embed.thumbnail ? `<div class="d-thumb">${embed.thumbnail === 'avatar' ? '<span class="d-avatar-thumb">' + esc((state.user?.username || 'M').slice(0, 1).toUpperCase()) + '</span>' : `<img src="${esc(embed.thumbnail)}" alt="">`}</div>` : ''}</div>`;
   }
   const body = text ? `<div class="d-text">${md(text)}</div>` : (embedHtml ? '' : `<div class="d-empty">Message vide.</div>`);
-  return `<div class="discord-preview"><div class="d-avatar">S</div><div class="d-body"><span class="d-name">SentriX</span><span class="d-tag">APP</span><span class="d-time">Aujourd’hui</span>${body}${embedHtml}</div></div>`;
+  return `<div class="discord-preview"><div class="d-avatar">S</div><div class="d-body"><span class="d-name">SentriX</span><span class="d-tag">APP</span><span class="d-time">Aujourd’hui</span>${body}${embedHtml}${image ? `<img class="d-image" src="${esc(image)}" alt="Aperçu de la carte">` : ''}</div></div>`;
 }
 
 /* ---------- modales ---------- */
