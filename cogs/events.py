@@ -413,7 +413,12 @@ class Events(commands.Cog, name="Events"):
             "SELECT * FROM events WHERE status = 'planifie' AND start_at <= ?", (now(),)
         )
         for row in rows:
-            await self.bot.db.execute("UPDATE events SET status = 'en_cours' WHERE id = ?", (row["id"],))
+            started = await self.bot.db.execute(
+                "UPDATE events SET status = 'en_cours' WHERE id = ? AND status = 'planifie'",
+                (row["id"],),
+            )
+            if started.rowcount != 1:
+                continue
             guild = self.bot.get_guild(row["guild_id"])
             if guild:
                 channel = guild.get_channel(row["channel_id"])
@@ -450,7 +455,7 @@ class Events(commands.Cog, name="Events"):
     @app_commands.describe(nom="Le nom de l'événement")
     async def event_join(self, ctx: commands.Context, *, nom: str):
         event = await self.bot.db.fetchone(
-            "SELECT * FROM events WHERE guild_id = ? AND name = ? AND status != 'termine'", (ctx.guild.id, nom)
+            "SELECT * FROM events WHERE guild_id = ? AND name = ? AND status IN ('planifie', 'en_cours')", (ctx.guild.id, nom)
         )
         if not event:
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error(f"Événement introuvable. `{command_refs.reference(ctx, 'event-list')}` montre les événements et leur nom exact.")))
@@ -473,7 +478,7 @@ class Events(commands.Cog, name="Events"):
     @commands.hybrid_command(name="event-list", description="Lister les événements à venir.")
     async def event_list(self, ctx: commands.Context):
         rows = await self.bot.db.fetchall(
-            "SELECT * FROM events WHERE guild_id = ? AND status != 'termine' ORDER BY start_at ASC", (ctx.guild.id,)
+            "SELECT * FROM events WHERE guild_id = ? AND status IN ('planifie', 'en_cours') ORDER BY start_at ASC", (ctx.guild.id,)
         )
         if not rows:
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.info('Aucun événement à venir.')))
