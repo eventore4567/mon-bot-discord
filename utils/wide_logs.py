@@ -1883,6 +1883,11 @@ def fiche_blocs(
     nom_supprime = re.search(r"\*\*.+\*\*", emplacement or "")
     if nom_supprime and identity_display:
         entete[1] = f"**{identity_label} :** {nom_supprime.group(0)}"
+    # Salon créé : « Salon » n'a que le nom brut, la mention est dans « Emplacement ».
+    mention_salon = re.match(r"(?:\S+ )?(<#\d+>)", emplacement or "")
+    if mention_salon and mention_salon.group(1) not in "\n".join(entete):
+        ligne = f"**{identity_label if identity_display else 'Salon'} :** {mention_salon.group(1)}"
+        entete[1:2] = [ligne]
     vus: set[str] = set()
     titre_bas = titre.casefold()
     for nom, valeur in _field_map(embed):
