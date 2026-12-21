@@ -134,18 +134,35 @@ class Events(commands.Cog, name="Events"):
             bonus_note = f" (votre rôle vous donne **{giveaway['bonus_entries']}x** plus de chances !)"
         await interaction.response.send_message(f"🎉 Vous participez maintenant à ce giveaway !{bonus_note}", ephemeral=True)
 
-    async def end_giveaway(self, giveaway_id: int):
+    async def end_giveaway(self, giveaway_id: int) -> str:
         giveaway = await self.bot.db.fetchone("SELECT * FROM giveaways WHERE id = ?", (giveaway_id,))
         if not giveaway or giveaway["status"] != "actif":
-            return
+            return "inactive"
         guild = self.bot.get_guild(giveaway["guild_id"])
-        if not guild:
-            return
-        channel = guild.get_channel(giveaway["channel_id"])
+        channel = guild.get_channel(giveaway["channel_id"]) if guild else None
+        if channel is None:
+            return "retry"
+        try:
+            original = await channel.fetch_message(giveaway["message_id"])
+        except discord.NotFound as exc:
+            if exc.code != 10008:  # Unknown Message, pas un salon inaccessible.
+                return "retry"
+            cancelled = await self.bot.db.execute(
+                "UPDATE giveaways SET status = 'annule' WHERE id = ? AND status = 'actif'",
+                (giveaway_id,),
+            )
+            return "removed" if cancelled.rowcount == 1 else "inactive"
+        except discord.HTTPException:
+            return "retry"
         entries = await self.bot.db.fetchall("SELECT * FROM giveaway_entries WHERE giveaway_id = ?", (giveaway_id,))
         winners_count = giveaway["winners_count"]
 
-        await self.bot.db.execute("UPDATE giveaways SET status = 'termine' WHERE id = ?", (giveaway_id,))
+        claimed = await self.bot.db.execute(
+            "UPDATE giveaways SET status = 'termine' WHERE id = ? AND status = 'actif'",
+            (giveaway_id,),
+        )
+        if claimed.rowcount != 1:
+            return "inactive"
 
         if not entries:
             if channel:
@@ -161,7 +178,7 @@ class Events(commands.Cog, name="Events"):
                     await panels.envoyer(channel, panels.depuis_embed(e))
                 except discord.HTTPException:
                     pass
-            return
+            return "ended"
 
         # Construit le tirage pondéré : un membre avec le rôle bonus configuré obtient
         # plusieurs "tickets" dans le tirage, donc plus de chances de gagner, mais ne
@@ -195,21 +212,14 @@ class Events(commands.Cog, name="Events"):
             )
             try:
                 await panels.envoyer(channel, panels.depuis_embed(e))
-                original = None
-                try:
-                    original = await channel.fetch_message(giveaway["message_id"])
-                except discord.NotFound:
-                    pass
-                if original:
-                    # On garde le même embed d'origine (titre, champs déjà présents) et on
-                    # ajoute seulement le résultat — jamais de nouvel embed reconstruit de
-                    # zéro ici, pour ne perdre aucune information déjà affichée.
-                    ended_embed = original.embeds[0] if original.embeds else design_system.create_embed(title=f"{style['emoji']} Giveaway terminé", colour=style["colour"])
-                    ended_embed.description = f"**Gagnant(s) :** {mentions}\n\n*Ce giveaway est terminé.*"
-                    ended_embed.color = discord.Color.dark_grey()
-                    await original.edit(embed=ended_embed, view=None)
+                # Conserve le panneau d'origine et retire le bouton de participation.
+                ended_embed = original.embeds[0] if original.embeds else design_system.create_embed(title=f"{style['emoji']} Giveaway terminé", colour=style["colour"])
+                ended_embed.description = f"**Gagnant(s) :** {mentions}\n\n*Ce giveaway est terminé.*"
+                ended_embed.color = discord.Color.dark_grey()
+                await original.edit(embed=ended_embed, view=None)
             except discord.HTTPException:
                 pass
+        return "ended"
 
     @tasks.loop(seconds=20)
     async def check_giveaways(self):
@@ -324,7 +334,14 @@ class Events(commands.Cog, name="Events"):
         giveaway = await self.bot.db.fetchone("SELECT * FROM giveaways WHERE message_id = ?", (mid,))
         if not giveaway:
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error('Giveaway introuvable.')))
-        await self.end_giveaway(giveaway["id"])
+        result = await self.end_giveaway(giveaway["id"])
+        if result != "ended":
+            detail = {
+                "removed": "Le panneau a été supprimé. Le giveaway a été annulé sans tirage.",
+                "retry": "Le panneau ne peut pas être vérifié pour le moment. Aucun tirage n’a été fait.",
+                "inactive": "Ce giveaway n’est plus actif.",
+            }[result]
+            return await panels.envoyer(ctx, panels.depuis_embed(embeds.error(detail)))
         await panels.envoyer(ctx, panels.depuis_embed(embeds.success('Le giveaway a été terminé.')))
 
     @commands.hybrid_command(name="giveaway-reroll", description="Retirer un nouveau gagnant pour un giveaway terminé.")
