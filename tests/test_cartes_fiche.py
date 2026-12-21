@@ -267,3 +267,12 @@ def test_seul_le_sujet_ecrit_par_sentrix_est_ignore():
     assert cartes(5) == 1  # un modérateur imite le sujet
     assert cartes(None) == 1  # journal d'audit illisible
     assert cartes(BOT, "autre sujet") == 1  # SentriX a écrit autre chose juste avant
+
+
+def test_salon_cree_sans_id_d_identite_garde_sa_mention():
+    """Revue Codex PR 791 : « Salon » n'a que le nom brut, la mention est dans « Emplacement »."""
+    e = embeds.canonical_log_embed("Salon créé", fields=[
+        ("Salon", "`vocal`", True), ("Type", "voice", True),
+        ("Emplacement", f"vocal <#{SALON}> dans <#{CATEGORIE}>", False), ("Responsable", f"<@{MEMBRE}>", True)])
+    texte = _texte(wide_logs.WideLogView(e, "", log_type="channel_create"))
+    assert texte.count(f"<#{SALON}>") == 1 and f"**Catégorie :** <#{CATEGORIE}>" in texte
