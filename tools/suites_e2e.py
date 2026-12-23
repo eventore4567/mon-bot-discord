@@ -109,6 +109,11 @@ async def main() -> int:
           "« Débannir » lève réellement le bannissement")
 
     # 3 quater — Pareil avec les commandes slash.
+    since = len(h.CALLS)
+    await asyncio.wait_for(h.run_slash(bot, guild, f"mute member={h.SECOND_ID} duration=10m"), 15)
+    await h.settle(idle=0.6, maximum=4)
+    check(any(timeouts(since, h.SECOND_ID)) and not any("untimeout" in i for i in ids_anywhere(since)),
+          "/mute : exclusion appliquée, sans bouton d'annulation", str(ids_anywhere(since)))
     for spec, cible in ((f"ban member={h.SECOND_ID}", h.SECOND_ID),
                         (f"moderation tempban member={h.TARGET_ID} duration=10m", h.TARGET_ID)):
         since = len(h.CALLS)

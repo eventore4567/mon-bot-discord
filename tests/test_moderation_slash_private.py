@@ -42,7 +42,7 @@ def test_une_consultation_staff_est_differee_en_prive_des_le_depart():
 
 
 def test_le_minuteur_lent_lit_la_commande_source_du_catalogue():
-    # « /timeout » publie la commande source « mute » (utils/slash_catalog.py).
+    # « /timeout » publiait la commande source « mute » ; un ancien menu peut encore l'envoyer.
     callback = SimpleNamespace(_sentrix_original_command="mute")
     interaction = SimpleNamespace(command=SimpleNamespace(name="timeout", callback=callback))
     assert slash_privacy.interaction_privee(interaction)

@@ -114,9 +114,11 @@ def test_chaque_groupe_a_une_description_anglaise():
 
 
 def test_la_moderation_quotidienne_reste_a_la_racine():
-    """Brief SentriX, point 45 : /ban /kick /timeout /warn /unban /clear."""
+    """Brief SentriX, point 45 : /ban /kick /mute /warn /unban /clear.
+
+    23/12/2026 (Jayden) : /timeout, exigé ici, s'appelle désormais /mute (et /unmute)."""
     racines = {e.path for e in sc.CATALOG if " " not in e.path}
-    assert {"ban", "kick", "timeout", "warn", "unban", "clear"} <= racines
+    assert {"ban", "kick", "mute", "unmute", "warn", "unban", "clear"} <= racines
 
 
 def test_les_outils_du_proprietaire_ne_sont_pas_publies():
