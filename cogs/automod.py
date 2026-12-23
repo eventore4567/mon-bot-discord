@@ -52,7 +52,7 @@ import config
 from database.db import PRIMARY_CREATOR_ID
 from utils import audit_entries
 from utils import config_journal
-from utils import embeds, checks, helpers, log_service, text_normalization, ai_service
+from utils import embeds, checks, helpers, log_service, text_normalization, ai_service, veille_ia
 from utils import lookalike_domains
 from utils.sliding_window import FenetreGlissante
 from utils.purge_queue import SuppressionsGroupees
@@ -5059,6 +5059,11 @@ class AutoMod(commands.Cog, name="Automod"):
             emoji_count = len(re.findall(r"<a?:\w+:\d+>|[\U0001F300-\U0001FAFF]", message.content))
             if emoji_count > 10:
                 return await self._delete_and_warn(message, "Spam d'émojis détecté.", "antiemoji")
+
+        # Mêmes exemptions que l'anti-insultes (staff, immunités, salons ignorés), sans
+        # dépendre de son interrupteur : la veille prévient le staff, elle ne sanctionne pas.
+        if await self.security_filter_applies_to(message, "antiinsult"):
+            veille_ia.observer(self.bot, message)
 
         return await self._filtre_anti_spam(message, conf, link_content)
 
