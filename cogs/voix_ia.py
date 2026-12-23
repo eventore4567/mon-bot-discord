@@ -110,6 +110,7 @@ class Session:
         self.plafond_dit = False
         self.tache: asyncio.Task | None = None
         self.parole = asyncio.Lock()
+        self.reponse: asyncio.Task | None = None  # la phrase, déjà jugée, à laquelle SentriX répond
 
 
 class _SalonOral:
@@ -276,8 +277,8 @@ class VoixIA(commands.Cog, name="VoixIA"):
         return True
 
     async def quitter(self, guild_id: int, *, coupee: bool = False) -> None:
-        """``coupee`` : la voix vient d'être désactivée, plus rien ne doit aboutir. Sinon une
-        insulte déjà dite reste jugée : quitter le salon ne doit pas l'effacer."""
+        """``coupee`` : la voix vient d'être désactivée, plus rien ne doit aboutir. Sinon seule
+        la réponse parlée s'arrête : une insulte déjà dite reste jugée, partir ne l'efface pas."""
         session = self.sessions.pop(guild_id, None)
         if session is None:
             return
@@ -285,7 +286,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
             session.tache.cancel()
         session.vc._connection.remove_socket_listener(session.vc.ecoute.recevoir)
         session.fermee = True
-        travaux = list(session.travaux) if coupee else []
+        travaux = list(session.travaux) if coupee else [session.reponse] if session.reponse else []
         for travail in travaux:
             travail.cancel()
         await asyncio.gather(*travaux, return_exceptions=True)
@@ -418,6 +419,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
         if session.fermee or session.parole.locked() or session.vc.is_playing() or session.vc.is_paused():
             return
         async with session.parole:
+            session.reponse = asyncio.current_task()
             reglages_ia = await ai_service.get_settings(self.bot, guild.id)
             if (
                 ai_service.moderate_input(texte) is not None
@@ -487,8 +489,13 @@ class VoixIA(commands.Cog, name="VoixIA"):
         finally:
             source.finir()
             # Rendre la main quand SentriX a fini de parler, pas quand le son est reçu.
-            while commence and vc.is_playing() and vc.source is source:
-                await asyncio.sleep(0.1)
+            try:
+                while commence and vc.is_playing() and vc.source is source:
+                    await asyncio.sleep(0.1)
+            except asyncio.CancelledError:
+                if vc.source is source:
+                    vc.stop()
+                raise
         return dit
 
     async def rendre_la_musique(self, guild) -> None:

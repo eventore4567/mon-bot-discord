@@ -253,6 +253,36 @@ def test_n_ecoute_pas_un_salon_de_musique_qui_n_est_pas_choisi_sauf_demande(scen
     scene.salon.send.assert_awaited_once()
 
 
+def test_la_reponse_ne_suit_pas_la_musique_dans_un_autre_salon(scene, musique_en_place):
+    autre = SimpleNamespace(id=12, guild=scene.guild, members=[scene.membre], send=AsyncMock())
+    musique_en_place.is_playing.return_value = musique_en_place.is_paused.return_value = False
+    fini = []
+
+    async def scenario():
+        parle, jamais = asyncio.Event(), asyncio.Event()
+
+        async def parler(*_a):
+            parle.set()
+            await jamais.wait()
+            fini.append("réponse dite dans l'autre salon")
+        scene.cog.parler = parler
+        scene.cog.transcrire = AsyncMock(return_value="SentriX raconte")
+        await voix_ia.regler(scene.bot, 2, True, 9)
+        musique_en_place.ecoute.phrases = MagicMock(side_effect=[[(777, b"wav", 1.0)]] + [[]] * 99)
+        await scene.cog.ajuster(scene.guild)
+        await asyncio.wait_for(parle.wait(), 5)
+        [travail] = scene.cog.sessions[2].travaux
+        musique_en_place.channel = autre
+        await scene.cog.ajuster(scene.guild)
+        interrompue = travail.cancelled()
+        jamais.set()
+        await asyncio.gather(travail, return_exceptions=True)
+        assert interrompue
+    asyncio.run(scenario())
+    assert not fini and not scene.cog.sessions
+    musique_en_place.disconnect.assert_not_called()
+
+
 def test_toute_connexion_vocale_note_qui_parle_sans_pouvoir_casser_la_musique():
     client = SimpleNamespace(loop=asyncio.new_event_loop())
     vc = discord.VoiceClient(SimpleNamespace(loop=client.loop, _connection=MagicMock()), MagicMock())
@@ -470,7 +500,7 @@ def test_les_vraies_regles_d_automod_acceptent_une_phrase_dite(scene, monkeypatc
 
 # ------------------------------------------------------------------ OpenAI
 
-def test_parler_joue_le_son_recu(scene, monkeypatch):
+def _fausse_voix(monkeypatch):
     evenements = [
         {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x05\0" * 2400).decode()},
         {"type": "response.output_audio_transcript.done", "transcript": "Bien et toi ?"},
@@ -493,10 +523,30 @@ def test_parler_joue_le_son_recu(scene, monkeypatch):
             for evenement in evenements:
                 yield SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data=json.dumps(evenement))
     monkeypatch.setattr(aiohttp.ClientSession, "ws_connect", lambda *_a, **_k: Socket())
+    return Socket
+
+
+def test_parler_joue_le_son_recu(scene, monkeypatch):
+    Socket = _fausse_voix(monkeypatch)
     dit = asyncio.run(voix_ia.VoixIA.parler(scene.cog, scene.vc, "consigne", "salut"))
     assert dit == "Bien et toi ?"
     assert [e["type"] for e in Socket.envois] == ["session.update", "conversation.item.create", "response.create"]
     assert any(scene.vc.play.call_args.args[0].read())
+
+
+def test_une_reponse_deja_recue_se_tait_quand_on_l_interrompt(scene, monkeypatch):
+    _fausse_voix(monkeypatch)
+    scene.vc.play.side_effect = lambda source: setattr(scene.vc, "source", source)
+    scene.vc.is_playing.return_value = True
+
+    async def scenario():
+        parole = asyncio.create_task(voix_ia.VoixIA.parler(scene.cog, scene.vc, "consigne", "salut"))
+        await asyncio.sleep(0.05)
+        assert not parole.done()  # tout est reçu, SentriX finit de parler
+        parole.cancel()
+        await asyncio.gather(parole, return_exceptions=True)
+    asyncio.run(scenario())
+    scene.vc.stop.assert_called_once()
 
 
 def test_transcription_envoie_langues_et_nom(scene, monkeypatch):
