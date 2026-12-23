@@ -24,6 +24,8 @@ from typing import Any
 
 from discord.ext import commands
 
+from utils.voix_reception import ClientVocal
+
 logger = logging.getLogger("bot.music-persistence")
 
 _RETRY_SECONDS = 30
@@ -370,6 +372,10 @@ class PersistentVoiceState:
         if channel is not None:
             self._disconnected_since.pop(int(guild.id), None)
             queue = self.cog.get_queue(guild.id)
+            # La voix de l'IA gère elle-même sa présence : l'épingler la ferait revenir
+            # sans fin comme si c'était la musique.
+            if isinstance(getattr(guild, "voice_client", None), ClientVocal) and not queue.keep_connected:
+                return
             queue.voice_client = getattr(guild, "voice_client", None) or queue.voice_client
             text_channel = getattr(queue, "text_channel", None)
             await self.remember(

@@ -615,7 +615,8 @@ def suites_view(command_name: str, target_id: int, ref: str, *, english: bool = 
     # 04/11/2026 : plus de bouton « Historique » sous les sanctions (demande
     # répétée) ; seuls les gestes d'action restent. Les anciens boutons déjà
     # publiés fonctionnent toujours via suite_command.
-    actions = tuple(a for a in actions if a[0] != "history")
+    # 23/12/2026 (Jayden) : plus de « Lever l'exclusion » ni de « Débannir » non plus.
+    actions = tuple(a for a in actions if a[0] not in {"history", "untimeout", "unban"})
     if not actions:
         return None
     labels = SUITE_LABELS["en" if english else "fr"]

@@ -23,6 +23,7 @@ _CONFIG_PERSISTENCE_MARKERS = (
     "log_config",
     "welcome_presentation_v2",
     "event_backgrounds",
+    "voix_ia",
     "welcome_autoroles",
     "ticket_panels_v2",
     "ticket_types_v2",

@@ -2015,11 +2015,63 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
             limite_select.callback = choisir_limite
             container.add_item(discord.ui.ActionRow(limite_select))
+        await self._ajouter_voix_ia(container, english)
         # L'interrupteur juste au-dessus du bas de page, comme Musique.
         container.add_item(discord.ui.Separator())
         container.add_item(discord.ui.ActionRow(toggle))
         self._add_navigation(container)
         self.add_item(container)
+
+    async def _ajouter_voix_ia(self, container, english: bool) -> None:
+        """SentriX en vocal : un interrupteur, puis le salon où il vient tout seul."""
+        from . import voix_ia
+
+        active, salon_id = await voix_ia.reglages(self.bot, self.guild.id)
+        bouton = discord.ui.Button(
+            label=("Disable" if active else "Enable") if english else ("Désactiver" if active else "Activer"),
+            style=discord.ButtonStyle.secondary if active else discord.ButtonStyle.success,
+        )
+
+        async def enregistrer(interaction, nouvelle: bool, salon) -> None:
+            await voix_ia.regler(self.bot, self.guild.id, nouvelle, salon)
+            try:
+                await self.backend.audit(interaction.user.id, "ai:voice", f"{int(nouvelle)}:{salon or ''}")
+            except Exception:
+                logger.debug("Audit voix IA indisponible", exc_info=True)
+            await self.refresh(interaction)
+            cog = self.bot.get_cog("VoixIA")
+            if cog is not None:
+                await cog.ajuster(self.guild)
+
+        async def basculer(interaction: discord.Interaction):
+            await enregistrer(interaction, not active, salon_id)
+
+        bouton.callback = basculer
+        container.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(
+                "**🎙️ Voice**\n-# SentriX joins, answers when a sentence starts with “SentriX”, and applies the insult "
+                "filter if it is on. Members are told that their speech is transcribed by an AI."
+                if english else
+                "**🎙️ Voix**\n-# SentriX vient en vocal, répond quand une phrase commence par « SentriX » et applique "
+                "l'anti-insultes s'il est activé. Les membres sont prévenus qu'une IA transcrit leurs paroles."
+            ),
+            accessory=bouton,
+        ))
+        if active:
+            salon = discord.ui.ChannelSelect(
+                placeholder="Voice channel to join (empty = on request)" if english
+                else "Salon vocal à rejoindre (vide = sur demande)",
+                min_values=0, max_values=1, channel_types=[discord.ChannelType.voice],
+                default_values=[discord.SelectDefaultValue(
+                    id=int(salon_id), type=discord.SelectDefaultValueType.channel,
+                )] if salon_id else [],
+            )
+
+            async def choisir(interaction: discord.Interaction):
+                await enregistrer(interaction, True, salon.values[0].id if salon.values else None)
+
+            salon.callback = choisir
+            container.add_item(discord.ui.ActionRow(salon))
 
     async def _build_suggestions(self) -> None:
         from cogs import suggestions

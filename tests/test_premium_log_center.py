@@ -147,7 +147,7 @@ def test_ten_real_files_take_priority_over_decorative_strip():
 
 
 
-def test_premium_log_has_persistent_history_and_unban_buttons_without_reference():
+def test_premium_log_n_a_plus_de_bouton_ni_de_reference():
     view = WideLogView(
         _embed(), "sentrix_premium_error.webp",
         identity_name="moussa", identity_id=USER_ID,
@@ -155,9 +155,8 @@ def test_premium_log_has_persistent_history_and_unban_buttons_without_reference(
     )
     items = list(_walk(view))
     actions = [i for i in items if isinstance(i, PremiumLogAction)]
-    # 04/11/2026 (« enlève l'historique des logs ») : seul « Lever le ban » reste.
-    assert {a.action for a in actions} == {"unban"}
-    assert all(str(GUILD_ID) in a.item.custom_id for a in actions)
+    # 04/11/2026 : l'historique part. 23/12/2026 (Jayden) : « Débannir », exigé ici, part aussi.
+    assert actions == []
     text = "\n".join(
         str(getattr(i, "content", "")) for i in items
     )

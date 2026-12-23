@@ -2263,10 +2263,7 @@ class WideLogView(discord.ui.LayoutView):
             for row in rows:
                 container.add_item(row)
         # 04/11/2026 (« enlève l'historique des logs ») : plus de bouton
-        # « Historique » sous chaque log. Seule action gardée : lever un ban.
-        if guild_id and identity_id and event_type == "member_ban":
-            from cogs.log_history_center import PremiumLogAction
-            container.add_item(discord.ui.ActionRow(PremiumLogAction("unban", guild_id, identity_id)))
+        # « Historique » sous chaque log, ni de « Débannir » depuis le 23/12/2026.
         self.add_item(container)
 
 

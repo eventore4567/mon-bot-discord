@@ -1,0 +1,515 @@
+"""23/12/2026 : SentriX écoute, répond et modère en vocal. Coupé par défaut."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import json
+import os
+import struct
+import wave
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
+
+import aiohttp  # noqa: E402
+import discord  # noqa: E402
+import nacl.secret  # noqa: E402
+import pytest  # noqa: E402
+
+from cogs import language_runtime, voix_ia  # noqa: E402
+from utils import ai_service, voix_reception as vr  # noqa: E402
+
+CLE = bytes(range(32))
+
+
+def paquet(charge: bytes, *, ssrc=42, numero=7, premier=0x80, extra=b"", corps=b"", type_=120, cle=CLE):
+    entete = struct.pack(">BBHII", premier, type_, numero, 960, ssrc) + extra
+    nonce = b"\x01\0\0\0"
+    chiffre = nacl.secret.Aead(cle).encrypt(corps + charge, entete, nonce + bytes(20)).ciphertext
+    return entete + chiffre + nonce
+
+
+# ------------------------------------------------------------------ écoute
+
+def test_dechiffre_un_paquet_simple_et_un_paquet_avec_extension():
+    assert vr.dechiffrer(paquet(b"opus"), CLE) == (42, 7, b"opus")
+    extension = paquet(b"opus", premier=0x90, extra=b"\xbe\xde" + struct.pack(">H", 2), corps=b"12345678")
+    assert vr.dechiffrer(extension, CLE) == (42, 7, b"opus")
+
+
+def test_ignore_le_controle_une_mauvaise_cle_et_un_paquet_altere():
+    assert vr.dechiffrer(paquet(b"opus", type_=73), CLE) is None
+    assert vr.dechiffrer(paquet(b"opus", cle=bytes(32)), CLE) is None
+    abime = bytearray(paquet(b"opus"))
+    abime[3] ^= 1  # l'en-tête est authentifié
+    assert vr.dechiffrer(bytes(abime), CLE) is None
+    assert vr.dechiffrer(b"court", CLE) is None
+
+
+@pytest.fixture
+def ecoute(monkeypatch):
+    class Decodeur:
+        def decode(self, trame, *, fec):
+            return b"\x01\x02" * 1920  # 20 ms, 48 kHz, stéréo
+    monkeypatch.setattr(vr, "_Flux", lambda: SimpleNamespace(
+        decodeur=Decodeur(), pcm=bytearray(), numero=None, dernier=0.0))
+    dave = SimpleNamespace(ready=True, decrypt=MagicMock(side_effect=lambda _m, _t, trame: trame))
+    vc = SimpleNamespace(mode=vr.MODE, secret_key=list(CLE), _connection=SimpleNamespace(
+        dave_protocol_version=1, dave_session=dave))
+    oreille = vr.Ecoute(vc)
+    asyncio.run(oreille.evenement(None, {"op": 5, "d": {"user_id": "777", "ssrc": 42, "speaking": 1}}))
+    return SimpleNamespace(oreille=oreille, dave=dave)
+
+
+def test_une_phrase_sort_quand_la_personne_se_tait(ecoute, monkeypatch):
+    heure = [100.0]
+    monkeypatch.setattr(vr.time, "monotonic", lambda: heure[0])
+    for numero in range(50):
+        ecoute.oreille.recevoir(paquet(b"voix\xfa\xfa", numero=numero))
+    assert ecoute.oreille.phrases() == []  # elle parle encore
+    heure[0] += vr.SILENCE_FIN + 0.1
+    [(membre, wav, duree)] = ecoute.oreille.phrases()
+    assert (membre, duree) == (777, 1.0)
+    assert ecoute.dave.decrypt.call_args.args[0] == 777
+    with wave.open(io.BytesIO(wav)) as fichier:
+        assert (fichier.getframerate(), fichier.getnchannels()) == (16000, 1)
+        assert abs(fichier.getnframes() - 16000) < 10
+    assert ecoute.oreille.phrases() == []  # rien n'est gardé
+
+
+def test_inconnu_paquet_en_double_et_depart(ecoute):
+    ecoute.oreille.recevoir(paquet(b"voix", ssrc=99))
+    assert not ecoute.oreille._flux
+    for _ in range(2):
+        ecoute.oreille.recevoir(paquet(b"voix", numero=65535))
+    ecoute.oreille.recevoir(paquet(b"voix", numero=0))  # le compteur repart à zéro
+    ecoute.oreille.recevoir(paquet(b"voix", numero=65535))  # en retard : ignoré
+    assert len(ecoute.oreille._flux[42].pcm) == 3 * 3840
+    asyncio.run(ecoute.oreille.evenement(None, {"op": 13, "d": {"user_id": "777"}}))
+    assert not ecoute.oreille._flux and not ecoute.oreille.utilisateurs
+
+
+def test_la_voix_est_jouee_pendant_qu_elle_arrive():
+    source = vr.SourceFlux()
+    assert source.read() == b"\0" * 3840  # la suite arrive
+    source.ajouter(b"\x05\0" * 2400)      # 100 ms à 24 kHz
+    trames = [source.read() for _ in range(3)]
+    assert all(len(t) == 3840 for t in trames) and any(trames[1])
+    source.finir()
+    while source.read():
+        pass
+    assert source.read() == b""
+
+
+# ------------------------------------------------------------------ le cog
+
+@pytest.fixture
+def scene(monkeypatch):
+    lignes = {}
+
+    async def execute(sql, params=()):
+        if sql.startswith("INSERT INTO voix_ia"):
+            lignes[params[0]] = {"enabled": params[1], "channel_id": params[2]}
+    db = SimpleNamespace(
+        execute=execute, fetchone=AsyncMock(side_effect=lambda _s, p: lignes.get(p[0])),
+        fetchall=AsyncMock(return_value=[]))
+    automod = SimpleNamespace(
+        get_automod_cached=AsyncMock(return_value={"antiinsult": 1}),
+        moderation_dataset=SimpleNamespace(match=lambda t: SimpleNamespace(confidence=0.95) if "fdp" in t else None),
+        security_filter_applies_to=AsyncMock(return_value=True), _admin_exempte=AsyncMock(return_value=False),
+        _proprietaire_protege=AsyncMock(return_value=False), _insulte_selon_contexte=AsyncMock(return_value=True),
+        _maybe_escalate=AsyncMock(return_value=("mute", 2)), log_action=AsyncMock())
+    musique = SimpleNamespace(queues={}, _advance=AsyncMock())
+    cogs = {"Automod": automod, "Music": musique}
+    bot = SimpleNamespace(db=db, user=SimpleNamespace(id=1), get_cog=cogs.get)
+    monkeypatch.setattr(ai_service, "get_client", lambda: object())
+    monkeypatch.setattr(ai_service, "get_settings", AsyncMock(return_value={"enabled": True}))
+    monkeypatch.setattr(ai_service, "limite_atteinte", AsyncMock(return_value=None))
+    monkeypatch.setattr(ai_service, "record_usage", AsyncMock())
+    monkeypatch.setattr(language_runtime, "get_language", AsyncMock(return_value="fr"))
+    monkeypatch.setattr(voix_ia, "assurer_opus", lambda: True)
+
+    guild = SimpleNamespace(id=2, me=object(), voice_client=None)
+    membre = SimpleNamespace(id=777, bot=False, mention="<@777>", display_name="kam", guild=guild)
+    guild.get_member = lambda _i: membre
+    vc = MagicMock(spec=vr.ClientVocal)
+    vc.ecoute, vc._connection, vc.guild = MagicMock(phrases=lambda: []), MagicMock(), guild
+    vc.is_playing.return_value = vc.is_paused.return_value = False
+    vc.is_connected.return_value = True
+
+    async def partir(**_k):
+        guild.voice_client = None
+    vc.disconnect = AsyncMock(side_effect=partir)
+    droits = SimpleNamespace(view_channel=True, connect=True, speak=True)
+    salon = SimpleNamespace(id=9, guild=guild, members=[membre], mention="<#9>",
+                            permissions_for=lambda _m: droits, send=AsyncMock())
+
+    async def connecter(**_k):
+        guild.voice_client = vc
+        return vc
+    salon.connect = AsyncMock(side_effect=connecter)
+    vc.channel = salon
+    guild.get_channel = lambda _i: salon
+    cog = voix_ia.VoixIA(bot)
+    cog.parler = AsyncMock(return_value="Salut !")
+    return SimpleNamespace(cog=cog, bot=bot, guild=guild, salon=salon, vc=vc, membre=membre,
+                           automod=automod, musique=musique)
+
+
+def jouer(scene, *etapes, active=True):
+    async def scenario():
+        if active:
+            await voix_ia.regler(scene.bot, 2, True, 9)
+        for etape in etapes:
+            await etape()
+            await asyncio.sleep(0)
+        for session in scene.cog.sessions.values():
+            session.tache.cancel()
+    asyncio.run(scenario())
+
+
+def test_coupee_par_defaut(scene):
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), active=False)
+    scene.salon.connect.assert_not_awaited()
+
+
+def test_previent_les_membres_avant_d_ecouter(scene):
+    ordre = []
+    scene.salon.send.side_effect = lambda *a, **_k: ordre.append(a[0]) or AsyncMock()
+    scene.vc._connection.add_socket_listener.side_effect = lambda _c: ordre.append("écoute")
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild))
+    assert "transcrites par une IA" in ordre[0] and ordre[1] == "écoute"
+    scene.cog.parler.assert_not_awaited()  # il ne parle que si on l'appelle
+
+
+def test_n_ecoute_pas_si_l_avis_est_refuse(scene):
+    scene.salon.send.side_effect = discord.HTTPException(MagicMock(status=403), "non")
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild))
+    scene.vc._connection.add_socket_listener.assert_not_called()
+    assert not scene.cog.sessions and scene.guild.voice_client is None
+
+
+def test_part_quand_le_salon_est_vide_et_ne_revient_pas_si_on_le_sort(scene):
+    async def vider():
+        scene.salon.members = []
+        await scene.cog.ajuster(scene.guild)
+        assert scene.guild.voice_client is None
+        scene.salon.members = [scene.membre]
+        await scene.cog.ajuster(scene.guild)
+
+    async def expulser():
+        scene.guild.voice_client = None
+        await scene.cog.ajuster(scene.guild)
+        await scene.cog.ajuster(scene.guild)
+        assert scene.salon.connect.await_count == 2
+
+    async def rappeler():
+        assert await scene.cog.venir(scene.salon)
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), vider, expulser, rappeler)
+    assert scene.salon.connect.await_count == 3
+
+
+def test_laisse_la_place_a_la_musique(scene):
+    scene.guild.voice_client = MagicMock(spec=discord.VoiceClient)
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild))
+    scene.salon.connect.assert_not_awaited()
+
+
+def test_desactiver_coupe_l_ecoute_sans_couper_la_musique(scene):
+    async def desactiver():
+        scene.musique.queues[2] = SimpleNamespace(tracks=[], current="titre", keep_connected=True, voice_client=scene.vc)
+        await voix_ia.regler(scene.bot, 2, False, 9)
+        await scene.cog.ajuster(scene.guild)
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), desactiver)
+    scene.vc._connection.remove_socket_listener.assert_called_once_with(scene.vc.ecoute.recevoir)
+    scene.vc.disconnect.assert_not_awaited()
+    assert not scene.cog.sessions
+
+
+def _dire(scene, texte):
+    async def etape():
+        session = scene.cog.sessions.get(2) or voix_ia.Session(scene.vc)
+        session.tache = session.tache or asyncio.create_task(asyncio.sleep(0))
+        scene.cog.sessions[2] = session
+        scene.cog.transcrire = AsyncMock(return_value=texte)
+        await scene.cog._traiter(session, scene.membre, b"wav", 2.0)
+    return etape
+
+
+@pytest.mark.parametrize("texte", ["SentriX, quelle heure est-il ?", "hé sentrix t'es là", "Dis donc, Centrix !"])
+def test_repond_quand_la_phrase_commence_par_son_nom(scene, texte):
+    jouer(scene, _dire(scene, "on joue à quoi ce soir"), _dire(scene, texte))
+    scene.cog.parler.assert_awaited_once()
+    assert "kam : on joue à quoi ce soir" in scene.cog.parler.await_args.args[2]
+
+
+def test_se_tait_si_on_parle_de_lui_ou_apres_une_reponse(scene):
+    jouer(scene, _dire(scene, "je crois que le bot SentriX est bugué"), _dire(scene, "SentriX ?"),
+          _dire(scene, "et toi alors ?"))
+    scene.cog.parler.assert_awaited_once()
+
+
+def test_la_musique_demandee_pendant_la_reponse_demarre_apres(scene):
+    file = SimpleNamespace(tracks=[1], current=None, keep_connected=False, voice_client=None)
+    scene.musique.queues[2] = file
+    jouer(scene, _dire(scene, "SentriX raconte"))
+    scene.musique._advance.assert_awaited_once_with(file)
+
+
+def test_plafond_atteint_n_envoie_plus_rien_et_le_dit_une_fois(scene, monkeypatch):
+    monkeypatch.setattr(voix_ia, "MINUTES_PAR_JOUR", 0)
+    jouer(scene, _dire(scene, "SentriX ?"), _dire(scene, "SentriX ?"))
+    scene.cog.transcrire.assert_not_awaited()
+    scene.salon.send.assert_awaited_once()
+
+
+def test_la_musique_demarre_aussi_si_la_voix_echoue(scene):
+    file = SimpleNamespace(tracks=[1], current=None, keep_connected=False, voice_client=None)
+    scene.musique.queues[2] = file
+    scene.cog.parler.side_effect = RuntimeError("OpenAI en panne")
+    jouer(scene, _dire(scene, "SentriX raconte"))
+    scene.musique._advance.assert_awaited_once_with(file)
+
+
+def test_changer_de_salon_dans_setup_deplace_sentrix(scene):
+    ancien = scene.salon
+    autre = SimpleNamespace(id=10, guild=scene.guild, members=[scene.membre], send=AsyncMock(),
+                            permissions_for=ancien.permissions_for, connect=ancien.connect)
+    scene.guild.get_channel = lambda i: {9: ancien, 10: autre}[i]
+
+    async def changer():
+        await voix_ia.regler(scene.bot, 2, True, 10)
+        await scene.cog.ajuster(scene.guild)
+        scene.vc.disconnect.assert_awaited_once()
+        autre.send.assert_awaited_once()  # les membres du nouveau salon sont prévenus
+
+    async def sans_changement():
+        scene.vc.channel = autre
+        scene.cog.sessions[2].salon_id = 10
+        await scene.cog.ajuster(scene.guild)
+        scene.vc.disconnect.assert_awaited_once()
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), changer, sans_changement)
+
+
+def test_desactiver_annule_une_phrase_deja_envoyee(scene):
+    async def scenario():
+        envoi = asyncio.Event()
+
+        async def transcrire(*_a):
+            envoi.set()
+            await asyncio.sleep(3600)
+        scene.cog.transcrire = transcrire
+        await voix_ia.regler(scene.bot, 2, True, 9)
+        scene.vc.ecoute.phrases = MagicMock(side_effect=[[(777, b"wav", 1.0)]] + [[]] * 99)
+        await scene.cog.ajuster(scene.guild)
+        await asyncio.wait_for(envoi.wait(), 5)
+        [travail] = scene.cog.sessions[2].travaux
+        await voix_ia.regler(scene.bot, 2, False, 9)
+        await scene.cog.ajuster(scene.guild)
+        assert travail.cancelled()
+    asyncio.run(scenario())
+
+
+def test_quitter_le_salon_n_efface_pas_l_insulte_deja_dite(scene):
+    async def scenario():
+        envoi, suite = asyncio.Event(), asyncio.Event()
+
+        async def transcrire(*_a):
+            envoi.set()
+            await suite.wait()
+            return "SentriX sale fdp"
+        scene.cog.transcrire = transcrire
+        await voix_ia.regler(scene.bot, 2, True, 9)
+        scene.vc.ecoute.phrases = MagicMock(side_effect=[[(777, b"wav", 1.0)]] + [[]] * 99)
+        await scene.cog.ajuster(scene.guild)
+        await asyncio.wait_for(envoi.wait(), 5)
+        travaux = list(scene.cog.sessions[2].travaux)
+        scene.salon.members = []
+        await scene.cog.ajuster(scene.guild)
+        assert not scene.cog.sessions
+        suite.set()
+        await asyncio.gather(*travaux)
+    asyncio.run(scenario())
+    scene.automod._maybe_escalate.assert_awaited_once()
+    scene.automod.log_action.assert_awaited_once()
+    scene.cog.parler.assert_not_awaited()
+
+
+def test_une_sanction_commencee_va_jusqu_au_journal(scene):
+    async def scenario():
+        commencee, suite = asyncio.Event(), asyncio.Event()
+
+        async def escalader(*_a):
+            commencee.set()
+            await suite.wait()
+            return "mute", 2
+        scene.automod._maybe_escalate = escalader
+        scene.salon.send.side_effect = discord.HTTPException(MagicMock(status=403), "non")
+        session = voix_ia.Session(scene.vc)
+        travail = asyncio.create_task(scene.cog.moderer(session, scene.membre, "sale fdp"))
+        await asyncio.wait_for(commencee.wait(), 5)
+        travail.cancel()
+        suite.set()
+        await asyncio.gather(travail, *scene.cog._sanctions, return_exceptions=True)
+    asyncio.run(scenario())
+    scene.automod.log_action.assert_awaited_once()
+
+
+def test_retirer_le_salon_ou_le_changer_pendant_la_connexion_est_pris_en_compte(scene):
+    vrai = scene.salon.connect.side_effect
+
+    async def connecter(**k):
+        await voix_ia.regler(scene.bot, 2, True, None)  # retiré pendant la connexion
+        return await vrai(**k)
+    scene.salon.connect.side_effect = connecter
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), lambda: scene.cog.ajuster(scene.guild))
+    scene.vc.disconnect.assert_awaited_once()
+    assert not scene.cog.sessions
+
+
+def test_un_serveur_ne_prend_que_la_moitie_du_budget():
+    budget = voix_ia.Budget()
+    assert budget.prendre("minutes", 1, 45, 90) and not budget.prendre("minutes", 1, 1, 90)
+    assert budget.prendre("minutes", 2, 45, 90) and not budget.prendre("minutes", 3, 1, 90)
+
+
+def test_insulte_en_vocal_sanctionnee_et_journalisee(scene):
+    jouer(scene, _dire(scene, "SentriX dis-lui que c'est un fdp"))
+    scene.automod._maybe_escalate.assert_awaited_once_with(scene.guild, scene.membre, "Insulte en vocal")
+    scene.automod.log_action.assert_awaited_once()
+    scene.cog.parler.assert_not_awaited()
+
+
+@pytest.mark.parametrize("nom, valeur", [
+    ("get_automod_cached", {"antiinsult": 0}), ("security_filter_applies_to", False),
+    ("_admin_exempte", True), ("_proprietaire_protege", True),
+    ("_insulte_selon_contexte", False), ("_insulte_selon_contexte", None),
+])
+def test_pas_de_sanction_si_coupe_exempte_ou_non_confirme(scene, nom, valeur):
+    getattr(scene.automod, nom).return_value = valeur
+    jouer(scene, _dire(scene, "sale fdp"))
+    scene.automod._maybe_escalate.assert_not_awaited()
+
+
+def test_les_vraies_regles_d_automod_acceptent_une_phrase_dite(scene, monkeypatch):
+    """Le vrai AutoMod, pas un double : une erreur d'attribut couperait la modération sans bruit."""
+    from cogs.automod import AutoMod
+
+    vrai = AutoMod(SimpleNamespace(user=SimpleNamespace(id=1), db=MagicMock()))
+    vrai.get_security_filter_policy_cached = AsyncMock(
+        return_value={"strict_channel_ids": set(), "role_ids": set(), "member_ids": set()})
+    vrai.get_immunity_override_cached = AsyncMock(return_value=None)
+    vrai.get_exempt_roles_cached = AsyncMock(return_value=set())
+    vrai.get_ignored_channels_cached = AsyncMock(return_value=set())
+    for nom in ("security_filter_applies_to", "_insulte_selon_contexte", "moderation_dataset"):
+        monkeypatch.setattr(scene.automod, nom, getattr(vrai, nom))
+    generer = AsyncMock(return_value=SimpleNamespace(ok=True, text="OFFENSANT"))
+    monkeypatch.setattr(ai_service, "generate", generer)
+    # Un vrai Member : sans lui, les exemptions par rôle ne seraient jamais lues.
+    membre = MagicMock(spec=discord.Member)
+    membre.id, membre.bot, membre.guild, membre.roles, membre.display_name = 777, False, scene.guild, [], "kam"
+    membre.mention, membre.guild_permissions = "<@777>", discord.Permissions.none()
+    scene.guild.owner_id = 1
+    scene.membre = membre
+
+    jouer(scene, _dire(scene, "il a encore perdu"), _dire(scene, "ferme ta gueule sale fils de pute"))
+    scene.automod._maybe_escalate.assert_awaited_once()
+    assert "kam : il a encore perdu" in generer.await_args.args[0]
+
+
+# ------------------------------------------------------------------ OpenAI
+
+def test_parler_joue_le_son_recu(scene, monkeypatch):
+    evenements = [
+        {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x05\0" * 2400).decode()},
+        {"type": "response.output_audio_transcript.done", "transcript": "Bien et toi ?"},
+        {"type": "response.done", "response": {"status": "completed"}},
+    ]
+
+    class Socket:
+        envois: list = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return None
+
+        async def send_json(self, charge):
+            self.envois.append(charge)
+
+        async def __aiter__(self):
+            for evenement in evenements:
+                yield SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data=json.dumps(evenement))
+    monkeypatch.setattr(aiohttp.ClientSession, "ws_connect", lambda *_a, **_k: Socket())
+    dit = asyncio.run(voix_ia.VoixIA.parler(scene.cog, scene.vc, "consigne", "salut"))
+    assert dit == "Bien et toi ?"
+    assert [e["type"] for e in Socket.envois] == ["session.update", "conversation.item.create", "response.create"]
+    assert any(scene.vc.play.call_args.args[0].read())
+
+
+def test_transcription_envoie_langues_et_nom(scene, monkeypatch):
+    import httpx2
+    import openai
+
+    recu = []
+
+    async def repondre(requete):
+        recu.append(await requete.aread())
+        return httpx2.Response(200, json={"text": " Salut SentriX "})
+    client = openai.AsyncOpenAI(api_key="x", http_client=httpx2.AsyncClient(
+        transport=httpx2.MockTransport(repondre)))
+    monkeypatch.setattr(ai_service, "get_image_client", lambda: client)
+    assert asyncio.run(scene.cog.transcrire(b"RIFF", True)) == "Salut SentriX"
+    for attendu in (b'name="languages[]"', b"\r\nfr\r\n", b"\r\nen\r\n", b'name="keywords[]"', b"gpt-transcribe"):
+        assert attendu in recu[0], recu[0]
+
+
+# ------------------------------------------------------------------ musique
+
+def test_la_voix_de_l_ia_n_est_ni_epinglee_ni_bloquante(scene):
+    from sentrix_ha_music_drain import music_activity_blocks_handoff
+    from sentrix_music_voice_persistence import PersistentVoiceState
+
+    file = SimpleNamespace(voice_client=None, keep_connected=False, current=None, tracks=[], text_channel=None)
+    persistance = PersistentVoiceState(scene.bot, SimpleNamespace(get_queue=lambda _g: file))
+    persistance.remember = AsyncMock()
+    scene.guild.voice_client = scene.vc
+    moi = SimpleNamespace(id=1, guild=scene.guild)
+    asyncio.run(persistance.on_voice_state_update(moi, None, SimpleNamespace(channel=scene.salon)))
+    persistance.remember.assert_not_awaited()
+    assert not music_activity_blocks_handoff(SimpleNamespace(voice_clients=[scene.vc], get_cog=lambda _n: None))
+
+
+# ------------------------------------------------------------------ /setup
+
+def _panneau(scene, anglais=False):
+    from cogs.setup_experience_v74 import SentriXSetupV74
+
+    page = SimpleNamespace(bot=scene.bot, guild=scene.guild, refresh=AsyncMock(),
+                           backend=SimpleNamespace(audit=AsyncMock()))
+    boite = discord.ui.Container()
+    asyncio.run(SentriXSetupV74._ajouter_voix_ia(page, boite, anglais))
+    return page, boite
+
+
+def test_setup_active_la_voix_puis_propose_le_salon(scene):
+    scene.cog.ajuster = AsyncMock()
+    voisins = scene.bot.get_cog
+    scene.bot.get_cog = lambda nom: scene.cog if nom == "VoixIA" else voisins(nom)
+    clic = SimpleNamespace(user=SimpleNamespace(id=5))
+
+    page, boite = _panneau(scene)
+    bouton = next(i for i in boite.walk_children() if isinstance(i, discord.ui.Button))
+    assert bouton.label == "Activer"
+    assert not any(isinstance(i, discord.ui.ChannelSelect) for i in boite.walk_children())
+    asyncio.run(bouton.callback(clic))
+    page.refresh.assert_awaited_once()
+    scene.cog.ajuster.assert_awaited_once_with(scene.guild)
+    assert asyncio.run(voix_ia.reglages(scene.bot, 2)) == (True, None)
+
+    _page, boite = _panneau(scene, anglais=True)
+    assert any(isinstance(i, discord.ui.ChannelSelect) for i in boite.walk_children())
+    assert next(i for i in boite.walk_children() if isinstance(i, discord.ui.Button)).label == "Disable"

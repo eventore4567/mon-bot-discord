@@ -23,6 +23,7 @@ from . import setup_control_center as setup_ui
 from . import setup_v2_core as core
 from . import setup_v2_ui as v2ui
 from . import server_builder
+from . import voix_ia
 from . import server_builder_existing_bootstrap as managed_builder
 
 logger = logging.getLogger("bot.setup-v2-completion")
@@ -810,7 +811,9 @@ async def _reset_config(bot, guild: discord.Guild, target: str) -> str:
             await welcome_autoroles.clear(bot, gid)
         elif item == "levels": await bot.db.set_guild_config(gid, "level_channel", None)
         elif item == "economy": await bot.db.execute("DELETE FROM economy_settings_v2 WHERE guild_id=?", (gid,))
-        elif item == "ai": await bot.db.execute("DELETE FROM ai_feature_settings_v2 WHERE guild_id=?", (gid,))
+        elif item == "ai":
+            await bot.db.execute("DELETE FROM ai_feature_settings_v2 WHERE guild_id=?", (gid,))
+            await voix_ia.regler(bot, gid, False, None)
         elif item == "moderation":
             for key in ("mod_role","mute_role","warn_role"): await bot.db.set_guild_config(gid, key, None)
     return target
