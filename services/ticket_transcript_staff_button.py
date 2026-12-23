@@ -22,7 +22,7 @@ def staff_may_view(member: discord.Member, guild: discord.Guild, staff_role_id: 
         return True
     if getattr(permissions, "manage_channels", False):
         return True
-    return bool(staff_role_id and any(
+    return bool(staff_role_id and int(staff_role_id) != guild.id and any(
         int(role.id) == int(staff_role_id)
         for role in getattr(member, "roles", ())
     ))

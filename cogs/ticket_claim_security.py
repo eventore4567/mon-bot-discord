@@ -140,7 +140,7 @@ async def _authorized_staff(cog, interaction: discord.Interaction, ticket, key: 
 
     ticket_type = await _ticket_type(cog, ticket)
     staff_role_id = ticket_type["staff_role_id"] if ticket_type else None
-    if not staff_role_id:
+    if not staff_role_id or int(staff_role_id) == guild.id:  # @everyone n'est pas une équipe
         return False
     staff_role = guild.get_role(int(staff_role_id))
     return bool(staff_role and staff_role in member.roles)
@@ -149,7 +149,7 @@ async def _authorized_staff(cog, interaction: discord.Interaction, ticket, key: 
 async def _set_staff_role_visibility(cog, channel: discord.TextChannel, ticket, *, visible: bool) -> None:
     ticket_type = await _ticket_type(cog, ticket)
     staff_role_id = ticket_type["staff_role_id"] if ticket_type else None
-    if not staff_role_id:
+    if not staff_role_id or int(staff_role_id) == channel.guild.id:
         return
     staff_role = channel.guild.get_role(int(staff_role_id))
     if staff_role is None:

@@ -1117,6 +1117,8 @@ class TypeEditView(discord.ui.View):
 
     @discord.ui.select(cls=discord.ui.RoleSelect, placeholder="🛡️ Rôle staff à mentionner / autoriser", row=2)
     async def select_role(self, interaction: discord.Interaction, select: discord.ui.RoleSelect):
+        if select.values[0].id == interaction.guild_id:
+            return await sx_panels.envoyer(interaction.response, sx_panels.depuis_embed(embeds.error("Choisissez un vrai rôle : avec @everyone, tout le serveur lirait les tickets.")), ephemere=True)
         await self.cog.bot.db.execute("UPDATE ticket_types SET staff_role_id = ? WHERE id = ?", (select.values[0].id, self.type_id))
         await sx_panels.envoyer(interaction.response, sx_panels.depuis_embed(embeds.success(f'Rôle staff défini sur {select.values[0].mention}.')), ephemere=True)
 
@@ -1415,14 +1417,14 @@ class Tickets(commands.Cog):
                 await self.bot.db.execute("UPDATE ticket_types SET emoji = ? WHERE id = ?", (emoji, type_id))
             if any(communs):
                 await self.bot.db.execute(
-                    "UPDATE ticket_types SET staff_role_id = ?, category_id = ?, log_channel_id = ? WHERE id = ?",
+                    "UPDATE ticket_types SET staff_role_id = NULLIF(?, guild_id), category_id = ?, log_channel_id = ? WHERE id = ?",
                     (*communs, type_id))
         return refuses
 
     async def reglages_communs(self, panel_id: int, role_id=None, category_id=None, log_id=None) -> None:
         """Applique équipe, catégorie et logs à tous les types ; ``None`` ne change rien."""
         await self.bot.db.execute(
-            "UPDATE ticket_types SET staff_role_id = COALESCE(?, staff_role_id), "
+            "UPDATE ticket_types SET staff_role_id = COALESCE(NULLIF(?, guild_id), staff_role_id), "  # jamais @everyone
             "category_id = COALESCE(?, category_id), log_channel_id = COALESCE(?, log_channel_id) WHERE panel_id = ?",
             (role_id, category_id, log_id, panel_id),
         )
