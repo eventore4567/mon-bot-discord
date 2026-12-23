@@ -186,6 +186,8 @@ class VoixIA(commands.Cog, name="VoixIA"):
             session = self.sessions.get(guild.id)
             if vc is not None:
                 if self.musique_en_cours(guild):
+                    if not active:  # la musique garde la connexion, mais plus personne n'est écouté
+                        await self.quitter(guild.id, deconnecter=False)
                     return
                 if active and vc.is_connected() and humains(vc.channel) and session is not None:
                     if session.salon_id == vc.channel.id and not session.tache.done():
@@ -256,18 +258,19 @@ class VoixIA(commands.Cog, name="VoixIA"):
         except Exception:  # noqa: BLE001 — l'avis écrit est déjà affiché
             logger.warning("Salut vocal impossible guild=%s", session.vc.guild.id, exc_info=True)
 
-    async def quitter(self, guild_id: int) -> None:
+    async def quitter(self, guild_id: int, *, deconnecter: bool = True) -> None:
         session = self.sessions.pop(guild_id, None)
         if session is None:
             return
         if session.tache is not None:
             session.tache.cancel()
         session.vc._connection.remove_socket_listener(session.vc.ecoute.recevoir)
-        queue = getattr(self.bot.get_cog("Music"), "queues", {}).get(guild_id)
-        if queue and queue.voice_client is session.vc:
-            queue.voice_client = None  # sinon la musique croirait encore être connectée
         try:
-            await session.vc.disconnect(force=True)
+            if deconnecter:
+                queue = getattr(self.bot.get_cog("Music"), "queues", {}).get(guild_id)
+                if queue and queue.voice_client is session.vc:
+                    queue.voice_client = None  # sinon la musique croirait encore être connectée
+                await session.vc.disconnect(force=True)
             if session.avis is not None:
                 await session.avis.delete()
         except (discord.HTTPException, asyncio.TimeoutError):
@@ -317,9 +320,11 @@ class VoixIA(commands.Cog, name="VoixIA"):
         )
 
     async def transcrire(self, wav: bytes, francais: bool) -> str:
-        reponse = await ai_service.get_client().audio.transcriptions.create(
+        # Le client des images : celui du texte peut viser un autre fournisseur, sans audio.
+        reponse = await ai_service.get_image_client().audio.transcriptions.create(
             model=MODELE_ECOUTE, file=("voix.wav", wav, "audio/wav"),
             extra_body={"languages": ["fr", "en"] if francais else ["en"], "keywords": ["SentriX"]},
+            timeout=20,
         )
         return str(getattr(reponse, "text", "") or "").strip()
 

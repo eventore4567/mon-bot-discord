@@ -218,6 +218,17 @@ def test_laisse_la_place_a_la_musique(scene):
     scene.salon.connect.assert_not_awaited()
 
 
+def test_desactiver_coupe_l_ecoute_sans_couper_la_musique(scene):
+    async def desactiver():
+        scene.musique.queues[2] = SimpleNamespace(tracks=[], current="titre", keep_connected=True, voice_client=scene.vc)
+        await voix_ia.regler(scene.bot, 2, False, 9)
+        await scene.cog.ajuster(scene.guild)
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), desactiver)
+    scene.vc._connection.remove_socket_listener.assert_called_once_with(scene.vc.ecoute.recevoir)
+    scene.vc.disconnect.assert_not_awaited()
+    assert not scene.cog.sessions
+
+
 def _dire(scene, texte):
     async def etape():
         session = scene.cog.sessions.get(2) or voix_ia.Session(scene.vc)
@@ -342,7 +353,7 @@ def test_transcription_envoie_langues_et_nom(scene, monkeypatch):
         return httpx2.Response(200, json={"text": " Salut SentriX "})
     client = openai.AsyncOpenAI(api_key="x", http_client=httpx2.AsyncClient(
         transport=httpx2.MockTransport(repondre)))
-    monkeypatch.setattr(ai_service, "get_client", lambda: client)
+    monkeypatch.setattr(ai_service, "get_image_client", lambda: client)
     assert asyncio.run(scene.cog.transcrire(b"RIFF", True)) == "Salut SentriX"
     for attendu in (b'name="languages[]"', b"\r\nfr\r\n", b"\r\nen\r\n", b'name="keywords[]"', b"gpt-transcribe"):
         assert attendu in recu[0], recu[0]
