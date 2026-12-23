@@ -838,15 +838,18 @@ class Levels(commands.Cog, name="Levels"):
                             level,
                             ping=True,
                         )
-                await self._assign_level_role(message.guild, message.author, level, settings)
+                await self._assign_level_role(message.guild, message.author, settings)
         except Exception:
             import logging
             logging.getLogger("bot").exception("Erreur lors du traitement XP en tâche de fond")
 
     async def _assign_level_role(
-        self, guild: discord.Guild, member: discord.Member, level: int, settings: dict, *, baisse: bool = False,
+        self, guild: discord.Guild, member: discord.Member, settings: dict, *, baisse: bool = False,
     ) -> None:
-        """Met les rôles de récompense en accord avec ``level``, sans toucher aux autres rôles.
+        """Met les rôles de récompense en accord avec le niveau EN BASE, sans toucher aux autres rôles.
+
+        Le niveau est relu ici, puis après l'appel à Discord : une remise à zéro arrivée
+        entre-temps l'emporte, l'ancien rôle ne revient pas.
 
         Un saut de plusieurs niveaux donne bien le palier franchi. ``baisse`` (XP fixée à la main,
         remise à zéro) retire aussi les paliers devenus trop hauts. Récompenses désactivées :
@@ -869,20 +872,36 @@ class Levels(commands.Cog, name="Levels"):
                             ligne["level"], guild.id)
                 continue
             paliers.append((int(ligne["level"]), role))
-        atteints = [role for palier, role in paliers if palier <= level]
-        voulus = atteints if settings.get("level_keep_old_roles", False) else atteints[-1:]
-        ajouter = [role for role in dict.fromkeys(voulus) if role not in member.roles] if actives else []
-        retirer = [
-            role for role in dict.fromkeys(role for palier, role in paliers if baisse or palier <= level)
-            if role in member.roles and role not in (voulus if actives else atteints)
-        ]
-        try:
-            if ajouter:
-                await member.add_roles(*ajouter, reason=f"Niveau {level} atteint")
-            if retirer:
-                await member.remove_roles(*retirer, reason=f"Récompenses ajustées au niveau {level}")
-        except discord.HTTPException as exc:
-            logger.warning("Récompenses de niveau non appliquées à %s sur %s : %s", member.id, guild.id, exc)
+        # Suivi ici : le cache de discord.py n'apprend un rôle posé qu'un peu plus tard.
+        portes = set(member.roles)
+        level = await self._niveau_en_base(guild.id, member.id)
+        while True:
+            atteints = [role for palier, role in paliers if palier <= level]
+            voulus = atteints if settings.get("level_keep_old_roles", False) else atteints[-1:]
+            ajouter = [role for role in dict.fromkeys(voulus) if role not in portes] if actives else []
+            retirer = [
+                role for role in dict.fromkeys(role for palier, role in paliers if baisse or palier <= level)
+                if role in portes and role not in (voulus if actives else atteints)
+            ]
+            try:
+                if ajouter:
+                    await member.add_roles(*ajouter, reason=f"Niveau {level} atteint")
+                    portes.update(ajouter)
+                if retirer:
+                    await member.remove_roles(*retirer, reason=f"Récompenses ajustées au niveau {level}")
+                    portes.difference_update(retirer)
+            except discord.HTTPException as exc:
+                logger.warning("Récompenses de niveau non appliquées à %s sur %s : %s", member.id, guild.id, exc)
+                return
+            actuel = await self._niveau_en_base(guild.id, member.id)
+            if actuel == level:
+                return
+            baisse = baisse or actuel < level
+            level = actuel
+
+    async def _niveau_en_base(self, guild_id: int, user_id: int) -> int:
+        ligne = await self.bot.db.get_level(guild_id, user_id)
+        return int(ligne["level"]) if ligne else 0
 
     # -------------------------------------------------------------- Permissions d'affichage
 
@@ -1407,7 +1426,7 @@ class Levels(commands.Cog, name="Levels"):
         new_xp, level, leveled_up = await self._apply_xp_delta(ctx.guild.id, membre.id, xp)
         if leveled_up:
             await self._assign_level_role(
-                ctx.guild, membre, level, await self.bot.db.get_stats_settings(ctx.guild.id))
+                ctx.guild, membre, await self.bot.db.get_stats_settings(ctx.guild.id))
         suffix = f" — passe au niveau **{level}** 🎉" if leveled_up else ""
         await journaliser(self.bot, ctx, "levels_xp_set", "✨ XP accordée par le staff", {
             "👤 Membre": f"{membre.mention}\n`{membre.id}`",
@@ -1438,7 +1457,7 @@ class Levels(commands.Cog, name="Levels"):
         xp, level = await levels_service.set_total_xp(self.bot.db, self._xp_locks, guild.id, membre.id, total)
         stats_service.invalidate_rank_cache(self.bot, guild.id)
         await self._assign_level_role(
-            guild, membre, level, await self.bot.db.get_stats_settings(guild.id), baisse=True)
+            guild, membre, await self.bot.db.get_stats_settings(guild.id), baisse=True)
         return xp, level
 
     async def reinitialiser(self, ctx, membre: discord.Member | None = None) -> None:
@@ -1463,9 +1482,7 @@ class Levels(commands.Cog, name="Levels"):
         lignes = await self.bot.db.fetchall("SELECT role_id FROM level_roles WHERE guild_id = ?", (guild.id,))
         roles = [role for role in (guild.get_role(ligne["role_id"]) for ligne in lignes) if role is not None]
         for membre in {m.id: m for role in roles for m in role.members}.values():
-            # Relu à chaque membre : l'un d'eux a pu regagner un niveau entre-temps.
-            ligne = await self.bot.db.get_level(guild.id, membre.id)
-            await self._assign_level_role(guild, membre, int(ligne["level"]) if ligne else 0, settings, baisse=True)
+            await self._assign_level_role(guild, membre, settings, baisse=True)
 
     # ---------------------------------------------------------------- DIAGNOSTIC NIVEAUX
 
@@ -1573,7 +1590,7 @@ class Levels(commands.Cog, name="Levels"):
         )
         stats_service.invalidate_rank_cache(self.bot, ctx.guild.id, membre.id)
         await self._assign_level_role(
-            ctx.guild, membre, new_level, await self.bot.db.get_stats_settings(ctx.guild.id), baisse=True)
+            ctx.guild, membre, await self.bot.db.get_stats_settings(ctx.guild.id), baisse=True)
         try:
             await panels.editer(msg, panels.depuis_embed(embeds.success(f'Niveau de {membre.mention} réparé : niveau **{new_level}**, XP **{stats_service.format_number(new_xp)}** (XP totale conservée).')))
         except discord.HTTPException:

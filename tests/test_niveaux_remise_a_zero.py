@@ -10,6 +10,7 @@ import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import discord
 import pytest
 import pytest_asyncio
 
@@ -24,6 +25,9 @@ from utils import classements, stats_service
 from web import dashboard_api_community as api
 
 SERVEUR = 1
+
+
+INCONNU = discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Member")
 
 
 class Role:
@@ -69,7 +73,7 @@ async def monde(tmp_path):
     membres = {}
     guild = SimpleNamespace(
         id=SERVEUR, owner_id=100, default_role=SimpleNamespace(id=SERVEUR), get_role=roles.get,
-        get_member=lambda uid: membres.get(uid), get_channel=lambda _c: None,
+        get_member=lambda uid: membres.get(uid), fetch_member=AsyncMock(side_effect=INCONNU), get_channel=lambda _c: None,
         me=SimpleNamespace(guild_permissions=SimpleNamespace(manage_roles=True), top_role=Role(0, 50)))
     bot = SimpleNamespace(db=db)
     cog = Levels(bot)
@@ -113,10 +117,11 @@ async def test_xp_fixee_donne_le_niveau_et_le_role_qui_vont_avec(monde):
 
 @pytest.mark.asyncio
 async def test_un_saut_de_niveaux_donne_le_palier_franchi(monde):
-    membre = await monde.membre(42, 4)
-    await monde.cog._assign_level_role(monde.guild, membre, 6, await monde.db.get_stats_settings(SERVEUR))
+    membre = await monde.membre(42, 6)
+    await monde.cog._assign_level_role(monde.guild, membre, await monde.db.get_stats_settings(SERVEUR))
     assert membre.ids == {5}
-    await monde.cog._assign_level_role(monde.guild, membre, 12, await monde.db.get_stats_settings(SERVEUR))
+    await monde.db.execute("UPDATE levels SET level = 12 WHERE user_id = 42")
+    await monde.cog._assign_level_role(monde.guild, membre, await monde.db.get_stats_settings(SERVEUR))
     assert membre.ids == {10}
 
 
@@ -124,7 +129,7 @@ async def test_un_saut_de_niveaux_donne_le_palier_franchi(monde):
 async def test_recompenses_desactivees(monde):
     await monde.db.set_stats_settings(SERVEUR, {"level_rewards_enabled": False})
     membre = await monde.membre(42, 6)
-    await monde.cog._assign_level_role(monde.guild, membre, 6, await monde.db.get_stats_settings(SERVEUR))
+    await monde.cog._assign_level_role(monde.guild, membre, await monde.db.get_stats_settings(SERVEUR))
     assert membre.ids == set()
     ancien = await monde.membre(43, 12, 10)
     await monde.cog.fixer_xp(monde.guild, ancien, 0)
@@ -241,3 +246,47 @@ async def test_un_gain_commence_pendant_la_remise_a_zero_ne_rend_pas_l_ancien_ni
     gain = asyncio.create_task(levels.apply_xp_delta(base, verrous, 1, 8, 10))
     await asyncio.wait_for(asyncio.gather(occupe, remise, gain), 2)
     assert ligne["level"] == 0
+
+
+async def _monter(monde, membre, pendant):
+    """Un membre passe au niveau 9 ; ``pendant`` s'exécute à l'étape choisie de l'attribution."""
+    message = SimpleNamespace(guild=monde.guild, author=membre, channel=SimpleNamespace(id=1))
+    monde.cog._send_level_announcement = pendant
+    await monde.db.execute("UPDATE levels SET level = 8, xp = ? WHERE user_id = ?",
+                           (stats_service.xp_required_for_level(8) - 1, membre.id))
+    reglages = {**await monde.db.get_stats_settings(SERVEUR), "level_announce_enabled": True, "level_announce_opt_in": True}
+    await monde.cog._process_xp(message, reglages, None)
+
+
+@pytest.mark.asyncio
+async def test_une_recompense_en_attente_ne_revient_pas_apres_la_remise_a_zero(monde):
+    """Relecture du 23/12/2026 : l'annonce retardait le rôle, donné ensuite avec l'ancien niveau."""
+    membre = await monde.membre(42, 8)
+
+    async def remise(*_a, **_k):
+        await monde.cog.reinitialiser(monde.ctx, membre)
+    await _monter(monde, membre, remise)
+    assert await monde.niveau(42) == (0, 0) and membre.ids == set()
+
+
+@pytest.mark.asyncio
+async def test_une_remise_a_zero_pendant_l_ajout_du_role_le_retire(monde):
+    membre = await monde.membre(42, 8)
+    poser = membre.add_roles
+
+    async def add_roles(*roles, reason=None):
+        await monde.cog.reinitialiser(monde.ctx)  # tout le serveur, avant que Discord réponde
+        await asyncio.gather(*monde.cog._taches)
+        await poser(*roles)
+    membre.add_roles = add_roles
+    await _monter(monde, membre, AsyncMock())
+    assert await monde.niveau(42) == (0, 0) and membre.ids == set()
+
+
+@pytest.mark.asyncio
+async def test_dashboard_remet_a_zero_un_membre_absent_du_cache(monde):
+    membre = await monde.membre(42, 9, 5)
+    monde.guild.get_member = lambda _uid: None
+    monde.guild.fetch_member = AsyncMock(return_value=membre)
+    statut, _ = await _api(monde, ("POST", "/levels/reset"), Membre(8, administrator=True), {"user_id": "42"})
+    assert statut == 200 and await monde.niveau(42) == (0, 0) and membre.ids == set()

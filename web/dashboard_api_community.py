@@ -143,11 +143,12 @@ def register(app: web.Application, dashboard) -> None:
             if acces not in ("owner", "administrator"):
                 return dashboard._json_error("Il faut être administrateur pour remettre un membre à zéro.", 403)
             try:
-                membre = guild.get_member(int(payload.get("user_id")))
-            except (TypeError, ValueError):
-                pass
-            if membre is None:
+                cible = int(payload.get("user_id"))
+                membre = guild.get_member(cible) or await guild.fetch_member(cible)
+            except (TypeError, ValueError, discord.NotFound):
                 return dashboard._json_error("Ce membre n'est plus sur le serveur.", 404)
+            except discord.HTTPException:
+                return dashboard._json_error("Discord ne répond pas. Réessayez dans un instant.", 503)
         cog = bot.get_cog("Levels")
         if cog is None:
             return dashboard._json_error("Le module Niveaux n'est pas disponible.", 503)
