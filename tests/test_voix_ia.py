@@ -167,7 +167,6 @@ def jouer(scene, *etapes, active=True):
             await asyncio.sleep(0)
         for session in scene.cog.sessions.values():
             session.tache.cancel()
-        await asyncio.gather(*scene.cog._taches, return_exceptions=True)
     asyncio.run(scenario())
 
 
@@ -264,6 +263,53 @@ def test_plafond_atteint_n_envoie_plus_rien_et_le_dit_une_fois(scene, monkeypatc
     jouer(scene, _dire(scene, "SentriX ?"), _dire(scene, "SentriX ?"))
     scene.cog.transcrire.assert_not_awaited()
     scene.salon.send.assert_awaited_once()
+
+
+def test_la_musique_demarre_aussi_si_la_voix_echoue(scene):
+    file = SimpleNamespace(tracks=[1], current=None, keep_connected=False, voice_client=None)
+    scene.musique.queues[2] = file
+    scene.cog.parler.side_effect = RuntimeError("OpenAI en panne")
+    jouer(scene, _dire(scene, "SentriX raconte"))
+    scene.musique._advance.assert_awaited_once_with(file)
+
+
+def test_changer_de_salon_dans_setup_deplace_sentrix(scene):
+    ancien = scene.salon
+    autre = SimpleNamespace(id=10, guild=scene.guild, members=[scene.membre], send=AsyncMock(),
+                            permissions_for=ancien.permissions_for, connect=ancien.connect)
+    scene.guild.get_channel = lambda i: {9: ancien, 10: autre}[i]
+
+    async def changer():
+        await voix_ia.regler(scene.bot, 2, True, 10)
+        await scene.cog.ajuster(scene.guild)
+        scene.vc.disconnect.assert_awaited_once()
+        autre.send.assert_awaited_once()  # les membres du nouveau salon sont prévenus
+
+    async def sans_changement():
+        scene.vc.channel = autre
+        scene.cog.sessions[2].salon_id = 10
+        await scene.cog.ajuster(scene.guild)
+        scene.vc.disconnect.assert_awaited_once()
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), changer, sans_changement)
+
+
+def test_desactiver_annule_une_phrase_deja_envoyee(scene):
+    async def scenario():
+        envoi = asyncio.Event()
+
+        async def transcrire(*_a):
+            envoi.set()
+            await asyncio.sleep(3600)
+        scene.cog.transcrire = transcrire
+        await voix_ia.regler(scene.bot, 2, True, 9)
+        scene.vc.ecoute.phrases = MagicMock(side_effect=[[(777, b"wav", 1.0)]] + [[]] * 99)
+        await scene.cog.ajuster(scene.guild)
+        await asyncio.wait_for(envoi.wait(), 5)
+        [travail] = scene.cog.sessions[2].travaux
+        await voix_ia.regler(scene.bot, 2, False, 9)
+        await scene.cog.ajuster(scene.guild)
+        assert travail.cancelled()
+    asyncio.run(scenario())
 
 
 def test_un_serveur_ne_prend_que_la_moitie_du_budget():

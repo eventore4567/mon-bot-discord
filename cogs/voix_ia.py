@@ -99,6 +99,8 @@ class Session:
     def __init__(self, vc: ClientVocal) -> None:
         self.vc = vc
         self.salon_id = vc.channel.id  # celui dont les membres ont été prévenus
+        self.salon_regle: int | None = None  # celui de /setup au moment d'arriver
+        self.travaux: set[asyncio.Task] = set()
         self.propos: deque[tuple[str, str]] = deque(maxlen=10)
         self.entendu = False
         self.avis: discord.Message | None = None
@@ -129,7 +131,6 @@ class VoixIA(commands.Cog, name="VoixIA"):
         self.actives: set[int] = set()
         self.renvoyee: set[int] = set()  # sortie du vocal par quelqu'un : attendre que le salon se vide
         self._verrous: dict[int, asyncio.Lock] = {}
-        self._taches: set[asyncio.Task] = set()
 
     async def cog_load(self) -> None:
         self.veiller.start()
@@ -189,7 +190,8 @@ class VoixIA(commands.Cog, name="VoixIA"):
                     if not active:  # la musique garde la connexion, mais plus personne n'est écouté
                         await self.quitter(guild.id, deconnecter=False)
                     return
-                if active and vc.is_connected() and humains(vc.channel) and session is not None:
+                nouveau = salon is not None and session is not None and session.salon_regle != salon.id
+                if active and vc.is_connected() and humains(vc.channel) and session is not None and not nouveau:
                     if session.salon_id == vc.channel.id and not session.tache.done():
                         return
                     salon = vc.channel  # déplacé : prévenir les membres du nouveau salon
@@ -218,6 +220,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
             logger.warning("Vocal IA injoignable guild=%s", salon.guild.id, exc_info=True)
             return None
         session = self.sessions[salon.guild.id] = Session(vc)
+        session.salon_regle = (await reglages(self.bot, salon.guild.id))[1]
         fr = await self._francais(salon.guild)
         # Prévenir AVANT d'écouter : les membres doivent savoir qu'ils sont transcrits.
         try:
@@ -239,11 +242,6 @@ class VoixIA(commands.Cog, name="VoixIA"):
         session.tache = asyncio.create_task(self._ecouter(salon.guild, session))
         return vc
 
-    def _lancer(self, travail) -> None:
-        tache = asyncio.create_task(travail)
-        self._taches.add(tache)
-        tache.add_done_callback(self._taches.discard)
-
     async def quitter(self, guild_id: int, *, deconnecter: bool = True) -> None:
         session = self.sessions.pop(guild_id, None)
         if session is None:
@@ -251,6 +249,11 @@ class VoixIA(commands.Cog, name="VoixIA"):
         if session.tache is not None:
             session.tache.cancel()
         session.vc._connection.remove_socket_listener(session.vc.ecoute.recevoir)
+        # Une phrase déjà envoyée ne doit plus ni sanctionner ni faire parler SentriX.
+        travaux = list(session.travaux)
+        for travail in travaux:
+            travail.cancel()
+        await asyncio.gather(*travaux, return_exceptions=True)
         try:
             if deconnecter:
                 queue = getattr(self.bot.get_cog("Music"), "queues", {}).get(guild_id)
@@ -274,7 +277,9 @@ class VoixIA(commands.Cog, name="VoixIA"):
                 membre = guild.get_member(membre_id)
                 if membre is None or membre.bot or session.vc.channel.id != session.salon_id:
                     continue
-                self._lancer(self._traiter(session, membre, wav, duree))
+                travail = asyncio.create_task(self._traiter(session, membre, wav, duree))
+                session.travaux.add(travail)
+                travail.add_done_callback(session.travaux.discard)
 
     async def _traiter(self, session: Session, membre, wav: bytes, duree: float) -> None:
         try:
@@ -374,13 +379,16 @@ class VoixIA(commands.Cog, name="VoixIA"):
                 return
             await ai_service.record_usage(self.bot, guild.id, membre.id)
             langue = "français." if await self._francais(guild) else "anglais."
-            dit = await self.parler(
-                session.vc, CONSIGNE + langue,
-                "[Transcription du salon, la dernière ligne s'adresse à SentriX]\n" + "\n".join(f"{nom} : {propos}" for nom, propos in session.propos),
-            )
+            try:
+                dit = await self.parler(
+                    session.vc, CONSIGNE + langue,
+                    "[Transcription du salon, la dernière ligne s'adresse à SentriX]\n"
+                    + "\n".join(f"{nom} : {propos}" for nom, propos in session.propos),
+                )
+            finally:
+                await self.rendre_la_musique(guild)
             if dit:
                 session.propos.append(("SentriX", dit[:300]))
-            await self.rendre_la_musique(guild)
 
     async def parler(self, vc, consigne: str, texte: str) -> str:
         """Une réponse parlée, jouée dès le premier son. Rend ce qui a été dit."""
@@ -424,11 +432,15 @@ class VoixIA(commands.Cog, name="VoixIA"):
                         if reponse.get("status") == "failed":
                             raise RuntimeError(str(reponse.get("status_details"))[:200])
                         break
+        except asyncio.CancelledError:
+            if commence and vc.source is source:
+                vc.stop()
+            raise
         finally:
             source.finir()
-        # Rendre la main quand SentriX a fini de parler, pas quand le son est reçu.
-        while commence and vc.is_playing() and vc.source is source:
-            await asyncio.sleep(0.1)
+            # Rendre la main quand SentriX a fini de parler, pas quand le son est reçu.
+            while commence and vc.is_playing() and vc.source is source:
+                await asyncio.sleep(0.1)
         return dit
 
     async def rendre_la_musique(self, guild) -> None:
