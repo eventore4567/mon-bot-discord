@@ -299,7 +299,7 @@ async def test_clear_un_message_ou_trop_vieux():
     ctx.channel.delete_messages.assert_not_awaited()
 
     # Deux scénarios indépendants : une seconde exécution immédiate est
-    # normalement refusée par le cooldown métier de 5 secondes.
+    # normalement refusée par le cooldown métier.
     moderation_module._CLEAR_COOLDOWNS.clear()
     vieux = [_message(2, age_jours=20), _message(3)]
     ctx = _clear_ctx(vieux)
@@ -379,3 +379,98 @@ async def test_clear_supprime_les_vieux_messages_en_parallele():
     assert all(m.delete.await_count == 1 for m in vieux)
     assert pic > 1 and duree < 0.05 * len(vieux) / 2
     assert ctx._sentrix_purge_unitaire == len(vieux)
+
+
+@pytest.mark.asyncio
+async def test_clear_repond_sans_attendre_les_vieux_messages(monkeypatch):
+    """21/12/2026 : mesuré à 4,4 s en production sur 7 vieux messages, que Discord
+    oblige à supprimer un par un. La réponse part avant la fin, le journal après."""
+    monkeypatch.setattr(moderation_module, "_CLEAR_ATTENTE_SECONDES", 0.01, raising=False)
+    fin = asyncio.Event()
+    cog = _cog()
+    cog._send_clear_log = AsyncMock()
+    vieux = [_message(i, age_jours=20) for i in range(1, 4)]
+    for message in vieux:
+        message.delete = AsyncMock(side_effect=fin.wait)
+    ctx = _clear_ctx(vieux)
+    with patch.object(panels, "texte_court", AsyncMock()) as court:
+        await asyncio.wait_for(Moderation.clear.callback(cog, ctx, 3), 1)
+        assert court.await_args.args[1] == "Suppression de 3 message(s) en cours."
+        cog._send_clear_log.assert_not_awaited()
+        # Un second +clear pendant ce temps recompterait et rejournaliserait les mêmes messages.
+        moderation_module._CLEAR_COOLDOWNS.clear()
+        await Moderation.clear.callback(cog, ctx, 3)
+        assert court.await_args.args[1] == "Une suppression est déjà en cours dans ce salon."
+        fin.set()
+        await asyncio.sleep(0.05)
+    assert all(m.delete.await_count == 1 for m in vieux)
+    cog._send_clear_log.assert_awaited_once()
+    assert ctx.channel.id not in moderation_module._CLEAR_EN_COURS
+
+
+@pytest.mark.asyncio
+async def test_clear_dit_quand_la_fin_de_la_purge_echoue(monkeypatch):
+    monkeypatch.setattr(moderation_module, "_CLEAR_ATTENTE_SECONDES", 0.01, raising=False)
+
+    async def refus():
+        await asyncio.sleep(0.03)
+        raise discord.Forbidden(SimpleNamespace(status=403, reason="non"), "non")
+
+    cog = _cog()
+    cog._send_clear_log = AsyncMock()
+    vieux = [_message(i, age_jours=20) for i in range(1, 3)]
+    for message in vieux:
+        message.delete = AsyncMock(side_effect=refus)
+    ctx = _clear_ctx(vieux)
+    with patch.object(panels, "texte_court", AsyncMock()) as court:
+        await Moderation.clear.callback(cog, ctx, 2)
+        await asyncio.sleep(0.1)
+    assert court.await_args.args[1] == "Certains messages n'ont pas pu être supprimés."
+    cog._send_clear_log.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_deux_clear_simultanes_ne_lisent_pas_le_meme_historique():
+    """21/12/2026 (revue Codex) : le salon est réservé avant la lecture de l'historique."""
+    cog = _cog()
+    cog._send_clear_log = AsyncMock()
+    messages = [_message(1), _message(2)]
+    lectures = 0
+    suite = asyncio.Event()
+
+    async def historique(**_):
+        nonlocal lectures
+        lectures += 1
+        await suite.wait()
+        for message in messages:
+            yield message
+
+    premier, second = _clear_ctx(messages), _clear_ctx(messages)
+    second.channel = premier.channel
+    premier.channel.history = historique
+    with patch.object(panels, "texte_court", AsyncMock()) as court:
+        tache = asyncio.create_task(Moderation.clear.callback(cog, premier, 2))
+        await asyncio.sleep(0.01)
+        moderation_module._CLEAR_COOLDOWNS.clear()  # un autre modérateur
+        autre = asyncio.create_task(Moderation.clear.callback(cog, second, 2))
+        await asyncio.sleep(0.01)
+        suite.set()
+        await asyncio.gather(tache, autre)
+        await asyncio.sleep(0.01)
+    assert lectures == 1
+    assert "Une suppression est déjà en cours dans ce salon." in [a.args[1] for a in court.await_args_list]
+    assert premier.channel.id not in moderation_module._CLEAR_EN_COURS
+
+
+@pytest.mark.asyncio
+async def test_un_historique_refuse_libere_le_salon():
+    ctx = _clear_ctx([])
+
+    async def refus(**_):
+        raise discord.Forbidden(SimpleNamespace(status=403, reason="non"), "non")
+        yield
+
+    ctx.channel.history = refus
+    with patch.object(panels, "texte_court", AsyncMock()), pytest.raises(discord.Forbidden):
+        await Moderation.clear.callback(_cog(), ctx, 2)
+    assert ctx.channel.id not in moderation_module._CLEAR_EN_COURS

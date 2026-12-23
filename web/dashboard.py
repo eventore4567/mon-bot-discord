@@ -131,7 +131,7 @@ TEXT_FIELDS = {
 
 URL_FIELDS = set()
 EVENT_BACKGROUND_FIELDS = {"welcome_image_url", "goodbye_image_url"}
-EVENT_BACKGROUND_PRESETS = {"preset:sentrix", "preset:dark", "preset:gray", "preset:light"}
+EVENT_BACKGROUND_PRESETS = {"preset:sentrix", "preset:dark", "preset:gray", "preset:light", "preset:custom"}
 SUPPORTED_SOCIAL_DOMAINS = (
     "youtube.com", "youtu.be", "tiktok.com", "twitch.tv", "instagram.com",
     "x.com", "twitter.com", "facebook.com", "fb.watch", "dailymotion.com",
@@ -808,6 +808,7 @@ def _channel_items(guild: discord.Guild) -> list[dict]:
                     "view": bool(perms.view_channel),
                     "send": bool(perms.send_messages),
                     "embed": bool(perms.embed_links),
+                    "attach": bool(perms.attach_files),
                 }
             except Exception:
                 pass
@@ -1114,8 +1115,11 @@ async def handle_welcome_get(request: web.Request):
     session, guild, error = await _manageable_guild(request, guild_id)
     if error:
         return error
+    from cogs import language_runtime
+
     welcome = await _welcome_module()
     presentation = await welcome._welcome_presentation(request.app["bot"], guild.id)
+    langue = await language_runtime.get_language(request.app["bot"], guild.id)
     return web.json_response({
         "ok": True,
         "title": presentation["title"],
@@ -1125,6 +1129,7 @@ async def handle_welcome_get(request: web.Request):
         "goodbye_mode": presentation.get("goodbye_mode", "embed"),
         "default_title": welcome.WELCOME_DEFAULT_TITLE,
         "default_text": welcome.WELCOME_DEFAULT_TEXT,
+        "card_text": {str(int(c)): welcome._modele_carte(langue, c, int(getattr(guild, "member_count", 0) or 0)) for c in (True, False)},
         "variables": ["{member}", "{username}", "{display_name}", "{server}", "{member_count}"],
     })
 
@@ -1182,6 +1187,59 @@ async def handle_welcome_test(request: web.Request):
     if not ok:
         return _json_error(message, 409)
     return web.json_response({"ok": True, "message": message})
+
+
+async def handle_welcome_card(request: web.Request):
+    """L'aperçu : la vraie carte, dessinée par le code qui l'envoie dans Discord."""
+    from cogs import language_runtime
+    from utils import event_backgrounds, member_event_cards
+
+    kind = request.match_info["kind"]
+    if not request.match_info["guild_id"].isdigit() or kind not in event_backgrounds.KINDS:
+        return _json_error("Carte inconnue.", 404)
+    session, guild, error = await _manageable_guild(request, int(request.match_info["guild_id"]))
+    if error:
+        return error
+    member = guild.get_member(int(session["user"]["id"]))
+    if member is None:
+        return _json_error("Votre compte n'est pas visible dans ce serveur pour SentriX.", 409)
+    preset = request.query.get("fond", "")
+    fond = await event_backgrounds.lire(request.app["bot"], guild.id, kind) if preset == event_backgrounds.PERSONNALISE else None
+    avatar = await member_event_cards.read_member_avatar(member) if request.query.get("avatar") == "1" else None
+    compteur = kind == "welcome" and request.query.get("compteur") == "1"
+    langue = await language_runtime.get_language(request.app["bot"], guild.id)
+    fichier = await asyncio.to_thread(
+        member_event_cards.build_member_event_card, member, kind=kind, background_bytes=fond,
+        background_preset=preset, avatar_bytes=avatar,
+        member_number=int(guild.member_count or 0) if compteur else None, language=langue,
+    )
+    return web.Response(body=fichier.fp.read(), content_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
+
+async def handle_welcome_background(request: web.Request):
+    """Reçoit l'image de fond (octets bruts) et l'active pour cette carte."""
+    from utils import event_backgrounds
+
+    kind = request.match_info["kind"]
+    if not request.match_info["guild_id"].isdigit() or kind not in event_backgrounds.KINDS:
+        return _json_error("Carte inconnue.", 404)
+    session, guild, error = await _manageable_guild(request, int(request.match_info["guild_id"]))
+    if error:
+        return error
+    csrf_error = _require_csrf(request, session)
+    if csrf_error:
+        return csrf_error
+    rate_key = (request.cookies.get(SESSION_COOKIE), guild.id, "welcome-background")
+    if time.time() - request.app["write_limits"].get(rate_key, 0) < 2:
+        return _json_error("Attendez quelques secondes avant un nouvel envoi.", 429)
+    request.app["write_limits"][rate_key] = time.time()
+    try:
+        await event_backgrounds.enregistrer(request.app["bot"], guild.id, kind, await request.read())
+    except web.HTTPRequestEntityTooLarge:
+        return _json_error("L'image est trop lourde.", 413)
+    except ValueError as exc:
+        return _json_error(str(exc), 400)
+    return web.json_response({"ok": True, "message": "Image de fond enregistrée."})
 
 
 async def handle_create_social_notification(request: web.Request):
@@ -1708,7 +1766,9 @@ async def config_actor(request: web.Request, handler):
 
 def build_app(bot) -> web.Application:
     app = web.Application(
-        middlewares=[canonical_host, security_headers, json_snowflakes, config_actor], client_max_size=64 * 1024,
+        middlewares=[canonical_host, security_headers, json_snowflakes, config_actor],
+        # 512 Ko : une image de fond déjà réduite par le navigateur (30_modules.js).
+        client_max_size=512 * 1024,
     )
     app["bot"] = bot
     app["sessions"] = {}
@@ -1729,6 +1789,8 @@ def build_app(bot) -> web.Application:
     app.router.add_get("/api/guilds/{guild_id}/welcome", handle_welcome_get)
     app.router.add_put("/api/guilds/{guild_id}/welcome", handle_welcome_put)
     app.router.add_post("/api/guilds/{guild_id}/welcome/test", handle_welcome_test)
+    app.router.add_get("/api/guilds/{guild_id}/welcome/card/{kind}", handle_welcome_card)
+    app.router.add_post("/api/guilds/{guild_id}/welcome/background/{kind}", handle_welcome_background)
     app.router.add_post("/api/guilds/{guild_id}/notifications", handle_create_social_notification)
     app.router.add_delete(
         "/api/guilds/{guild_id}/notifications/{notification_id}",

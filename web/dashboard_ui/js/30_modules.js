@@ -16,12 +16,14 @@ function bindPreviews(root = content()) {
 const welcomePresentation = (force = false) => cached('welcome', () => gget('/welcome'), { force });
 const GOODBYE_DEFAULT = 'Au revoir **{username}**. Merci d’avoir fait partie de **{server}**.';
 const EVENT_BACKGROUND_CHOICES = [
+  ['preset:sentrix', 'SentriX'],
   ['preset:dark', 'Sombre'],
   ['preset:gray', 'Gris Discord'],
   ['preset:light', 'Clair'],
+  ['preset:custom', 'Votre image'],
 ];
 function eventBackgroundPreset(value) {
-  return EVENT_BACKGROUND_CHOICES.some(([key]) => key === String(value || '')) ? String(value) : 'preset:gray';
+  return EVENT_BACKGROUND_CHOICES.some(([key]) => key === String(value || '')) ? String(value) : 'preset:sentrix';
 }
 function eventBackgroundOptions(value) {
   const current = eventBackgroundPreset(value);
@@ -30,8 +32,48 @@ function eventBackgroundOptions(value) {
   ).join('');
 }
 
+/* Le navigateur réduit l'image avant l'envoi : rapide, et jamais au-dessus de la limite du serveur. */
+async function resizeBackground(file) {
+  const bitmap = await createImageBitmap(file).catch(() => { throw new Error('Ce fichier n’est pas une image lisible.'); });
+  const canvas = document.createElement('canvas'); canvas.width = 1200; canvas.height = 525;
+  const scale = Math.max(1200 / bitmap.width, 525 / bitmap.height);
+  const w = bitmap.width * scale, h = bitmap.height * scale;
+  canvas.getContext('2d').drawImage(bitmap, (1200 - w) / 2, (525 - h) / 2, w, h);
+  for (const quality of [.88, .7, .5]) {
+    const blob = await new Promise(done => canvas.toBlob(done, 'image/jpeg', quality));
+    if (blob && blob.size < 480 * 1024) return blob;
+  }
+  throw new Error('Cette image est trop lourde.');
+}
+function backgroundField(kind, value) {
+  const key = `${kind}_image_url`;
+  return `${field('Fond de la carte', key, eventBackgroundPreset(value), { select: eventBackgroundOptions(value), full: true })}<div class="field full"><span class="label">Votre image</span><label class="btn file-btn" for="backgroundFile">Envoyer une image</label><input class="visually-hidden" id="backgroundFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif"><small>Idéal : 1200 × 525. L’image est enregistrée dès que vous la choisissez.</small></div>`;
+}
+function bindBackground(kind) {
+  const input = $('backgroundFile'); if (!input) return;
+  input.onchange = async () => {
+    if (!input.files[0]) return;
+    const guildId = state.guildId;
+    input.disabled = true;
+    try {
+      const r = await api(guildUrl(`/welcome/background/${kind}`), { method: 'POST', body: await resizeBackground(input.files[0]), headers: { 'Content-Type': 'image/jpeg' } });
+      // L'administrateur a pu changer de serveur pendant l'envoi : ne pas toucher à l'autre.
+      if (state.guildId !== guildId) return toast(r.message);
+      settings()[`${kind}_image_url`] = 'preset:custom';
+      delete state.dirty.settings[`${kind}_image_url`];
+      cardStamp = Date.now(); toast(r.message); if (input.isConnected) await render();
+    } catch (e) { toast(e.message, true); input.disabled = false; }
+  };
+}
+/* L'aperçu est la vraie carte, dessinée par le bot. ``v`` force le rechargement après un envoi. */
+let cardStamp = Date.now();
+function cardUrl(kind, pres) {
+  const checked = key => content().querySelector(`[data-welcome="${key}"]`)?.checked ?? pres[key];
+  const fond = content().querySelector(`[data-setting="${kind}_image_url"]`)?.value || 'preset:sentrix';
+  return guildUrl(`/welcome/card/${kind}?fond=${encodeURIComponent(fond)}&avatar=${checked('show_avatar') ? 1 : 0}&compteur=${checked('show_member_count') ? 1 : 0}&v=${cardStamp}`);
+}
 function messageTypeSwitch(mode, key = 'mode') {
-  return `<div class="field full"><span class="label">Type de message</span><div class="seg" role="radiogroup" aria-label="Type de message" data-mode-key="${esc(key)}"><button type="button" role="radio" aria-checked="${mode !== 'embed'}" data-mode="text" class="${mode !== 'embed' ? 'active' : ''}">Message texte</button><button type="button" role="radio" aria-checked="${mode === 'embed'}" data-mode="embed" class="${mode === 'embed' ? 'active' : ''}">Embed</button></div><small>${mode === 'embed' ? 'Un encadré avec titre, avatar et image.' : 'Un message texte, comme un membre l’écrirait.'}</small></div>`;
+  return `<div class="field full"><span class="label">Type de message</span><div class="seg" role="radiogroup" aria-label="Type de message" data-mode-key="${esc(key)}"><button type="button" role="radio" aria-checked="${mode !== 'embed'}" data-mode="text" class="${mode !== 'embed' ? 'active' : ''}">Message texte</button><button type="button" role="radio" aria-checked="${mode === 'embed'}" data-mode="embed" class="${mode === 'embed' ? 'active' : ''}">Carte</button></div><small>${mode === 'embed' ? 'Votre message, puis une image avec l’avatar et le nom.' : 'Un message texte, comme un membre l’écrirait.'}</small></div>`;
 }
 function layoutComposer(id) {
   const block = $(id)?.closest('.field');
@@ -55,30 +97,33 @@ async function renderWelcome() {
   const goodbyeMode = draft.goodbye_mode || pres.goodbye_mode || 'embed';
   if (state.sub === 'departs') {
     const embedMode = goodbyeMode === 'embed';
-    content().innerHTML = `<div class="grid">${await moduleHead('goodbye', 'Message envoyé quand un membre quitte le serveur.', 'Départs')}${card('', '', `<div class="fields">${channelField('Salon des départs', 'goodbye_channel', sv('goodbye_channel'), { full: true, embed: embedMode, hint: 'Le message de départ est envoyé dans ce salon.' })}${messageTypeSwitch(goodbyeMode, 'goodbye_mode')}<div class="field full"><div class="label-row"><label for="f-goodbye_message">Message</label><span class="counter"></span>${variablesButton('f-goodbye_message')}</div><textarea id="f-goodbye_message" data-setting="goodbye_message" maxlength="1000" rows="4" placeholder="${esc(GOODBYE_DEFAULT)}">${esc(sv('goodbye_message') || GOODBYE_DEFAULT)}</textarea></div>${previewBlock('goodbyePreview')}</div>`, 'full')}${embedMode ? advanced(card('Fond et présentation', 'Choisissez un des 3 fonds SentriX prédéfinis.', `<div class="fields">${field('Fond du départ', 'goodbye_image_url', eventBackgroundPreset(sv('goodbye_image_url')), { select: eventBackgroundOptions(sv('goodbye_image_url')), full: true, hint: 'Aucune image personnalisée : uniquement les modèles SentriX.' })}</div><label class="switch-row"><span class="switch-copy"><b>Afficher l’avatar du membre</b><span>En miniature de l’encadré.</span></span><input class="switch" data-welcome="show_avatar" type="checkbox" ${(draft.show_avatar ?? pres.show_avatar) ? 'checked' : ''}></label>`)) : ''}</div>`;
+    content().innerHTML = `<div class="grid">${await moduleHead('goodbye', 'Message envoyé quand un membre quitte le serveur.', 'Départs')}${card('', '', `<div class="fields">${channelField('Salon des départs', 'goodbye_channel', sv('goodbye_channel'), { full: true, embed: false, attach: embedMode, hint: 'Le message de départ est envoyé dans ce salon.' })}${messageTypeSwitch(goodbyeMode, 'goodbye_mode')}<div class="field full"><div class="label-row"><label for="f-goodbye_message">Message</label><span class="counter"></span>${variablesButton('f-goodbye_message')}</div><textarea id="f-goodbye_message" data-setting="goodbye_message" maxlength="1000" rows="4" placeholder="${esc(GOODBYE_DEFAULT)}">${esc(sv('goodbye_message') || GOODBYE_DEFAULT)}</textarea></div>${previewBlock('goodbyePreview')}</div>`, 'full')}${embedMode ? advanced(card('Carte', 'Choisissez un fond, ou envoyez votre image.', `<div class="fields">${backgroundField('goodbye', sv('goodbye_image_url'))}</div><label class="switch-row"><span class="switch-copy"><b>Afficher l’avatar du membre</b><span>Au centre de la carte.</span></span><input class="switch" data-welcome="show_avatar" type="checkbox" ${(draft.show_avatar ?? pres.show_avatar) ? 'checked' : ''}></label>`)) : ''}</div>`;
     bindEditable(); bindModuleButtons(); bindVariables(); bindChannelWarnings(); bindModeSwitch();
-    layoutComposer('goodbyePreview');
+    layoutComposer('goodbyePreview'); bindBackground('goodbye');
     bindPreview(content(), 'goodbyePreview', () => {
       const text = $('f-goodbye_message').value || GOODBYE_DEFAULT;
-      const avatar = content().querySelector('[data-welcome="show_avatar"]')?.checked ?? pres.show_avatar;
-      return embedMode ? { embed: { title: 'Départ d’un membre', description: text, color: '#6b7280', thumbnail: avatar ? 'avatar' : '', footer: 'SentriX' } } : { content: text };
+      return { content: `{member}\n${text}`, image: embedMode ? cardUrl('goodbye', pres) : '' };
     });
     return;
   }
   const mode = draft.mode || pres.mode || 'embed';
   const embedMode = mode === 'embed';
   const channelChosen = Boolean(sv('welcome_channel') && channelName(sv('welcome_channel')));
-  content().innerHTML = `<div class="grid">${await moduleHead('welcome', 'Message envoyé quand un membre arrive.', 'Bienvenue')}${card('', '', `<div class="fields">${channelField('Salon de bienvenue', 'welcome_channel', sv('welcome_channel'), { full: true, embed: embedMode, hint: 'Le message est envoyé dans ce salon, avec une mention du nouveau membre.' })}${messageTypeSwitch(mode)}${embedMode ? `<div class="field full"><div class="label-row"><label for="f-welcome-title">Titre de l’encadré</label>${variablesButton('f-welcome-title')}</div><input id="f-welcome-title" data-welcome="title" maxlength="256" value="${esc(draft.title ?? pres.title ?? '')}" placeholder="Bienvenue sur {server}"></div>` : ''}<div class="field full"><div class="label-row"><label for="f-welcome_message">Message</label><span class="counter"></span>${variablesButton('f-welcome_message')}</div><textarea id="f-welcome_message" data-setting="welcome_message" maxlength="2000" rows="4" placeholder="${esc(pres.default_text || '')}">${esc(sv('welcome_message') || pres.default_text || 'Bienvenue {member} sur {server} !')}</textarea></div>${previewBlock('welcomePreview')}</div><div class="toolbar"><button class="btn" type="button" id="welcomeTest" ${channelChosen ? '' : 'disabled'}>Envoyer un message test</button><small id="welcomeTestHint">${channelChosen ? `Envoyé dans ${esc(channelName(sv('welcome_channel')))}, visible de tous mais sans mention.` : 'Choisissez un salon et enregistrez pour pouvoir tester.'}</small></div>`, 'full')}${embedMode ? advanced(card('Fond et présentation', 'Choisissez un des 3 fonds SentriX prédéfinis.', `<div class="fields">${field('Fond de bienvenue', 'welcome_image_url', eventBackgroundPreset(sv('welcome_image_url')), { select: eventBackgroundOptions(sv('welcome_image_url')), full: true, hint: 'Aucune image personnalisée : uniquement les modèles SentriX.' })}</div><label class="switch-row"><span class="switch-copy"><b>Afficher l’avatar du membre</b><span>En miniature de l’encadré.</span></span><input class="switch" data-welcome="show_avatar" type="checkbox" ${(draft.show_avatar ?? pres.show_avatar) ? 'checked' : ''}></label><label class="switch-row"><span class="switch-copy"><b>Afficher le nombre de membres</b><span>Un champ « Membres » sous le message.</span></span><input class="switch" data-welcome="show_member_count" type="checkbox" ${(draft.show_member_count ?? pres.show_member_count) ? 'checked' : ''}></label>`)) : ''}</div>`;
+  content().innerHTML = `<div class="grid">${await moduleHead('welcome', 'Message envoyé quand un membre arrive.', 'Bienvenue')}${card('', '', `<div class="fields">${channelField('Salon de bienvenue', 'welcome_channel', sv('welcome_channel'), { full: true, embed: false, attach: embedMode, hint: 'Le message est envoyé dans ce salon, avec une mention du nouveau membre.' })}${messageTypeSwitch(mode)}${embedMode ? `<div class="field full"><div class="label-row"><label for="f-welcome-title">Titre</label>${variablesButton('f-welcome-title')}</div><input id="f-welcome-title" data-welcome="title" maxlength="256" value="${esc(draft.title ?? (pres.title === pres.default_title ? '' : pres.title) ?? '')}" placeholder="Facultatif, en gras au-dessus du message"></div>` : ''}<div class="field full"><div class="label-row"><label for="f-welcome_message">Message</label><span class="counter"></span>${variablesButton('f-welcome_message')}</div><textarea id="f-welcome_message" data-setting="welcome_message" maxlength="2000" rows="4" placeholder="${esc(embedMode ? pres.card_text[1] : pres.default_text)}">${esc(embedMode && sv('welcome_message') === pres.default_text ? '' : sv('welcome_message') || (embedMode ? '' : pres.default_text))}</textarea></div>${previewBlock('welcomePreview')}</div><div class="toolbar"><button class="btn" type="button" id="welcomeTest" ${channelChosen ? '' : 'disabled'}>Envoyer un message test</button><small id="welcomeTestHint">${channelChosen ? `Envoyé dans ${esc(channelName(sv('welcome_channel')))}, visible de tous mais sans mention.` : 'Choisissez un salon et enregistrez pour pouvoir tester.'}</small></div>`, 'full')}${embedMode ? advanced(card('Carte', 'Choisissez un fond, ou envoyez votre image.', `<div class="fields">${backgroundField('welcome', sv('welcome_image_url'))}</div><label class="switch-row"><span class="switch-copy"><b>Afficher l’avatar du membre</b><span>Au centre de la carte.</span></span><input class="switch" data-welcome="show_avatar" type="checkbox" ${(draft.show_avatar ?? pres.show_avatar) ? 'checked' : ''}></label><label class="switch-row"><span class="switch-copy"><b>Afficher le nombre de membres</b><span>« Membre n°… » sur la carte.</span></span><input class="switch" data-welcome="show_member_count" type="checkbox" ${(draft.show_member_count ?? pres.show_member_count) ? 'checked' : ''}></label>`)) : ''}</div>`;
   bindEditable(); bindModuleButtons(); bindVariables(); bindChannelWarnings(); bindModeSwitch();
   const compute = () => {
-    const text = ($('f-welcome_message').value || pres.default_text || '').replace(/\{(?:member|membre|mention|user)\}/gi, '{username}');
+    const raw = $('f-welcome_message').value || pres.default_text || '';
+    const text = raw.replace(/\{(?:member|membre|mention|user)\}/gi, '{username}');
     if (!embedMode) return { content: '{member}\n' + text };
-    const avatar = content().querySelector('[data-welcome="show_avatar"]')?.checked ?? pres.show_avatar;
+    const title = $('f-welcome-title').value.trim();
+    const titled = title && title !== pres.default_title ? `**${title}**\n` : '';
     const count = content().querySelector('[data-welcome="show_member_count"]')?.checked ?? pres.show_member_count;
-    const members = Number(state.guild?.guild?.members || 0);
-    return { content: '{member}', embed: { title: $('f-welcome-title').value || pres.default_title || 'Bienvenue sur {server}', description: text, thumbnail: avatar ? 'avatar' : '', fields: count ? [{ name: 'Membres', value: `${members} membre${members > 1 ? 's' : ''}` }] : [], footer: 'SentriX' } };
+    const body = raw === pres.default_text
+      ? pres.card_text[count ? 1 : 0]
+      : /\{(?:member|membre|mention|user)\}/i.test(raw) ? raw : `{member}\n${raw}`;
+    return { content: titled + body, image: cardUrl('welcome', pres) };
   };
-  layoutComposer('welcomePreview');
+  layoutComposer('welcomePreview'); bindBackground('welcome');
   bindPreview(content(), 'welcomePreview', compute);
   $('welcomeTest').onclick = async () => {
     if (hasDirty()) return toast('Enregistrez d’abord vos modifications, puis relancez le test.', true);

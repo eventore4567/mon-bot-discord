@@ -181,38 +181,24 @@ async def _run_send_welcome_pair():
     bot = _FakeBot(conf, presentation)
 
     ok_test, _ = await setup_v2_completion._send_welcome(bot, member, test=True)
-    embed_test = channel.send.call_args.kwargs["embed"]
+    carte_test = channel.send.call_args.kwargs["file"].fp.read()
     content_test = channel.send.call_args.kwargs["content"]
 
     channel.send.reset_mock()
     ok_real, _ = await setup_v2_completion._send_welcome(bot, member, test=False)
-    embed_real = channel.send.call_args.kwargs["embed"]
+    carte_real = channel.send.call_args.kwargs["file"].fp.read()
     content_real = channel.send.call_args.kwargs["content"]
 
-    return ok_test, ok_real, embed_test, embed_real, content_test, content_real
+    return ok_test, ok_real, carte_test, carte_real, content_test, content_real
 
 
-def test_preview_and_real_send_produce_the_identical_embed():
+def test_preview_and_real_send_produce_the_identical_message():
     import asyncio
 
-    ok_test, ok_real, embed_test, embed_real, content_test, content_real = asyncio.run(_run_send_welcome_pair())
+    ok_test, ok_real, carte_test, carte_real, content_test, content_real = asyncio.run(_run_send_welcome_pair())
 
     assert ok_test and ok_real
-    # Meme titre, meme description, meme couleur et meme carte : c'est
-    # exactement l'exigence "l'apercu = le message reel envoye sur Discord". embeds.brand()
-    # prefixe une barre decorative a la description (mise en forme commune a tout SentriX,
-    # sans rapport avec la bienvenue) : on verifie donc le contenu utile avec un "endswith"
-    # plutot qu'une egalite exacte a une chaine tapee a la main.
-    assert embed_test.title == embed_real.title == "Salut Jayden !"
-    assert embed_test.description == embed_real.description
-    assert embed_real.description.endswith("Bienvenue Jayden sur **Le Repaire** !")
-    assert embed_test.colour == embed_real.colour
-    assert embed_test.image.url == embed_real.image.url == "attachment://sentrix_welcome.png"
-    assert not embed_test.thumbnail.url
-    assert not embed_real.thumbnail.url
-    # Variable francaise remplacee, jamais laissee telle quelle dans le message envoye.
-    assert "{membre}" not in embed_real.description
-    assert "{serveur}" not in embed_real.description
-    # Seule difference attendue entre test et reel : le ping (content) au-dessus du panneau.
-    assert content_test is None
-    assert content_real == "<@111>"
+    # 21/12/2026 : la bienvenue est un texte et une carte, sans encadré. L'exigence ne
+    # change pas : l'aperçu est EXACTEMENT le message réel. Seul allowed_mentions differe.
+    assert content_test == content_real == "**Salut Jayden !**\nBienvenue <@111> sur **Le Repaire** !"
+    assert carte_test == carte_real

@@ -12,7 +12,7 @@ import aiohttp
 import discord
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-_SIZE = (1200, 420)
+_SIZE = (1200, 525)
 _MAX_BACKGROUND_BYTES = 8 * 1024 * 1024
 _TEXT = (250, 250, 252)
 _MUTED = (210, 212, 217)
@@ -179,22 +179,20 @@ def _fond_sentrix() -> Image.Image:
     return Image.alpha_composite(Image.alpha_composite(image, calque), halo)
 
 
-#: Filet d'accent par type de carte.
-_FILETS = {"welcome": (170, 150, 255), "level": (255, 196, 76), "goodbye": (150, 160, 190)}
+#: Anneau de l'avatar par type de carte.
+_ANNEAUX = {"welcome": (124, 92, 255), "level": (255, 196, 76), "goodbye": (150, 160, 190)}
 
 
 def _neutral_background(
     custom_bytes: bytes | None = None,
     preset: str | None = None,
 ) -> Image.Image:
-    """Fond plat SentriX. Les utilisateurs choisissent uniquement parmi 3 presets."""
+    """Image du serveur (utils/event_backgrounds.py) si elle existe, sinon fond SentriX."""
     if custom_bytes:
-        # Conservé uniquement pour compatibilité interne ; le dashboard et +setup
-        # n'acceptent plus d'URL ou d'image personnalisée.
         try:
             source = Image.open(io.BytesIO(custom_bytes)).convert("RGB")
             image = ImageOps.fit(source, _SIZE, method=Image.Resampling.LANCZOS).convert("RGBA")
-            shade = Image.new("RGBA", _SIZE, (0, 0, 0, 95))
+            shade = Image.new("RGBA", _SIZE, (0, 0, 0, 120))
             return Image.alpha_composite(image, shade)
         except Exception:
             pass
@@ -228,23 +226,21 @@ def _fit_text(draw: ImageDraw.ImageDraw, text: str, max_width: int, start_size: 
     return (value + "…") if value != clean else clean, font
 
 
-def _paste_avatar(canvas: Image.Image, avatar_bytes: bytes | None, name: str) -> None:
-    x, y, size = 88, 103, 214
-    ring = Image.new("RGBA", (size + 18, size + 18), (0, 0, 0, 0))
-    ImageDraw.Draw(ring).ellipse(
-        (2, 2, size + 15, size + 15),
-        fill=(19, 20, 24, 245),
-        outline=(108, 110, 116, 255),
-        width=5,
-    )
-    canvas.alpha_composite(ring, (x - 9, y - 9))
+def _paste_avatar(canvas: Image.Image, avatar_bytes: bytes | None, name: str, anneau=(124, 92, 255)) -> None:
+    size = 200
+    x, y = (_SIZE[0] - size) // 2, 52
+    # Dessiné en 4× puis réduit : ImageDraw ne lisse pas les cercles.
+    ring = Image.new("RGBA", ((size + 16) * 4, (size + 16) * 4), (0, 0, 0, 0))
+    ImageDraw.Draw(ring).ellipse((0, 0, ring.width - 1, ring.height - 1), fill=(*anneau, 255))
+    canvas.alpha_composite(ring.resize((size + 16, size + 16), Image.Resampling.LANCZOS), (x - 8, y - 8))
 
     if avatar_bytes:
         try:
             avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
             avatar = ImageOps.fit(avatar, (size, size), method=Image.Resampling.LANCZOS)
-            mask = Image.new("L", (size, size), 0)
-            ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+            mask = Image.new("L", (size * 4, size * 4), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, size * 4 - 1, size * 4 - 1), fill=255)
+            mask = mask.resize((size, size), Image.Resampling.LANCZOS)
             canvas.paste(avatar, (x, y), mask)
             return
         except Exception:
@@ -254,12 +250,12 @@ def _paste_avatar(canvas: Image.Image, avatar_bytes: bytes | None, name: str) ->
     draw.ellipse((x, y, x + size, y + size), fill=(44, 46, 54, 255))
     initial = (str(name or "?").strip()[:1] or "?").upper()
     font = _font(88, bold=True)
-    box = draw.textbbox((0, 0), initial, font=font)
     draw.text(
-        (x + (size - (box[2] - box[0])) / 2, y + 48),
+        (x + size / 2, y + size / 2),
         initial,
         font=font,
         fill=_TEXT,
+        anchor="mm",
     )
 
 
@@ -271,14 +267,12 @@ def build_member_event_card(
     background_preset: str | None = None,
     avatar_bytes: bytes | None = None,
     level: int | None = None,
+    member_number: int | None = None,
     language: str = "fr",
 ) -> discord.File:
-    """Carte sobre façon Discord : avatar rond, gros titre, zéro couleur néon."""
+    """Carte centrée : avatar cerclé, gros titre, nom, puis une ligne de contexte."""
     kind = str(kind or "welcome").casefold()
     image = _neutral_background(background_bytes, background_preset)
-    draw = ImageDraw.Draw(image, "RGBA")
-    _canvas, panel_color = _preset_palette(background_preset)
-
     name = str(
         getattr(member, "display_name", None)
         or getattr(member, "name", None)
@@ -287,63 +281,39 @@ def build_member_event_card(
     guild = getattr(member, "guild", None)
     server = str(getattr(guild, "name", None) or "le serveur").strip()
 
-    # Cadre simple, plat, identique pour les trois cartes.
-    sentrix = background_bytes is None and str(background_preset or DEFAULT_PRESET) in (DEFAULT_PRESET, "") \
-        or str(background_preset or "") not in EVENT_BACKGROUND_PRESETS
-    # Calque à part : sur une image RGBA, ImageDraw REMPLACE les pixels au lieu
-    # de les mélanger ; un panneau translucide sortait opaque.
-    panneau = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    ImageDraw.Draw(panneau).rounded_rectangle(
-        (34, 38, 1166, 382),
-        radius=24,
-        fill=(10, 8, 34, 110) if sentrix and background_bytes is None
-        else (*panel_color, 255) if background_bytes is None else (15, 16, 18, 145),
-        outline=(255, 255, 255, 70) if sentrix else (*_BORDER, 255),
-        width=2,
-    )
-    image.alpha_composite(panneau)
+    _paste_avatar(image, avatar_bytes, name, _ANNEAUX.get(kind, _ANNEAUX["welcome"]))
     draw = ImageDraw.Draw(image, "RGBA")
-    draw.rounded_rectangle((365, 86, 445, 92), radius=3, fill=(*_FILETS.get(kind, _FILETS["welcome"]), 255))
-    _paste_avatar(image, avatar_bytes, name)
 
-    x = 365
-    # Le NOM est l'élément principal, et il n'était pas dessiné du tout : la
-    # carte affichait « Bienvenue / sur le serveur Discord / Le Repaire » sans
-    # jamais nommer la personne accueillie. Il ne servait qu'à l'initiale de
-    # l'avatar. Une carte de bienvenue qui ne dit pas qui arrive ne fait rien.
-    #
-    # Trois niveaux, donc trois tailles : un libellé discret, le nom en grand,
-    # le contexte en dessous. Avant, les trois lignes se valaient et la carte
-    # n'avait aucune hiérarchie.
+    # Trois niveaux, donc trois tailles : ce qui se passe, QUI, et le contexte. La carte
+    # doit toujours nommer la personne ; elle ne le faisait pas à ses débuts.
     english = str(language or "fr").casefold().startswith("en")
     if kind == "level":
         current_level = max(1, int(level or 1))
-        libelle = "Level reached" if english else "Niveau atteint"
-        vedette = f"Level {current_level}" if english else f"Niveau {current_level}"
-        detail = name
+        libelle = f"LEVEL {current_level}" if english else f"NIVEAU {current_level}"
+        detail = server
         filename = "sentrix_level_up.png"
     elif kind == "goodbye":
-        libelle = "Goodbye" if english else "À bientôt"
-        vedette = name
+        libelle = "GOODBYE" if english else "AU REVOIR"
         detail = f"left {server}" if english else f"a quitté {server}"
         filename = "sentrix_goodbye.png"
     else:
-        libelle = "Welcome" if english else "Bienvenue"
-        vedette = name
-        detail = f"joined {server}" if english else f"vient de rejoindre {server}"
+        libelle = "WELCOME" if english else "BIENVENUE"
+        if member_number:
+            detail = f"Member #{member_number}" if english else f"Membre n°{member_number}"
+        else:
+            detail = f"joined {server}" if english else f"vient de rejoindre {server}"
         filename = "sentrix_welcome.png"
 
-    libelle_text, libelle_font = _fit_text(draw, libelle, 760, 30, 22)
-    draw.text((x, 104), libelle_text, font=libelle_font, fill=_MUTED)
-
-    vedette_text, vedette_font = _fit_text(draw, vedette, 760, 66, 34)
-    draw.text((x, 150), vedette_text, font=vedette_font, fill=_TEXT)
-
-    detail_text, detail_font = _fit_text(draw, detail, 760, 32, 22)
-    draw.text((x, 240), detail_text, font=detail_font, fill=_MUTED)
+    for texte, y, taille, mini, couleur in (
+        (libelle, 326, 76, 40, _TEXT), (name, 398, 50, 28, _TEXT), (detail, 456, 32, 22, _MUTED),
+    ):
+        texte, police = _fit_text(draw, texte, 1040, taille, mini)
+        # Ombre portée : le texte reste lisible sur une image personnalisée claire.
+        draw.text((_SIZE[0] / 2 + 2, y + 3), texte, font=police, fill=(0, 0, 0, 150), anchor="mm")
+        draw.text((_SIZE[0] / 2, y), texte, font=police, fill=couleur, anchor="mm")
 
     output = io.BytesIO()
-    image.convert("RGB").save(output, format="PNG", optimize=True)
+    image.convert("RGB").save(output, format="PNG")
     output.seek(0)
     return discord.File(output, filename=filename)
 

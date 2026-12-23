@@ -52,6 +52,7 @@ def api(monkeypatch):
     class FakeWelcome:
         WELCOME_DEFAULT_TITLE = "Bienvenue sur {server}"
         WELCOME_DEFAULT_TEXT = "Bienvenue {member} !"
+        _modele_carte = staticmethod(lambda language, compteur, n: f"carte {compteur}")
 
         @staticmethod
         async def _welcome_presentation(bot, guild_id):
@@ -71,6 +72,10 @@ def api(monkeypatch):
         return FakeWelcome
 
     monkeypatch.setattr(dashboard, "_welcome_module", module)
+    # 21/12/2026 : l'aperçu suit la langue du serveur, lue en base.
+    from cogs import language_runtime
+
+    monkeypatch.setattr(language_runtime, "get_language", mock.AsyncMock(return_value="fr"))
     return saved, calls
 
 
@@ -86,6 +91,7 @@ def test_get_returns_presentation_and_real_variables(api):
     assert status == 200
     assert data["title"] == "Bienvenue sur {server}"
     assert data["variables"] == ["{member}", "{username}", "{display_name}", "{server}", "{member_count}"]
+    assert data["card_text"] == {"1": "carte True", "0": "carte False"}
 
 
 def test_put_saves_through_the_cog_function(api):

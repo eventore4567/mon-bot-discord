@@ -1,6 +1,6 @@
 """Bienvenue / Départs : mode « message simple » (choisi depuis le dashboard).
 
-Le mode par défaut reste l'encadré historique ; en mode ``text`` le bot envoie le texte seul,
+Le mode par défaut est la carte (texte puis image, sans encadré depuis le 21/12/2026) ; en mode ``text`` le bot envoie le texte seul,
 avec la mention en tête hors test. Le champ Membres de l'encadré est correctement accordé.
 """
 from __future__ import annotations
@@ -55,17 +55,18 @@ def test_text_mode_sends_plain_content_without_embed():
     assert channel.send.call_args.kwargs["content"] == "Bienvenue Jayden sur Le Repaire !"
 
 
-def test_default_and_legacy_rows_stay_in_embed_mode():
+def test_default_and_legacy_rows_use_the_card():
     channel = _fake_channel()
     guild = _guild(channel, members=1)
-    # Ligne historique sans colonne mode → encadré, comme avant.
+    # Ligne historique sans colonne mode → carte.
     bot = _FakeBot({"welcome_channel": 42, "welcome_message": "Salut {member}"}, {"title": "Titre", "show_avatar": 1, "show_member_count": 1})
     ok, _ = asyncio.run(setup_v2_completion._send_welcome(bot, _member(guild), test=False))
     assert ok
-    embed = channel.send.call_args.kwargs["embed"]
-    assert embed.title == "Titre"
-    assert not embed.fields
-    assert embed.image.url == "attachment://sentrix_welcome.png"
+    # 21/12/2026 : le titre choisi reste, en gras au-dessus du texte ; l'encadré disparaît.
+    kwargs = channel.send.call_args.kwargs
+    assert "embed" not in kwargs
+    assert kwargs["content"] == "**Titre**\nSalut <@111>"
+    assert kwargs["file"].filename == "sentrix_welcome.png"
 
 
 def test_goodbye_text_mode_sends_plain_content():
@@ -81,7 +82,7 @@ def test_goodbye_text_mode_sends_plain_content():
 
 
 
-def test_goodbye_embed_uses_same_visual_shell_as_welcome():
+def test_goodbye_card_uses_same_visual_shell_as_welcome():
     channel = _fake_channel()
     guild = _guild(channel, members=12)
     bot = _FakeBot(
@@ -101,8 +102,7 @@ def test_goodbye_embed_uses_same_visual_shell_as_welcome():
     result = asyncio.run(setup_v2_completion._send_goodbye(bot, _member(guild), test=True))
     assert result is channel
     kwargs = channel.send.call_args.kwargs
-    assert kwargs["embed"].title == "Un membre vient de partir"
-    assert kwargs["embed"].image.url == "attachment://sentrix_goodbye.png"
-    assert kwargs["embed"].colour.value == 0x4E5058
-    assert kwargs["content"] is None
-    assert kwargs["file"] is not None
+    # 21/12/2026 : même forme que la bienvenue, texte puis carte.
+    assert "embed" not in kwargs
+    assert kwargs["content"] == "jayden a quitté Le Repaire."
+    assert kwargs["file"].filename == "sentrix_goodbye.png"

@@ -70,7 +70,8 @@ def test_welcome_card_png_renders_actual_english_labels():
     )._fit_text) as fitted:
         f = build_member_event_card(member, kind="welcome", language="en")
     labels = [call.args[1] for call in fitted.call_args_list]
-    assert labels[:3] == ["Welcome", "Tomioka", "joined Misara"]
+    # 21/12/2026 : titre en capitales sur la carte centrée.
+    assert labels[:3] == ["WELCOME", "Tomioka", "joined Misara"]
     with Image.open(f.fp) as png:
         assert png.format == "PNG"
         assert png.size[0] >= 1000
@@ -82,6 +83,7 @@ async def test_english_welcome_published_and_french_custom_welcome_preserved():
     guild = Mock(spec=discord.Guild)
     guild.id = 900
     guild.name = "Misara"
+    guild.member_count = 12
     guild.me = Mock()
     channel = Mock(spec=discord.TextChannel)
     channel.mention = "#welcome"
@@ -120,9 +122,9 @@ async def test_english_welcome_published_and_french_custom_welcome_preserved():
                        AsyncMock(return_value=(channel, None))):
                 ok, _ = await setup_v2_completion._send_welcome(bot, member, test=True)
     assert ok
-    embed = channel.send.await_args.kwargs["embed"]
-    assert embed.title == "Welcome to Misara"
-    assert embed.description == "Welcome to **Misara**."
+    # 21/12/2026 : une ligne de texte et la carte, sans encadré.
+    assert "embed" not in channel.send.await_args.kwargs
+    assert channel.send.await_args.kwargs["content"] == "Welcome <@777> to **Misara**! You are member **#12** 🎉"
     card = channel.send.await_args.kwargs["file"]
     with Image.open(card.fp) as png:
         assert png.format == "PNG"
