@@ -969,7 +969,7 @@ class TicketRoleSelect(discord.ui.RoleSelect):
     async def callback(self, interaction):
         value = self.values[0].id if self.values else None
         await self.owner.bot.db.execute(
-            "UPDATE ticket_types SET staff_role_id = ? WHERE guild_id = ? AND id = ?",
+            "UPDATE ticket_types SET staff_role_id = NULLIF(?, guild_id) WHERE guild_id = ? AND id = ?",
             (value, self.owner.guild.id, self.owner.selected_ticket),
         )
         await self.owner.audit(interaction.user.id, "ticket_support", value)

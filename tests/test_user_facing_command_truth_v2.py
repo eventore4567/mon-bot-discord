@@ -117,8 +117,12 @@ def test_setup_visible_text_prefers_current_centers():
 def test_ticket_hub_does_not_send_users_to_pruned_manual_commands():
     source = _read("cogs/tickets.py")
     update = _read("sentrix_product_update.py")
-    assert "Panel **{name_input.value}** créé" in source
-    assert "PanelEditView(self.cog, panel_id, inter.user.id)" in source
+    # 23/12/2026 : « Nouveau panneau » ouvre un seul formulaire (types, salon, équipe…) puis
+    # l'éditeur, au lieu d'un nom suivi d'un message par réglage. Et +ticketsetup n'existe
+    # plus : aucun texte affiché ne doit y renvoyer.
+    assert "await self.cog.ouvrir_creation(interaction)" in source
+    assert "PanelEditView(self, panel_id, author_id, types, salon)" in source
+    assert "`+ticketsetup`" not in source.split("def lire_types", 1)[1]
     assert 'label="Ajouter un type de ticket"' in source
     assert "PanelAddTypeModal(self.cog, self.panel_id, interaction.guild.id)" in source
     assert "Ajoutez-en depuis l’éditeur du panel dans `+ticketsetup`" not in source

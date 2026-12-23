@@ -26,7 +26,8 @@ def fake_member(user_id: int, *, admin=False, manage=False, roles=()):
 
 
 def test_only_server_staff_may_open_transcripts():
-    guild = SimpleNamespace(owner_id=OWNER)
+    # 23/12/2026 : un vrai serveur a un identifiant, qui est aussi celui de @everyone.
+    guild = SimpleNamespace(id=1, owner_id=OWNER)
     assert staff_may_view(fake_member(OWNER), guild, None)
     assert staff_may_view(fake_member(STAFF, admin=True), guild, None)
     assert staff_may_view(fake_member(STAFF, manage=True), guild, None)

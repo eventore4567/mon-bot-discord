@@ -160,7 +160,7 @@ async def _ticket_staff_allowed(bot: commands.Bot, interaction, ticket) -> bool:
             (ticket["type_id"], guild.id),
         )
     staff_role_id = int(type_row["staff_role_id"] or 0) if type_row else 0
-    if staff_role_id and any(role.id == staff_role_id for role in member.roles):
+    if staff_role_id not in (0, guild.id) and any(role.id == staff_role_id for role in member.roles):
         return True
     conf = await bot.db.get_guild_config(guild.id)
     mod_role_id = int(conf["mod_role"] or 0) if conf else 0
