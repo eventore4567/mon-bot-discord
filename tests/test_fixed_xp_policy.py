@@ -1,4 +1,8 @@
-"""The server may enable XP, but SentriX alone controls its automatic rate."""
+"""Le gain d'XP automatique reste borné par SentriX.
+
+23/12/2026 : l'utilisateur a demandé de pouvoir régler le gain et le délai depuis le dashboard.
+Avant, tout réglage était refusé. Ce qui reste garanti : les anciennes valeurs sans borne encore
+en base sont ignorées, et seules des valeurs bornées passent (test_niveaux_remise_a_zero.py)."""
 import ast
 import os
 from pathlib import Path
@@ -41,19 +45,23 @@ def test_no_amount_selector_in_stats_config():
     ast.parse(source)
     assert "class StatsXPModal" not in source
     assert 'custom_id="cfg:edit_xp"' not in source
-    assert "gained = random.randint(XP_MIN_FALLBACK, XP_MAX_FALLBACK)" in source
-    assert "cooldown = XP_COOLDOWN_FALLBACK" in source
+    # 23/12/2026 : montants et délai passent par bareme(), qui borne le réglage du serveur.
+    assert "gained = random.randint(*levels_service.bareme(settings)[:2])" in source
+    assert "cooldown = levels_service.bareme(settings)[2]" in source
 
 
-def test_dashboard_rejects_custom_auto_rates():
+def test_dashboard_only_accepts_bounded_rates():
     source = (ROOT / "web/dashboard_api_community.py").read_text(encoding="utf-8")
     ast.parse(source)
-    assert 'if any(key in payload for key in ("xp_min", "xp_max", "xp_cooldown", "xp_multiplier")):' in source
+    # 23/12/2026 : le réglage est accepté, mais borné ; le multiplicateur n'existe toujours pas.
+    assert '_int(payload.get("xp_max"), 1, levels_service.XP_GAIN_MAX' in source
+    assert "levels_service.XP_DELAI_MIN, levels_service.XP_DELAI_MAX" in source
+    assert "xp_multiplier" not in source
 
 
-def test_dashboard_xp_controls_removed():
+def test_dashboard_has_no_free_multiplier():
     source = (ROOT / "web/dashboard_ui/js/35_community.js").read_text(encoding="utf-8")
-    assert 'id="lvMin"' not in source
-    assert 'id="lvMax"' not in source
-    assert 'id="lvCd"' not in source
+    # 23/12/2026 : minimum, maximum et délai sont de retour, bornés dès la saisie.
+    assert 'id="lvXpMax" type="number" min="1" max="100"' in source
+    assert 'id="lvXpDelay" type="number" min="10" max="3600"' in source
     assert "field('Multiplicateur XP'" not in source

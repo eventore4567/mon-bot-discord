@@ -124,7 +124,9 @@ async def executer_actions(bot, message: discord.Message, name: str) -> list[str
                 if levels is None or not hasattr(levels, "_apply_xp_delta"):
                     echecs.append("module niveaux indisponible")
                     continue
-                await levels._apply_xp_delta(guild.id, member.id, value)
+                _xp, _niveau, monte = await levels._apply_xp_delta(guild.id, member.id, value)
+                if monte:
+                    await levels._assign_level_role(guild, member, await bot.db.get_stats_settings(guild.id))
         except discord.HTTPException:
             echecs.append(f"{LIBELLES.get(kind, kind)} refusé par Discord")
         except Exception:

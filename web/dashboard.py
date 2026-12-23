@@ -346,7 +346,7 @@ async def _guild_metrics(db, guild_id: int) -> dict:
     queries = {
         "warnings": "SELECT COUNT(*) AS n FROM warnings WHERE guild_id = ?",
         "open_tickets": "SELECT COUNT(*) AS n FROM tickets WHERE guild_id = ? AND status = 'ouvert'",
-        "profiles": "SELECT COUNT(*) AS n FROM levels WHERE guild_id = ?",
+        "profiles": "SELECT COUNT(*) AS n FROM levels WHERE guild_id = ? AND (level > 0 OR xp > 0)",
         "economy_accounts": "SELECT COUNT(*) AS n FROM economy WHERE guild_id = ?",
         "commands_24h": "SELECT COUNT(*) AS n FROM command_logs WHERE guild_id = ? AND timestamp >= ?",
     }

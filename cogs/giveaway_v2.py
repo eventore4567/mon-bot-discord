@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import random
 import time
 from dataclasses import dataclass, field
@@ -18,6 +19,8 @@ from discord.ext import commands, tasks
 from utils import helpers
 from utils import sentrix_emojis as sxemoji
 from utils import sentrix_panels as panels
+
+logger = logging.getLogger("bot.giveaway")
 
 
 SCHEMA = (
@@ -720,6 +723,19 @@ class GiveawayBuilderView(discord.ui.View):
         )
         await panels.editer(interaction.response, panneau)
 
+    async def on_timeout(self) -> None:
+        """Sans ça, le panneau restait affiché avec des boutons morts."""
+        if self.message is None or self._published_url:
+            return
+        try:
+            await panels.editer(self.message, panels.depuis_embed(discord.Embed(
+                title="Création expirée",
+                description="Aucun giveaway n’a été publié. Relancez `/giveaway create` pour recommencer.",
+                colour=discord.Colour.dark_grey(),
+            )))
+        except discord.HTTPException:
+            pass
+
 
 class AdvancedGiveawayView(discord.ui.View):
     def __init__(self, count: int | None = None):
@@ -1032,6 +1048,12 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
             winners=winners if winners is not None else _ids(row["winners_json"]),
         )
 
+    async def messages_actifs(self, channel_id: int) -> set[int]:
+        """Panneaux de giveaway en cours dans un salon : +clear ne les efface pas."""
+        lignes = await self.bot.db.fetchall(
+            "SELECT message_id FROM giveaways_v2 WHERE channel_id=? AND status='actif'", (channel_id,))
+        return {int(ligne["message_id"]) for ligne in lignes}
+
     async def publish(self, guild: discord.Guild, state: BuilderState, author) -> discord.Message:
         await self.ensure_schema()
         missing = self.missing_base(state)
@@ -1091,6 +1113,7 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
             except (discord.Forbidden, discord.NotFound, discord.HTTPException, AttributeError):
                 pass
             raise
+        logger.info("Giveaway publié guild=%s salon=%s message=%s fin=%s", guild.id, channel.id, msg.id, end_at)
         if state.ping_role_id:
             try:
                 await channel.send(
@@ -1283,8 +1306,9 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
                     await original.edit(view=None)
                 else:
                     await panels.editer(original, finished_panel)
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                pass
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
+                logger.info("Giveaway terminé, panneau introuvable ou bloqué guild=%s message=%s : %s",
+                            guild.id, fresh["message_id"], exc)
 
             # Une seule annonce "Félicitations" par giveaway. Un reroll met à
             # jour ce même message au lieu d'en créer un nouveau.

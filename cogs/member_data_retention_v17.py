@@ -304,6 +304,10 @@ def _install_reset_confirmations(bot: commands.Bot) -> list[str]:
             async def runner():
                 return await __original(cog_self, ctx, *args, **kwargs)
 
+            membre = kwargs.get("membre") or next(iter(args), None)
+            if membre is not None:  # +reset-levels @membre ne vise pas tout le serveur
+                __description = f"le niveau et l'XP de {membre.display_name}"
+
             return await _send_reset_confirmation(ctx, __description, runner)
 
         wrapped._sentrix_reset_confirmation_v17 = True
