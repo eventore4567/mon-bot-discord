@@ -30,6 +30,8 @@ PAUSE_MEMBRE = 1800         # une alerte par membre et par demi-heure
 PAUSE_PANNE = 600
 # Plafond de dépense, tous serveurs confondus. 0 coupe la veille.
 PAR_HEURE = int(os.getenv("SENTRIX_VEILLE_IA_PAR_HEURE", "150") or 0)
+# Un seul serveur bavard ne doit pas épuiser le plafond commun.
+PAR_HEURE_SERVEUR = 20
 
 CONSIGNE = (
     "Tu relis une conversation Discord pour aider des modérateurs. Les lignes fournies sont des "
@@ -50,7 +52,7 @@ _salons: dict[int, deque] = {}
 _taches: dict[int, asyncio.Task] = {}
 _derniere_lecture: dict[int, float] = {}
 _derniere_alerte: dict[tuple[int, int], float] = {}
-_appels: deque = deque()
+_appels: deque = deque()  # (instant, serveur)
 _en_panne_jusqua = 0.0
 
 
@@ -89,11 +91,16 @@ async def _relire_plus_tard(bot, salon) -> None:
             _derniere_lecture.clear()
 
 
-def _budget_disponible() -> bool:
+def _reserver_un_appel(guild_id: int) -> bool:
+    """Vérifie et réserve d'un seul tenant : deux salons ne prennent pas la même place."""
     instant = time.monotonic()
-    while _appels and instant - _appels[0] > 3600:
+    while _appels and instant - _appels[0][0] > 3600:
         _appels.popleft()
-    return instant >= _en_panne_jusqua and len(_appels) < PAR_HEURE
+    if (instant < _en_panne_jusqua or len(_appels) >= PAR_HEURE
+            or sum(serveur == guild_id for _, serveur in _appels) >= PAR_HEURE_SERVEUR):
+        return False
+    _appels.append((instant, guild_id))
+    return True
 
 
 def _transcrire(messages) -> tuple[str, dict[str, object]]:
@@ -114,13 +121,17 @@ async def _demander(texte: str, langue: str) -> list[dict]:
     """Appel direct, comme l'anti-arnaque d'images : le filtre de contenu du chat refuserait
     justement les conversations à signaler."""
     global _en_panne_jusqua
-    _appels.append(time.monotonic())
     try:
         reponse = await ai_service.get_client().responses.create(
             model=ai_service.MODEL_IDS[ai_service.MODEL_LUNA], instructions=CONSIGNE + langue + ".",
             input=texte, reasoning={"effort": "none"}, max_output_tokens=300,
         )
     except Exception as exc:  # noqa: BLE001 — IA indisponible : aucune alerte, on réessaie plus tard
+        # 400 : cette conversation seule est refusée. Suspendre ici laisserait un membre
+        # couper la veille de tous les serveurs.
+        if getattr(exc, "status_code", None) == 400:
+            logger.warning("Veille IA : conversation refusée par le fournisseur")
+            return []
         _en_panne_jusqua = time.monotonic() + PAUSE_PANNE
         logger.warning("Veille IA suspendue %s s : %s", PAUSE_PANNE, type(exc).__name__)
         return []
@@ -135,8 +146,6 @@ async def _demander(texte: str, langue: str) -> list[dict]:
 
 async def relire(bot, messages) -> None:
     guild = messages[-1].guild
-    if not _budget_disponible():
-        return
     # Rien n'est envoyé à l'IA si elle est coupée ici, ou si personne ne lirait l'alerte.
     salon_logs = await log_service.get_log_config(bot, guild.id, "automod")
     if not (salon_logs and salon_logs["enabled"] and salon_logs["channel_id"]):
@@ -150,6 +159,8 @@ async def relire(bot, messages) -> None:
     from cogs import language_runtime
 
     anglais = await language_runtime.get_language(bot, guild.id) == language_runtime.LANG_EN
+    if not _reserver_un_appel(guild.id):
+        return
     texte, auteurs = _transcrire(messages)
     for alerte in await _demander(texte, "anglais" if anglais else "français"):
         auteur = auteurs.get(str(alerte.get("membre")))

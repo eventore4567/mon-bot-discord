@@ -142,10 +142,19 @@ def test_un_message_recu_pendant_la_relecture_en_programme_une_autre(scene):
     assert scene.creer.await_count == 2
 
 
-def test_l_arbitre_d_automod_lit_les_messages_sexuels(monkeypatch):
-    """Le filtre de contenu du chat lui cachait « jte viol » et « sale bite »."""
-    creer = AsyncMock(return_value=SimpleNamespace(output_text="OFFENSANT", id="r", usage=None))
-    monkeypatch.setattr(ai_service, "get_client", lambda: SimpleNamespace(responses=SimpleNamespace(create=creer)))
-    lire = getattr(ai_service.generate, "_sentrix_original", ai_service.generate)
-    assert asyncio.run(lire("sale bite", command="sentrix-moderation-contexte")).text == "OFFENSANT"
-    assert asyncio.run(lire("sale bite", command="sentrix")).error == ai_service.ERROR_SENSITIVE_CONTENT
+def test_une_conversation_refusee_ne_coupe_pas_la_veille_des_autres(scene):
+    refus = RuntimeError("refus")
+    refus.status_code = 400  # comme openai.BadRequestError
+    scene.creer.side_effect = refus
+    _jouer(scene, _capture())
+    _jouer(scene, _capture())
+    assert scene.creer.await_count == 2
+
+
+def test_un_serveur_n_epuise_pas_le_plafond_des_autres(monkeypatch):
+    veille_ia._appels.clear()
+    monkeypatch.setattr(veille_ia, "_en_panne_jusqua", 0.0)
+    accordes = [veille_ia._reserver_un_appel(1) for _ in range(veille_ia.PAR_HEURE_SERVEUR + 5)]
+    assert accordes.count(True) == veille_ia.PAR_HEURE_SERVEUR
+    assert veille_ia._reserver_un_appel(2)
+    veille_ia._appels.clear()

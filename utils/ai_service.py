@@ -901,9 +901,7 @@ async def generate(
     directement avec son propre budget) peut le préciser sans changer le comportement de
     tous les autres appelants."""
     filtered_text = _latest_user_text(prompt)
-    # 23/12/2026 : l'arbitre d'AutoMod juge des messages déjà détectés ; ce filtre lui
-    # cachait « sale bite » ou « jte viol », donc le contexte n'était jamais lu.
-    if command != "sentrix-moderation-contexte" and contains_sensitive_content(filtered_text):
+    if contains_sensitive_content(filtered_text):
         logger.info(
             "Demande bloquée par le filtre de contenu — commande=%s guild=%s salon=%s utilisateur=%s",
             command, guild_id, channel_id, user_id,
