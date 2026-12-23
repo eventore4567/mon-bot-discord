@@ -45,12 +45,12 @@ async def main() -> int:
 
     dashboard._manageable_guild = manageable
     dashboard._require_csrf = lambda request, session: None
-    app = {"bot": bot, "dashboard_module": dashboard, "write_limits": {}}
+    app = {"bot": bot, "dashboard_module": dashboard}
 
     async def enregistrer(**valeurs) -> tuple[int, dict]:
-        app["write_limits"].clear()
         requete = make_mocked_request("POST", f"/api/guilds/{h.GID}/v62", match_info={"guild_id": str(h.GID)},
-                                      app=app, headers={"Content-Type": "application/json"})
+                                      # deux administrateurs : le limiteur est propre à chaque session
+                                      app={**app, "write_limits": {}}, headers={"Content-Type": "application/json"})
 
         async def lire():
             return {"action": "ticket_form_save", **valeurs}
@@ -121,6 +121,26 @@ async def main() -> int:
     rendu = [e.content for e in carte.walk_children() if isinstance(e, discord.ui.TextDisplay)]
     check(sum(t.count("y" * maxima[0]) for t in rendu) == 5 and sum(map(len, rendu)) <= 4000,
           "5 réponses au maximum : aucune coupée, limite Discord respectée", f"{maxima} {sum(map(len, rendu))}")
+
+    for signe in ("*", "@", "`"):
+        carte = ticket_panels_v3.opening_card(ticket_number=1, ticket_type="Aide", opener=guild.me, description="d" * 300,
+                                              answers=[(f"Q{i}" + "_" * 43, f"début{i}" + signe * (n - 9) + f"fin{i}")
+                                                       for i, n in enumerate(maxima)])
+        rendu = "".join(e.content for e in carte.walk_children() if isinstance(e, discord.ui.TextDisplay))
+        check(all(f"début{i}" in rendu and f"fin{i}" in rendu for i in range(5)) and len(rendu) <= 4000,
+              f"5 réponses pleines de « {signe} » restent toutes visibles", str(len(rendu)))
+
+    executer = bot.db.execute
+
+    async def lent(*args):
+        await asyncio.sleep(0.005)
+        return await executer(*args)
+    bot.db.execute = lent
+    listes = [[{"label": f"{admin}{i}"} for i in range(5)] for admin in "AB"]
+    await asyncio.gather(*(enregistrer(type_id=aide, enabled=True, questions=liste) for liste in listes))
+    bot.db.execute = executer
+    check(await labels(aide) in [[q["label"] for q in liste] for liste in listes],
+          "deux enregistrements simultanés : une seule liste reste", str(await labels(aide)))
 
     await enregistrer(type_id=achat, apply_all=True, enabled=True, title="Votre offre", questions=QUESTIONS[:2])
     check(await labels(achat) == await labels(aide) == ["Pseudo Roblox", "Caution proposée"], "« Appliquer à tous les types »")

@@ -6,6 +6,7 @@ publie le vrai ``VerifyView``. Aucun bouton « Ouvrir » ne renvoie vers une vie
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -16,6 +17,8 @@ from aiohttp import web
 from database.db import now
 
 logger = logging.getLogger("bot.dashboard-v62-dense")
+#: Deux enregistrements simultanés garderaient les deux listes de questions.
+_FORMULAIRES = asyncio.Lock()
 _INSTALLED_BACKEND = False
 
 
@@ -381,7 +384,7 @@ async def handle_v62_post(request: web.Request) -> web.Response:
             return dashboard._json_error("Ajoutez au moins une question pour activer le formulaire.", 400)
         questions = []
         # Toutes les réponses tiennent ensemble dans la carte du ticket : rien n'est coupé.
-        plafond = min(1000, 2600 // max(1, len(recues)))
+        plafond = min(1000, 2250 // max(1, len(recues)))
         for position, question in enumerate(recues):
             label = str(question.get("label") or "").strip()[:45]
             if not label:
@@ -397,18 +400,19 @@ async def handle_v62_post(request: web.Request) -> web.Response:
             cibles = [int(row["id"]) for row in await db.fetchall(
                 "SELECT id FROM ticket_types WHERE guild_id=? AND panel_id=?", (guild.id, type_row["panel_id"]))]
         titre = str(payload.get("title") or "").strip()[:45]
-        for cible in cibles:
-            anciennes = [int(row["id"]) for row in await db.fetchall(
-                "SELECT id FROM ticket_form_questions WHERE ticket_type_id=?", (cible,))]
-            for question in questions:
-                await db.execute(
-                    "INSERT INTO ticket_form_questions (ticket_type_id,position,label,placeholder,style,required,min_length,max_length) VALUES (?,?,?,?,?,?,?,?)",
-                    (cible, *question),
-                )
-            # Les anciennes partent après : une coupure au milieu ne perd aucune question.
-            for ancienne in anciennes:
-                await db.execute("DELETE FROM ticket_form_questions WHERE id=?", (ancienne,))
-            await db.execute("UPDATE ticket_types SET use_form=?, form_title=? WHERE id=? AND guild_id=?", (enabled, titre, cible, guild.id))
+        async with _FORMULAIRES:
+            for cible in cibles:
+                anciennes = [int(row["id"]) for row in await db.fetchall(
+                    "SELECT id FROM ticket_form_questions WHERE ticket_type_id=?", (cible,))]
+                for question in questions:
+                    await db.execute(
+                        "INSERT INTO ticket_form_questions (ticket_type_id,position,label,placeholder,style,required,min_length,max_length) VALUES (?,?,?,?,?,?,?,?)",
+                        (cible, *question),
+                    )
+                # Les anciennes partent après : une coupure au milieu ne perd aucune question.
+                for ancienne in anciennes:
+                    await db.execute("DELETE FROM ticket_form_questions WHERE id=?", (ancienne,))
+                await db.execute("UPDATE ticket_types SET use_form=?, form_title=? WHERE id=? AND guild_id=?", (enabled, titre, cible, guild.id))
         return web.json_response({"ok": True, "message": "Formulaire enregistré." if len(cibles) == 1 else f"Formulaire appliqué à {len(cibles)} types."})
 
     if action == "ticket_question_save":
