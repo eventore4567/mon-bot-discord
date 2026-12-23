@@ -93,7 +93,9 @@ class ApplyXpDeltaTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["xp"], 80)
         self.assertEqual({r[0] for r in results}, {40, 80})
 
-    async def test_verrou_est_bien_par_membre_pas_partage_entre_membres(self):
+    async def test_verrou_est_partage_par_tout_le_serveur(self):
+        """23/12/2026 : le verrou était par membre. La remise à zéro du serveur ne pouvait donc
+        pas arrêter un membre encore sans verrou, dont l'ancien niveau revenait."""
         other_user_id = 99
         results = await asyncio.gather(
             levels_service.apply_xp_delta(self.db, self.locks, self.guild_id, self.user_id, 30),
@@ -101,8 +103,7 @@ class ApplyXpDeltaTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(results[0][0], 30)
         self.assertEqual(results[1][0], 30)
-        self.assertIn((self.guild_id, self.user_id), self.locks)
-        self.assertIn((self.guild_id, other_user_id), self.locks)
+        self.assertEqual(list(self.locks), [self.guild_id])
 
 
 if __name__ == "__main__":

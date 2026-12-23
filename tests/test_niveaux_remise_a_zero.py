@@ -207,3 +207,37 @@ async def test_dashboard_regle_le_gain_et_refuse_les_valeurs_folles(monde):
     assert (await _api(monde, put, admin, {"xp_min": "3", "xp_max": "6", "xp_cooldown": "30"}))[0] == 200
     _, lu = await _api(monde, get, admin, {})
     assert (lu["xp_min"], lu["xp_max"], lu["xp_cooldown"], lu["level_rewards_enabled"]) == (3, 6, 30, True)
+
+
+@pytest.mark.asyncio
+async def test_un_gain_commence_pendant_la_remise_a_zero_ne_rend_pas_l_ancien_niveau():
+    """Relecture du 23/12/2026 : un membre sans verrou connu passait à côté de la remise à zéro."""
+    import asyncio
+
+    from services import levels
+
+    ligne = {"xp": 3, "level": 9}
+    lu = asyncio.Event()
+
+    class Base:
+        async def ensure_level(self, *_a):
+            pass
+
+        async def get_level(self, *_a):
+            avant = dict(ligne)
+            lu.set()
+            await asyncio.sleep(0.02)
+            return avant
+
+        async def execute(self, requete, params):
+            ligne.update(xp=0, level=0) if "xp = 0" in requete else ligne.update(xp=params[0], level=params[1])
+
+    verrous: dict = {}
+    base = Base()
+    occupe = asyncio.create_task(levels.apply_xp_delta(base, verrous, 1, 7, 10))
+    await lu.wait()  # un autre membre est en cours : la remise à zéro attend
+    remise = asyncio.create_task(levels.reset_guild(base, verrous, 1))
+    await asyncio.sleep(0.01)  # le gain suivant lira avant la remise à zéro et écrira après
+    gain = asyncio.create_task(levels.apply_xp_delta(base, verrous, 1, 8, 10))
+    await asyncio.wait_for(asyncio.gather(occupe, remise, gain), 2)
+    assert ligne["level"] == 0

@@ -5,13 +5,11 @@ par le gain d'XP passif (chaque message), +add-xp et +set-xp (voir
 tests/test_setxp_level_recalc.py : +set-xp écrivait autrefois `xp` sans
 recalculer `level`, corrigé en passant par cette même méthode). C'est déjà
 une fonction "service-shaped" — aucun type discord.py au-delà de guild_id/
-user_id, un verrou par membre pour rendre lecture-calcul-écriture atomique —
+user_id, un verrou par serveur pour rendre lecture-calcul-écriture atomique —
 mais elle vivait dans le cog, jamais testée directement.
 
-Cette extraction ne change AUCUN comportement : apply_xp_delta() reçoit le
-même dict de verrous que celui du cog (`Levels._xp_locks`, créé au demande,
-jamais purgé) au lieu de le porter lui-même, pour que le grain de verrouillage
-reste identique à l'original. L'invalidation du cache de rang
+apply_xp_delta() reçoit le dict de verrous du cog (`Levels._xp_locks`, créé à
+la demande, jamais purgé) au lieu de le porter lui-même. L'invalidation du cache de rang
 (stats_service.invalidate_rank_cache(bot, ...)) reste dans le cog : elle a
 besoin de `bot`, un type que les fonctions de service n'exposent jamais dans
 leur signature (docs/core-v2-plan.md, section D)."""
@@ -23,13 +21,10 @@ from database.db import now
 from utils import stats_service
 
 
-def _get_lock(locks: dict[tuple[int, int], asyncio.Lock], guild_id: int, user_id: int) -> asyncio.Lock:
-    key = (guild_id, user_id)
-    lock = locks.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        locks[key] = lock
-    return lock
+def _get_lock(locks: dict[int, asyncio.Lock], guild_id: int) -> asyncio.Lock:
+    """Un seul verrou par serveur (23/12/2026) : la remise à zéro du serveur doit aussi
+    arrêter les gains des membres qui n'avaient encore aucun verrou."""
+    return locks.setdefault(guild_id, asyncio.Lock())
 
 
 XP_TOTAL_MAX = 1_000_000_000
@@ -54,7 +49,7 @@ async def set_total_xp(db, locks, guild_id: int, user_id: int, total: int) -> tu
     Rend (xp dans le niveau, niveau)."""
     level, xp, _needed = stats_service.calculate_level_from_total_xp(min(int(total), XP_TOTAL_MAX))
     await db.ensure_level(guild_id, user_id)
-    async with _get_lock(locks, guild_id, user_id):
+    async with _get_lock(locks, guild_id):
         await db.execute(
             "UPDATE levels SET xp = ?, level = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
             (xp, level, now(), guild_id, user_id),
@@ -65,24 +60,18 @@ async def set_total_xp(db, locks, guild_id: int, user_id: int, total: int) -> tu
 async def reset_guild(db, locks, guild_id: int) -> None:
     """Remet tout le serveur à zéro. Les lignes restent, à zéro : une ligne absente serait
     restaurée au retour d'un ancien membre (cogs/member_data_retention_v17.py)."""
-    pris = [lock for (serveur, _membre), lock in list(locks.items()) if serveur == guild_id]
-    for lock in pris:  # un gain en cours d'écriture remettrait l'ancien niveau
-        await lock.acquire()
-    try:
+    async with _get_lock(locks, guild_id):  # un gain en cours remettrait l'ancien niveau
         await db.execute("UPDATE levels SET xp = 0, level = 0, updated_at = ? WHERE guild_id = ?", (now(), guild_id))
-    finally:
-        for lock in pris:
-            lock.release()
 
 
 async def apply_xp_delta(
-    db, locks: dict[tuple[int, int], asyncio.Lock], guild_id: int, user_id: int, delta: int,
+    db, locks: dict[int, asyncio.Lock], guild_id: int, user_id: int, delta: int,
 ) -> tuple[int, int, bool]:
     """Ajoute (ou retire) `delta` XP à un membre, sous verrou, en recalculant TOUJOURS
     le niveau correctement (jamais de xp qui dépasse le seuil du niveau courant sans
     faire monter le niveau). Retourne (nouveau_xp, nouveau_niveau, a_gagné_un_niveau)."""
     await db.ensure_level(guild_id, user_id)
-    lock = _get_lock(locks, guild_id, user_id)
+    lock = _get_lock(locks, guild_id)
     async with lock:
         row = await db.get_level(guild_id, user_id)
         new_xp = max(0, row["xp"] + delta)

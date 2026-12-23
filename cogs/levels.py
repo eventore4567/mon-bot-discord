@@ -661,12 +661,12 @@ class Levels(commands.Cog, name="Levels"):
         # verrous (créés à la demande, jamais purgés — coût mémoire négligeable) rend
         # ce chemin strictement séquentiel par membre, comme pour l'économie
         # (Database._economy_lock) et les sanctions (Database._sanctions_lock).
-        self._xp_locks: dict[tuple, asyncio.Lock] = {}
+        self._xp_locks: dict[int, asyncio.Lock] = {}
         self._taches: set[asyncio.Task] = set()
 
     async def _apply_xp_delta(self, guild_id: int, user_id: int, delta: int) -> tuple[int, int, bool]:
         """Ajoute (ou retire) `delta` XP à un membre — voir services/levels.py::
-        apply_xp_delta() pour le calcul (verrou par membre, recalcul du niveau).
+        apply_xp_delta() pour le calcul (verrou par serveur, recalcul du niveau).
         Retourne (nouveau_xp, nouveau_niveau, a_gagné_un_niveau)."""
         new_xp, level, leveled_up = await levels_service.apply_xp_delta(
             self.bot.db, self._xp_locks, guild_id, user_id, delta
