@@ -76,6 +76,7 @@ class Ecoute:
         self._verrou = threading.Lock()
         self._refus = 0
         self._mode_signale = False
+        self._deduits: set[int] = set()  # auteurs trouvés par leur clé, pas annoncés par Discord
         self.bilan: Counter[str] = Counter()  # où le son se perd, pour le journal
 
     async def evenement(self, _ws, message: dict) -> None:
@@ -90,6 +91,7 @@ class Ecoute:
         if message.get("op") == 5 and donnees.get("user_id") and donnees.get("ssrc"):
             with self._verrou:
                 self.utilisateurs[int(donnees["ssrc"])] = int(donnees["user_id"])
+                self._deduits.discard(int(donnees["ssrc"]))
         elif message.get("op") == 13 and donnees.get("user_id"):
             parti = int(donnees["user_id"])
             with self._verrou:
@@ -107,9 +109,11 @@ class Ecoute:
                 clair = session.decrypt(membre, davey.MediaType.audio, trame)
             except Exception:  # noqa: BLE001 — pas la clé de ce membre
                 continue
-            if clair:
+            # Une trame rendue telle quelle n'a pas été déchiffrée : elle ne prouve pas l'auteur.
+            if clair and len(clair) < len(trame):
                 with self._verrou:
                     self.utilisateurs[ssrc] = membre
+                    self._deduits.add(ssrc)
                 return clair
         return None
 
@@ -147,6 +151,11 @@ class Ecoute:
             except BaseException as exc:  # noqa: BLE001 — davey (Rust) peut lever hors d'Exception ; on perd 20 ms
                 self._refus += 1
                 self.bilan["illisible"] += 1
+                with self._verrou:
+                    if ssrc in self._deduits:  # le flux a changé de main : à reconnaître de nouveau
+                        self._deduits.discard(ssrc)
+                        self.utilisateurs.pop(ssrc, None)
+                        self._flux.pop(ssrc, None)
                 if self._refus in (1, 500):
                     logger.warning("Voix illisible (%s trame(s)) : %s", self._refus, exc)
                 return

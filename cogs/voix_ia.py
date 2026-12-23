@@ -328,7 +328,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
                     ecoute.entretenir()
             if tour in (100, 600) and not session.entendu:  # 20 s puis 2 min
                 logger.warning("Écoute vocale : aucune parole comprise guild=%s membres=%s bilan=%s",
-                               guild.id, humains(session.salon), dict(ecoute.bilan))
+                               guild.id, len(humains(session.salon)), dict(ecoute.bilan))
             for membre_id, wav, duree in session.vc.ecoute.phrases():
                 membre = guild.get_member(membre_id)
                 if membre is None or membre.bot or session.vc.channel.id != session.salon_id:

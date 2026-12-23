@@ -95,7 +95,7 @@ def test_reconnait_qui_parle_par_sa_cle_quand_discord_ne_l_a_pas_annonce(ecoute)
     def decrypt(membre, _media, trame):
         if membre != 778:
             raise ValueError("Failed to decrypt: NoDecryptorForUser")
-        return trame
+        return trame[:-2]
     ecoute.dave.decrypt, ecoute.dave.user_id = MagicMock(side_effect=decrypt), 1
     ecoute.dave.get_user_ids = lambda: [1, 777, 778]
     for numero in range(3):
@@ -104,6 +104,28 @@ def test_reconnait_qui_parle_par_sa_cle_quand_discord_ne_l_a_pas_annonce(ecoute)
     assert len(ecoute.oreille._flux[99].pcm) == 3 * 3840
     assert [a.args[0] for a in ecoute.dave.decrypt.call_args_list] == [777, 778, 778, 778]  # jamais lui-même
     assert not ecoute.oreille.bilan["auteur inconnu"]
+
+
+def test_un_auteur_deduit_est_oublie_si_sa_cle_n_ouvre_plus_le_flux(ecoute):
+    proprietaire = [777]
+
+    def decrypt(membre, _media, trame):
+        if membre != proprietaire[0]:
+            raise ValueError("non")
+        return trame[:-2]
+    ecoute.dave.decrypt, ecoute.dave.user_id, ecoute.dave.get_user_ids = decrypt, 1, lambda: [1, 777, 778]
+    ecoute.oreille.recevoir(paquet(b"voix\xfa\xfa", ssrc=99, numero=1))
+    proprietaire[0] = 778
+    ecoute.oreille.recevoir(paquet(b"voix\xfa\xfa", ssrc=99, numero=2))
+    assert 99 not in ecoute.oreille.utilisateurs and 99 not in ecoute.oreille._flux
+    ecoute.oreille.recevoir(paquet(b"voix\xfa\xfa", ssrc=99, numero=3))
+    assert ecoute.oreille.utilisateurs[99] == 778
+
+
+def test_une_trame_non_dechiffree_ne_designe_personne(ecoute):
+    ecoute.dave.user_id, ecoute.dave.get_user_ids = 1, lambda: [1, 777]  # rend la trame telle quelle
+    ecoute.oreille.recevoir(paquet(b"voix\xfa\xfa", ssrc=99))
+    assert 99 not in ecoute.oreille.utilisateurs and not ecoute.oreille._flux
 
 
 def test_une_trame_que_personne_ne_peut_ouvrir_est_comptee_sans_auteur(ecoute):
@@ -700,6 +722,7 @@ def test_garde_le_chemin_du_son_ouvert_et_note_pourquoi_il_n_entend_rien(scene, 
         asyncio.run(scenario())
     assert scene.vc.send_audio_packet.call_count >= 5 + 4  # à l'arrivée, puis toutes les 5 s
     assert [a.args for a in scene.vc.ws.speak.await_args_list] == [(), (discord.SpeakingState.none,)]
+    assert "membres=1 " in caplog.text and "kam" not in caplog.text  # un nombre, jamais de nom
     assert "aucune parole comprise" in caplog.text and "'auteur inconnu': 4" in caplog.text
 
 
