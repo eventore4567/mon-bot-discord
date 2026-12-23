@@ -19,7 +19,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from services import levels as levels_service
-from utils import embeds, checks, helpers, stats_service, design_system, visual_v5, temporary_boosts, member_event_cards
+from utils import embeds, checks, helpers, stats_service, design_system, visual_v5, temporary_boosts
 from utils.audit_trail import journaliser
 from utils import sentrix_panels as panels
 from database.db import now, DEFAULT_STATS_SETTINGS
@@ -710,46 +710,26 @@ class Levels(commands.Cog, name="Levels"):
             discord.AllowedMentions(users=[member], roles=False, everyone=False, replied_user=False)
             if ping else discord.AllowedMentions.none()
         )
+        from . import language_runtime, setup_v2_completion as accueil
+
+        conf = await self.bot.db.get_guild_config(member.guild.id)
+        langue = await language_runtime.get_language(self.bot, member.guild.id)
+        # 23/12/2026 (Jayden) : comme la bienvenue, une ligne de texte puis la carte seule.
+        carte = await accueil._carte_evenement(
+            self.bot, channel, member, conf, {"show_avatar": True}, kind="level", language=langue, level=level,
+        )
         try:
-            avatar_bytes = await member_event_cards.read_member_avatar(member)
-            file = member_event_cards.build_member_event_card(
-                member,
-                kind="level",
-                avatar_bytes=avatar_bytes,
-                level=level,
-            )
-            embed = discord.Embed(
-                description=f"**{member.display_name}**, vous venez de passer au niveau **{level}** !",
-                colour=discord.Colour(0x4E5058),
-            )
-            embed.set_image(url="attachment://sentrix_level_up.png")
-            embed.set_footer(text="SentriX")
             await channel.send(
-                content=member.mention if ping else None,
-                embed=embed,
-                file=file,
+                content=accueil._texte_niveau(
+                    accueil._conf_value(conf, "level_message", ""), member, level, language=langue,
+                ),
+                file=carte,
                 allowed_mentions=allowed_mentions,
             )
             return True
-        except Exception:
-            logger.exception(
-                "Annonce de niveau riche impossible guild=%s user=%s level=%s",
-                getattr(member.guild, "id", 0),
-                member.id,
-                level,
-            )
-            try:
-                await channel.send(
-                    content=member.mention if ping else None,
-                    embed=discord.Embed(
-                        description=f"**{member.display_name}**, vous venez de passer au niveau **{level}** !",
-                        colour=discord.Colour(0x4E5058),
-                    ),
-                    allowed_mentions=allowed_mentions,
-                )
-                return True
-            except discord.HTTPException:
-                return False
+        except discord.HTTPException:
+            logger.warning("Annonce de niveau refusée guild=%s user=%s", member.guild.id, member.id, exc_info=True)
+            return False
 
     # -------------------------------------------------------------- XP
 

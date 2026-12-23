@@ -76,6 +76,32 @@ def test_le_fond_envoye_sert_a_la_vraie_bienvenue_et_reste_propre_au_serveur(bot
     assert rouge > 100 and vert < 20 and bleu < 20, "le fond envoyé n'est pas celui de la carte"
 
 
+@pytest.mark.parametrize("modele, attendu", [
+    (None, "Bravo <@111>, vous passez au niveau **7** 🎉"),
+    ("Bravo {mention}, tu viens de passer au niveau **{level}** !", "Bravo <@111>, vous passez au niveau **7** 🎉"),
+    ("Niveau {niveau} pour {member}", "Niveau 7 pour <@111>"),
+    ("Encore un de plus", "<@111>\nEncore un de plus"),
+])
+def test_la_carte_de_niveau_suit_la_bienvenue(bot, modele, attendu):
+    from cogs.levels import Levels
+
+    async def scenario():
+        await event_backgrounds.enregistrer(bot, 900, "level", _image((255, 0, 0)))
+        await bot.db.set_guild_config(900, "level_message", modele)
+        channel = _fake_channel()
+        cog = object.__new__(Levels)
+        cog.bot = bot
+        assert await cog._send_level_announcement(channel, _member(_guild(channel)), 7)
+        return channel.send.call_args.kwargs
+
+    kwargs = asyncio.run(scenario())
+    assert kwargs["content"] == attendu and "embed" not in kwargs
+    assert kwargs["allowed_mentions"].users
+    with Image.open(kwargs["file"].fp) as carte:
+        rouge, vert, _ = carte.convert("RGB").getpixel((5, 5))
+    assert rouge > 100 and vert < 20, "le fond choisi n'est pas celui de la carte"
+
+
 def test_sans_permission_de_joindre_le_message_part_et_le_test_le_dit(bot):
     channel = _fake_channel()
     channel.permissions_for.return_value = completion.discord.Permissions(send_messages=True, view_channel=True)
@@ -110,7 +136,8 @@ def test_le_dashboard_enregistre_l_image_et_refuse_le_reste(bot):
         refus = dashboard._json_error("csrf", 403)
         assert await appel(_image((0, 255, 0)), csrf=refus) == 403
         assert await appel(b"pas une image") == 400
-        assert await appel(_image((0, 255, 0)), kind="level") == 404
+        # 23/12/2026 : « level » est devenu une vraie carte ; l'inconnue est « autre ».
+        assert await appel(_image((0, 255, 0)), kind="autre") == 404
         assert await event_backgrounds.lire(bot, 900, "welcome") is None
         assert await appel(_image((0, 255, 0))) == 200
         assert await event_backgrounds.lire(bot, 900, "welcome")

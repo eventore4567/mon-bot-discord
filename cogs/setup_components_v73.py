@@ -660,6 +660,7 @@ class SentriXSetupV73(discord.ui.LayoutView):
                 )
 
             import_button.callback = open_import
+            await self._annonces_niveau(container, english)
             container.add_item(discord.ui.Separator())
             container.add_item(discord.ui.Section(
                 discord.ui.TextDisplay(
@@ -697,6 +698,57 @@ class SentriXSetupV73(discord.ui.LayoutView):
         container.add_item(discord.ui.Separator())
         container.add_item(discord.ui.ActionRow(back, refresh, close))
         self.add_item(container)
+
+    async def _annonces_niveau(self, container: discord.ui.Container, english: bool) -> None:
+        """Activer la carte de passage de niveau et choisir son fond, comme pour la bienvenue."""
+        from utils import event_backgrounds
+        from .complete_welcome_setup import FondPersonnaliseModal
+
+        stats = await self.bot.db.get_stats_settings(self.guild.id)
+        actif = bool(stats.get("level_announce_enabled") and stats.get("level_announce_opt_in"))
+        conf = await self.bot.db.get_guild_config(self.guild.id)
+        fond = str((conf["level_image_url"] if conf else None) or "preset:sentrix")
+
+        bouton = discord.ui.Button(
+            label=("Turn off" if actif else "Turn on") if english else ("Désactiver" if actif else "Activer"),
+            style=discord.ButtonStyle.secondary if actif else discord.ButtonStyle.primary,
+        )
+        menu = discord.ui.Select(
+            # Votre image n'est jamais cochée : Discord n'envoie rien quand on rechoisit l'option cochée.
+            placeholder=("Card background: your image" if english else "Fond de la carte : votre image")
+            if fond == event_backgrounds.PERSONNALISE else ("Card background" if english else "Fond de la carte"),
+            options=[
+                discord.SelectOption(label=en if english else fr, value=cle, default=cle == fond)
+                for cle, fr, en in (("preset:sentrix", "Fond SentriX", "SentriX background"),
+                                    ("preset:dark", "Fond sombre", "Dark background"),
+                                    ("preset:gray", "Fond gris", "Gray background"),
+                                    ("preset:light", "Fond clair", "Light background"))
+            ] + [discord.SelectOption(label="Your image…" if english else "Votre image…",
+                                      value=event_backgrounds.PERSONNALISE)],
+        )
+
+        async def basculer(interaction: discord.Interaction):
+            await self.bot.db.set_stats_settings(
+                self.guild.id, {"level_announce_enabled": not actif, "level_announce_opt_in": not actif})
+            await self.refresh(interaction)
+
+        async def choisir(interaction: discord.Interaction):
+            if menu.values[0] == event_backgrounds.PERSONNALISE:
+                self.kind = "level"  # lu par la fenêtre d'envoi
+                return await interaction.response.send_modal(FondPersonnaliseModal(self))
+            await self.bot.db.set_guild_config(self.guild.id, "level_image_url", menu.values[0])
+            await self.refresh(interaction)
+
+        bouton.callback, menu.callback = basculer, choisir
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.Section(
+            discord.ui.TextDisplay(
+                "**Level-up card**\n-# A message and the member's card at each new level." if english else
+                "**Carte de passage de niveau**\n-# Un message et la carte du membre à chaque nouveau niveau."
+            ),
+            accessory=bouton,
+        ))
+        container.add_item(discord.ui.ActionRow(menu))
 
     def _normalise_control(self, page: str, item: discord.ui.Item) -> None:
         if isinstance(item, discord.ui.Button):

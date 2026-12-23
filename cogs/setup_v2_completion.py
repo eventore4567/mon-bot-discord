@@ -221,7 +221,23 @@ def _texte_bienvenue_carte(template: str, title: str, member: discord.Member, *,
     return texte[:2000]
 
 
-async def _carte_evenement(bot, channel, member: discord.Member, conf, presentation: dict, *, kind: str, language: str):
+NIVEAU_DEFAUT = "Bravo {member}, vous passez au niveau **{level}** 🎉"
+NIVEAU_DEFAUT_EN = "Well done {member}, you reached level **{level}** 🎉"
+# Écrit par les modèles de serveur du temps où ce réglage n'était pas lu : personne ne l'a choisi.
+_ANCIEN_NIVEAU = "Bravo {mention}, tu viens de passer au niveau **{level}** !"
+
+
+def _texte_niveau(template: str | None, member: discord.Member, level: int, *, language: str) -> str:
+    """Texte au-dessus de la carte de niveau, avec le vrai @ une seule fois."""
+    modele = str(template or "").strip()
+    if modele in {"", NIVEAU_DEFAUT, _ANCIEN_NIVEAU}:
+        modele = NIVEAU_DEFAUT_EN if language == "en" else NIVEAU_DEFAUT
+    modele = modele.replace("{level}", str(level)).replace("{niveau}", str(level))
+    return _texte_bienvenue_carte(modele, "", member, compteur=False, language=language)
+
+
+async def _carte_evenement(bot, channel, member: discord.Member, conf, presentation: dict, *, kind: str, language: str,
+                           level: int | None = None):
     """La carte à joindre, ou None : une image impossible ne bloque jamais le message."""
     try:
         me = member.guild.me
@@ -236,7 +252,7 @@ async def _carte_evenement(bot, channel, member: discord.Member, conf, presentat
         # Dans un fil : composer l'image prend plusieurs dixièmes de seconde.
         return await asyncio.to_thread(
             build_member_event_card, member, kind=kind, background_bytes=fond, background_preset=preset,
-            avatar_bytes=avatar, member_number=numero, language=language,
+            avatar_bytes=avatar, member_number=numero, language=language, level=level,
         )
     except Exception:
         logger.exception("Carte %s impossible guild=%s user=%s", kind, member.guild.id, member.id)
@@ -809,7 +825,9 @@ async def _reset_config(bot, guild: discord.Guild, target: str) -> str:
             for key in ("autorole","verify_role","verification_role","member_role","booster_role"): await bot.db.set_guild_config(gid, key, None)
             await bot.db.execute("DELETE FROM level_roles WHERE guild_id=?", (gid,))
             await welcome_autoroles.clear(bot, gid)
-        elif item == "levels": await bot.db.set_guild_config(gid, "level_channel", None)
+        elif item == "levels":
+            for key in ("level_channel","level_message","level_image_url"): await bot.db.set_guild_config(gid, key, None)
+            await event_backgrounds.supprimer(bot, gid, "level")
         elif item == "economy": await bot.db.execute("DELETE FROM economy_settings_v2 WHERE guild_id=?", (gid,))
         elif item == "ai":
             await bot.db.execute("DELETE FROM ai_feature_settings_v2 WHERE guild_id=?", (gid,))

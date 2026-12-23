@@ -258,7 +258,7 @@ def scene(monkeypatch):
             lignes[params[0]] = {"enabled": params[1], "channel_id": params[2]}
     db = SimpleNamespace(
         execute=execute, fetchone=AsyncMock(side_effect=lambda _s, p: lignes.get(p[0])),
-        fetchall=AsyncMock(return_value=[]))
+        fetchall=AsyncMock(return_value=[]), get_guild_config=AsyncMock(return_value=None))
     automod = SimpleNamespace(
         get_automod_cached=AsyncMock(return_value={"antiinsult": 1}),
         moderation_dataset=SimpleNamespace(match=lambda t: SimpleNamespace(confidence=0.95) if "fdp" in t else None),
@@ -467,9 +467,174 @@ def test_repond_quand_la_phrase_commence_par_son_nom(scene, texte):
 
 
 def test_se_tait_si_on_parle_de_lui_ou_apres_une_reponse(scene):
-    jouer(scene, _dire(scene, "je crois que le bot SentriX est bugué"), _dire(scene, "SentriX ?"),
+    # 23/12/2026 : « SentriX ? » tout seul attend désormais une suite (voir le test suivant),
+    # la phrase d'appel est donc complète ici.
+    jouer(scene, _dire(scene, "je crois que le bot SentriX est bugué"), _dire(scene, "SentriX ça va ?"),
           _dire(scene, "et toi alors ?"))
     scene.cog.parler.assert_awaited_once()
+
+
+def test_son_nom_puis_une_pause_la_phrase_suivante_lui_est_adressee(scene):
+    jouer(scene, _dire(scene, "SentriX…"), _dire(scene, "mets du Ninho"), _dire(scene, "bref, on y va"))
+    assert scene.cog.parler.await_count == 2  # une seule suite, pas toute la conversation
+
+
+# ------------------------------------------------------------------ agir
+
+@pytest.fixture
+def gestes(scene):
+    """Ce que SentriX exécute quand le modèle appelle un outil."""
+    ia = SimpleNamespace(_invoke_command_line=AsyncMock(return_value=True),
+                         _invoke_natural_command=AsyncMock(return_value=True), vocal=[])
+
+    async def naturel(*_a):
+        ia.vocal.append(ai.DEMANDE_VOCALE.get())
+        return True
+    ia._invoke_natural_command.side_effect = naturel
+    anciens = scene.bot.get_cog
+    scene.bot.get_cog = lambda nom: ia if nom == "Ai" else anciens(nom)
+
+    avis = discord.Message.__new__(discord.Message)
+    avis.id, avis.author, avis.content, avis.channel = 55, "bot", "avis", scene.salon
+    scene.salon.send.return_value = avis
+
+    def demander(texte, *appels, dit="Je lance ça"):
+        async def parler(_vc, _consigne, _texte, _ligne, muet, liste):
+            ia.muet = muet
+            liste.extend(appels)
+            return dit
+        scene.cog.parler = parler
+
+        async def finir():
+            await asyncio.gather(*scene.cog._actions)
+
+        async def avec_avis():
+            session = scene.cog.sessions[2]
+            session.avis = avis
+        jouer(scene, lambda: scene.cog.ajuster(scene.guild), avec_avis, _dire(scene, texte), finir)
+    ia.demander, ia.avis = demander, avis
+    return ia
+
+
+@pytest.mark.parametrize("choix, commande", [
+    ({"geste": "jouer", "recherche": "Ninho\nJefe"}, "+music play Ninho Jefe"),
+    ({"geste": "suivant"}, "+music skip"), ({"geste": "volume", "volume": 300}, "+music volume 100"),
+])
+def test_la_musique_demandee_a_l_oral_passe_par_la_commande_au_nom_de_la_personne(scene, gestes, choix, commande):
+    gestes.demander("SentriX, mets la musique", ("musique", choix))
+    [appel] = gestes._invoke_command_line.await_args_list
+    message, ligne = appel.args
+    assert ligne == commande and message.author is scene.membre  # ses permissions, pas celles du bot
+    assert gestes.avis.author == "bot" and message.id != gestes.avis.id  # sinon l'ordre suivant est ignoré
+    assert (discord.utils.utcnow() - message.created_at).total_seconds() < 60  # délais entre commandes
+
+
+def test_pendant_un_titre_il_obeit_sans_parler(scene, gestes):
+    scene.vc.is_playing.return_value = True
+    gestes.demander("SentriX, mets pause", ("musique", {"geste": "pause"}))
+    assert gestes.muet
+    gestes._invoke_command_line.assert_awaited_once()
+
+
+def test_une_autre_demande_suit_le_chemin_de_l_ecrit_sans_son_nom(scene, gestes):
+    gestes.demander("SentriX, ouvre un ticket", ("action", {}))
+    assert gestes._invoke_natural_command.await_args.args[1:] == ("ouvre un ticket", "+")
+    assert gestes.vocal == [True] and not ai.DEMANDE_VOCALE.get()
+
+
+def test_la_demande_reste_celle_de_la_personne_qui_parle(scene):
+    """Pendant l'attente, une autre voix ne doit pas prendre sa place (ni ses permissions)."""
+    async def limite(*_a):
+        scene.cog.sessions[2].propos.append(("Intrus", "SentriX, mets du bruit"))
+    ai_service.limite_atteinte.side_effect = limite
+    jouer(scene, _dire(scene, "SentriX, mets du Ninho"))
+    recu = scene.cog.parler.await_args.args[2]
+    assert recu.endswith("kam : SentriX, mets du Ninho") and "Intrus" not in recu
+
+
+def test_un_role_non_autorise_pour_l_ia_ne_commande_pas_a_l_oral(scene):
+    ai_service.get_settings.return_value = {"enabled": True, "allowed_role_ids": [5]}
+    jouer(scene, _dire(scene, "SentriX, mets du Ninho"))
+    scene.cog.parler.assert_not_awaited()
+    scene.membre.roles = [SimpleNamespace(id=5)]
+    jouer(scene, _dire(scene, "SentriX, mets du Ninho"))
+    scene.cog.parler.assert_awaited_once()
+
+
+@pytest.mark.parametrize("bloquee", [False, True])
+def test_une_ligne_ouverte_d_avance_en_panne_est_rappelee(scene, monkeypatch, bloquee):
+    _fausse_voix(monkeypatch)
+    monkeypatch.setattr(voix_ia, "ATTENTE_LIGNE", 0.01)
+
+    async def scenario():
+        async def panne():
+            if bloquee:
+                await asyncio.sleep(3600)
+            raise voix_ia.aiohttp.ClientConnectionError("coupée")
+        return await asyncio.wait_for(voix_ia.VoixIA.parler(
+            scene.cog, scene.vc, "consigne", "bonjour", asyncio.create_task(panne())), 3)
+    assert asyncio.run(scenario())
+
+
+def test_le_prefixe_du_serveur_vaut_des_le_premier_ordre(scene, gestes):
+    """Après un démarrage le cache est vide : « +music pause » n'existait pas sur un serveur en « ! »."""
+    scene.bot.db.get_guild_config = AsyncMock(return_value={"prefix": "!"})
+    gestes.demander("SentriX, mets pause", ("musique", {"geste": "pause"}))
+    assert gestes._invoke_command_line.await_args.args[1] == "!music pause"
+
+
+def test_couper_la_voix_arrete_aussi_l_action_en_cours(scene, gestes):
+    faites = []
+
+    async def lente(*_a):
+        await asyncio.sleep(0.05)
+        faites.append("musique lancée")
+        return True
+
+    async def couper():
+        await asyncio.sleep(0)
+        await scene.cog.quitter(2, coupee=True)
+        await asyncio.sleep(0.1)
+
+    gestes._invoke_command_line.side_effect = lente
+
+    async def scenario():
+        session = SimpleNamespace(avis=gestes.avis, salon=scene.salon)
+        tache = asyncio.create_task(scene.cog.agir(session, scene.membre, "SentriX, mets Ninho",
+                                                   [("musique", {"geste": "jouer", "recherche": "Ninho"})]))
+        scene.cog._actions[tache] = 2
+        await couper()
+    asyncio.run(scenario())
+    assert faites == []
+
+
+def test_une_demande_incomprise_est_dite_dans_le_tchat(scene, gestes):
+    gestes.demander("SentriX, mets", ("musique", {"geste": "jouer"}))
+    gestes._invoke_command_line.assert_not_awaited()
+    assert "pas compris" in scene.salon.send.await_args.args[0]
+
+
+@pytest.mark.parametrize("vocal", [True, False])
+def test_une_demande_orale_qui_change_le_serveur_demande_un_clic(vocal):
+    cog = object.__new__(ai.Ai)
+    cog.bot = SimpleNamespace(user=None)
+    cog._pending_actions = {}
+    message = SimpleNamespace(guild=None, author=SimpleNamespace(id=1), reply=AsyncMock())
+    action = ai_actions.ParsedAction("channel.create_text", {"name": "jeux"}, confidence=99, source="local")
+
+    class Execute(Exception):
+        pass
+    cog._execute_native_action = AsyncMock(side_effect=Execute)
+
+    async def scenario():
+        ai.DEMANDE_VOCALE.set(vocal)
+        await cog._handle_parsed_action(message, action, "+")
+    if vocal:
+        asyncio.run(scenario())
+        assert "Confirmation requise" in message.reply.await_args.kwargs["embed"].title
+    else:
+        with pytest.raises(Execute):
+            asyncio.run(scenario())
 
 
 def test_la_musique_demandee_pendant_la_reponse_demarre_apres(scene):
@@ -649,11 +814,18 @@ def _fausse_voix(monkeypatch):
     evenements = [
         {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x05\0" * 2400).decode()},
         {"type": "response.output_audio_transcript.done", "transcript": "Bien et toi ?"},
-        {"type": "response.done", "response": {"status": "completed"}},
+        {"type": "response.done", "response": {"status": "completed", "output": [
+            {"type": "message"},
+            {"type": "function_call", "name": "musique", "arguments": '{"geste": "pause"}'},
+            {"type": "function_call", "name": "musique", "arguments": '{"geste": "jou'}]}},
     ]
 
     class Socket:
         envois: list = []
+
+        def __await__(self):  # 23/12/2026 : la ligne s'ouvre d'avance, donc « await » puis « with »
+            yield from ()
+            return self
 
         async def __aenter__(self):
             return self
@@ -677,6 +849,16 @@ def test_parler_joue_le_son_recu(scene, monkeypatch):
     assert dit == "Bien et toi ?"
     assert [e["type"] for e in Socket.envois] == ["session.update", "conversation.item.create", "response.create"]
     assert any(scene.vc.play.call_args.args[0].read())
+
+
+def test_parler_rend_les_actions_demandees_et_reflechit_au_minimum(scene, monkeypatch):
+    Socket, appels = _fausse_voix(monkeypatch), []
+    Socket.envois.clear()
+    asyncio.run(voix_ia.VoixIA.parler(scene.cog, scene.vc, "consigne", "pause", None, False, appels))
+    assert appels == [("musique", {"geste": "pause"})]  # un appel coupé est ignoré
+    session = Socket.envois[0]["session"]
+    assert session["reasoning"] == {"effort": "minimal"}
+    assert [o["name"] for o in session["tools"]] == ["musique", "action"]
 
 
 def test_une_reponse_deja_recue_se_tait_quand_on_l_interrompt(scene, monkeypatch):
