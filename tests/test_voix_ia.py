@@ -258,7 +258,7 @@ def scene(monkeypatch):
             lignes[params[0]] = {"enabled": params[1], "channel_id": params[2]}
     db = SimpleNamespace(
         execute=execute, fetchone=AsyncMock(side_effect=lambda _s, p: lignes.get(p[0])),
-        fetchall=AsyncMock(return_value=[]))
+        fetchall=AsyncMock(return_value=[]), get_guild_config=AsyncMock(return_value=None))
     automod = SimpleNamespace(
         get_automod_cached=AsyncMock(return_value={"antiinsult": 1}),
         moderation_dataset=SimpleNamespace(match=lambda t: SimpleNamespace(confidence=0.95) if "fdp" in t else None),
@@ -574,6 +574,38 @@ def test_une_ligne_ouverte_d_avance_en_panne_est_rappelee(scene, monkeypatch, bl
         return await asyncio.wait_for(voix_ia.VoixIA.parler(
             scene.cog, scene.vc, "consigne", "bonjour", asyncio.create_task(panne())), 3)
     assert asyncio.run(scenario())
+
+
+def test_le_prefixe_du_serveur_vaut_des_le_premier_ordre(scene, gestes):
+    """Après un démarrage le cache est vide : « +music pause » n'existait pas sur un serveur en « ! »."""
+    scene.bot.db.get_guild_config = AsyncMock(return_value={"prefix": "!"})
+    gestes.demander("SentriX, mets pause", ("musique", {"geste": "pause"}))
+    assert gestes._invoke_command_line.await_args.args[1] == "!music pause"
+
+
+def test_couper_la_voix_arrete_aussi_l_action_en_cours(scene, gestes):
+    faites = []
+
+    async def lente(*_a):
+        await asyncio.sleep(0.05)
+        faites.append("musique lancée")
+        return True
+
+    async def couper():
+        await asyncio.sleep(0)
+        await scene.cog.quitter(2, coupee=True)
+        await asyncio.sleep(0.1)
+
+    gestes._invoke_command_line.side_effect = lente
+
+    async def scenario():
+        session = SimpleNamespace(avis=gestes.avis, salon=scene.salon)
+        tache = asyncio.create_task(scene.cog.agir(session, scene.membre, "SentriX, mets Ninho",
+                                                   [("musique", {"geste": "jouer", "recherche": "Ninho"})]))
+        scene.cog._actions[tache] = 2
+        await couper()
+    asyncio.run(scenario())
+    assert faites == []
 
 
 def test_une_demande_incomprise_est_dite_dans_le_tchat(scene, gestes):

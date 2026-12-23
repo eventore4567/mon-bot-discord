@@ -206,7 +206,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
         self.renvoyee: set[int] = set()  # sortie du vocal par quelqu'un : attendre que le salon se vide
         self._verrous: dict[int, asyncio.Lock] = {}
         self._sanctions: set[asyncio.Task] = set()
-        self._actions: set[asyncio.Task] = set()
+        self._actions: dict[asyncio.Task, int] = {}  # action en cours → serveur
         self._http: aiohttp.ClientSession | None = None
 
     async def cog_load(self) -> None:
@@ -353,6 +353,9 @@ class VoixIA(commands.Cog, name="VoixIA"):
     async def quitter(self, guild_id: int, *, coupee: bool = False) -> None:
         """``coupee`` : la voix vient d'être désactivée, plus rien ne doit aboutir. Sinon seule
         la réponse parlée s'arrête : une insulte déjà dite reste jugée, partir ne l'efface pas."""
+        if coupee:
+            for action in [t for t, serveur in self._actions.items() if serveur == guild_id]:
+                action.cancel()
         session = self.sessions.pop(guild_id, None)
         if session is None:
             return
@@ -571,8 +574,8 @@ class VoixIA(commands.Cog, name="VoixIA"):
         if appels and not session.fermee:
             # À part : quitter ou changer de salon annule la réponse, pas l'action qui le demande.
             tache = asyncio.create_task(self.agir(session, membre, texte, appels[:3]))
-            self._actions.add(tache)
-            tache.add_done_callback(self._actions.discard)
+            self._actions[tache] = guild.id
+            tache.add_done_callback(lambda finie: self._actions.pop(finie, None))
 
     async def agir(self, session: Session, membre, texte: str, appels: list[tuple[str, dict]]) -> None:
         """Exécute une demande dite, par le même chemin que l'écrit : commandes existantes,
@@ -586,9 +589,10 @@ class VoixIA(commands.Cog, name="VoixIA"):
         for dit, ecrit in _FACONS_DE_DIRE:
             demande = dit.sub(ecrit, demande)
         message = _ordre(session.avis, membre, demande)
-        prefixe = getattr(self.bot, "prefix_cache", {}).get(membre.guild.id, config.DEFAULT_PREFIX)
         ai.DEMANDE_VOCALE.set(True)  # propre à cette tâche
         try:
+            conf = await self.bot.db.get_guild_config(membre.guild.id)  # le cache est vide après un démarrage
+            prefixe = str((conf["prefix"] if conf else None) or config.DEFAULT_PREFIX)
             for nom, choix in appels:
                 fait = False
                 if nom == "action":
