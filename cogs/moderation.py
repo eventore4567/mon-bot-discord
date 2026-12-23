@@ -1976,11 +1976,23 @@ class Moderation(commands.Cog):
 
         invocation = getattr(ctx, "message", None) if is_prefix else None
         invocation_id = getattr(invocation, "id", None)
+        # 23/12/2026, « le giveaway se supprime tout seul » : un +clear dans le salon effaçait le
+        # panneau, et le tirage continuait sans lui.
+        giveaways: set[int] = set()
+        cog_giveaway = self.bot.get_cog("GiveawayV2")
+        if cog_giveaway is not None:
+            try:
+                giveaways = await cog_giveaway.messages_actifs(ctx.channel.id)
+            except Exception:  # noqa: BLE001 — sans la liste, +clear reste utilisable
+                logger.exception("Giveaways en cours illisibles salon=%s", ctx.channel.id)
+        protected_ids |= giveaways
+        gardes = 0
         # Les N messages demandés sont distincts du message +clear lui-même.
         # Cette commande doit toujours être supprimée, même si elle n'apparaît
         # plus dans la fenêtre d'historique à cause de nouveaux messages.
         candidates: list[discord.Message] = []
         async for message in ctx.channel.history(limit=requested + len(protected_ids) + (1 if is_prefix else 0)):
+            gardes += message.id in giveaways
             if message.id in protected_ids or message.id == invocation_id:
                 continue
             candidates.append(message)
@@ -2028,6 +2040,8 @@ class Moderation(commands.Cog):
         texte = f"{len(messages)} message(s) supprimé(s)."
         if not finie:
             texte = f"Suppression de {len(messages)} message(s) en cours."
+        if gardes:
+            texte += " Le giveaway en cours est conservé." if gardes == 1 else f" {gardes} giveaways en cours sont conservés."
         if is_prefix:
             # Réponse courte, sans embed ni bloc visuel. Elle disparaît
             # rapidement (delete_after : programmé côté client, pas d'appel).

@@ -32,6 +32,49 @@ def _get_lock(locks: dict[tuple[int, int], asyncio.Lock], guild_id: int, user_id
     return lock
 
 
+XP_TOTAL_MAX = 1_000_000_000
+#: Gains par message : (minimum, maximum, délai en secondes), et ce qu'un serveur peut choisir.
+BAREME = (10, 25, 60)
+XP_GAIN_MAX, XP_DELAI_MIN, XP_DELAI_MAX = 100, 10, 3600
+
+
+def bareme(settings: dict) -> tuple[int, int, int]:
+    """Gain d'XP du serveur. Seule la clé ``xp_rate``, écrite par le dashboard, compte : les
+    vieilles valeurs ``xp_min``/``xp_max`` restées en base n'ont jamais été bornées."""
+    try:
+        mini, maxi, delai = (int(v) for v in settings.get("xp_rate") or BAREME)
+    except (TypeError, ValueError):
+        return BAREME
+    mini = max(1, min(XP_GAIN_MAX, mini))
+    return mini, max(mini, min(XP_GAIN_MAX, maxi)), max(XP_DELAI_MIN, min(XP_DELAI_MAX, delai))
+
+
+async def set_total_xp(db, locks, guild_id: int, user_id: int, total: int) -> tuple[int, int]:
+    """Fixe l'XP TOTALE d'un membre et le niveau qui va avec, à la hausse comme à la baisse.
+    Rend (xp dans le niveau, niveau)."""
+    level, xp, _needed = stats_service.calculate_level_from_total_xp(min(int(total), XP_TOTAL_MAX))
+    await db.ensure_level(guild_id, user_id)
+    async with _get_lock(locks, guild_id, user_id):
+        await db.execute(
+            "UPDATE levels SET xp = ?, level = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+            (xp, level, now(), guild_id, user_id),
+        )
+    return xp, level
+
+
+async def reset_guild(db, locks, guild_id: int) -> None:
+    """Remet tout le serveur à zéro. Les lignes restent, à zéro : une ligne absente serait
+    restaurée au retour d'un ancien membre (cogs/member_data_retention_v17.py)."""
+    pris = [lock for (serveur, _membre), lock in list(locks.items()) if serveur == guild_id]
+    for lock in pris:  # un gain en cours d'écriture remettrait l'ancien niveau
+        await lock.acquire()
+    try:
+        await db.execute("UPDATE levels SET xp = 0, level = 0, updated_at = ? WHERE guild_id = ?", (now(), guild_id))
+    finally:
+        for lock in pris:
+            lock.release()
+
+
 async def apply_xp_delta(
     db, locks: dict[tuple[int, int], asyncio.Lock], guild_id: int, user_id: int, delta: int,
 ) -> tuple[int, int, bool]:

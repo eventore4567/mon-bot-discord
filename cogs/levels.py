@@ -26,8 +26,7 @@ from database.db import now, DEFAULT_STATS_SETTINGS
 
 logger = logging.getLogger("bot.levels")
 
-XP_COOLDOWN_FALLBACK = 60
-XP_MIN_FALLBACK, XP_MAX_FALLBACK = 10, 25
+XP_MIN_FALLBACK, XP_MAX_FALLBACK, XP_COOLDOWN_FALLBACK = levels_service.BAREME
 
 # Ré-exporté pour compatibilité (certaines parties du bot pourraient encore importer ce
 # nom depuis cogs.levels) — pointe directement vers la fonction centrale.
@@ -663,6 +662,7 @@ class Levels(commands.Cog, name="Levels"):
         # ce chemin strictement séquentiel par membre, comme pour l'économie
         # (Database._economy_lock) et les sanctions (Database._sanctions_lock).
         self._xp_locks: dict[tuple, asyncio.Lock] = {}
+        self._taches: set[asyncio.Task] = set()
 
     async def _apply_xp_delta(self, guild_id: int, user_id: int, delta: int) -> tuple[int, int, bool]:
         """Ajoute (ou retire) `delta` XP à un membre — voir services/levels.py::
@@ -785,8 +785,7 @@ class Levels(commands.Cog, name="Levels"):
         if not await self._niveaux_actifs(message.guild.id):
             return
         settings = await self.bot.db.get_stats_settings(message.guild.id)
-        # Barème commun choisi par SentriX, indépendant des anciens réglages serveur.
-        cooldown = XP_COOLDOWN_FALLBACK
+        cooldown = levels_service.bareme(settings)[2]
         if time.time() - last < cooldown:
             return
 
@@ -817,9 +816,7 @@ class Levels(commands.Cog, name="Levels"):
         try:
             # Les messages ont déjà été comptés dans on_message. Le cooldown
             # et les exclusions ci-dessous s'appliquent UNIQUEMENT à l'XP.
-            # Les montants et le delai sont maitrises par SentriX, et jamais
-            # par les parametres de serveur, le dashboard ou une vieille config.
-            gained = random.randint(XP_MIN_FALLBACK, XP_MAX_FALLBACK)
+            gained = random.randint(*levels_service.bareme(settings)[:2])
             # Les boosts de quête ne touchent que l'XP gagnée naturellement. Les
             # commandes admin set-xp/add-xp gardent exactement la quantité demandée.
             gained, _active_boost = await temporary_boosts.apply_xp_boost(
@@ -846,55 +843,46 @@ class Levels(commands.Cog, name="Levels"):
             import logging
             logging.getLogger("bot").exception("Erreur lors du traitement XP en tâche de fond")
 
-    async def _assign_level_role(self, guild: discord.Guild, member: discord.Member, level: int, settings: dict):
-        """Attribue le rôle du palier atteint (uniquement au moment de la montée de
-        niveau — jamais juste parce que /stats est consulté, voir demande explicite).
-        Vérifie la permission "Gérer les rôles", la hiérarchie du rôle du bot, exclut
-        @everyone, gère un rôle supprimé, et journalise le résultat."""
-        logger = __import__("logging").getLogger("bot")
-        role_row = await self.bot.db.fetchone(
-            "SELECT * FROM level_roles WHERE guild_id = ? AND level = ?", (guild.id, level)
-        )
-        if not role_row:
+    async def _assign_level_role(
+        self, guild: discord.Guild, member: discord.Member, level: int, settings: dict, *, baisse: bool = False,
+    ) -> None:
+        """Met les rôles de récompense en accord avec ``level``, sans toucher aux autres rôles.
+
+        Un saut de plusieurs niveaux donne bien le palier franchi. ``baisse`` (XP fixée à la main,
+        remise à zéro) retire aussi les paliers devenus trop hauts. Récompenses désactivées :
+        rien n'est donné, mais une remise à zéro retire toujours ce qui n'est plus mérité."""
+        actives = settings.get("level_rewards_enabled", True)
+        if not actives and not baisse:
             return
-        role = guild.get_role(role_row["role_id"])
-        if role is None:
-            logger.info("Rôle de niveau %s introuvable (supprimé) sur %s (%s).", level, guild.name, guild.id)
-            return
-        if role.id == guild.default_role.id:
-            logger.warning("Rôle de niveau %s pointe vers @everyone sur %s — ignoré par sécurité.", level, guild.id)
+        lignes = await self.bot.db.fetchall(
+            "SELECT level, role_id FROM level_roles WHERE guild_id = ? ORDER BY level", (guild.id,))
+        if not lignes:
             return
         if not guild.me.guild_permissions.manage_roles:
-            logger.warning("Impossible d'attribuer le rôle de niveau %s sur %s : permission Gérer les rôles manquante.", level, guild.id)
+            logger.warning("Récompenses de niveau impossibles sur %s : permission Gérer les rôles manquante.", guild.id)
             return
-        if role >= guild.me.top_role:
-            logger.warning(
-                "Impossible d'attribuer le rôle de niveau %s (%s) sur %s : il est au-dessus du rôle du bot dans la hiérarchie.",
-                level, role.name, guild.id,
-            )
-            return
+        paliers = []
+        for ligne in lignes:
+            role = guild.get_role(ligne["role_id"])
+            if role is None or role.id == guild.default_role.id or role.managed or role >= guild.me.top_role:
+                logger.info("Récompense du niveau %s ignorée sur %s : rôle absent ou au-dessus de SentriX.",
+                            ligne["level"], guild.id)
+                continue
+            paliers.append((int(ligne["level"]), role))
+        atteints = [role for palier, role in paliers if palier <= level]
+        voulus = atteints if settings.get("level_keep_old_roles", False) else atteints[-1:]
+        ajouter = [role for role in dict.fromkeys(voulus) if role not in member.roles] if actives else []
+        retirer = [
+            role for role in dict.fromkeys(role for palier, role in paliers if baisse or palier <= level)
+            if role in member.roles and role not in (voulus if actives else atteints)
+        ]
         try:
-            to_add = [role]
-            to_remove = []
-            if not settings.get("level_keep_old_roles", False):
-                # Retire les anciens rôles de niveau (paliers inférieurs) pour ne garder
-                # que le plus récent — seulement si l'option "garder les anciens rôles"
-                # est désactivée (comportement par défaut).
-                other_rows = await self.bot.db.fetchall(
-                    "SELECT role_id FROM level_roles WHERE guild_id = ? AND level < ?", (guild.id, level)
-                )
-                for r in other_rows:
-                    old_role = guild.get_role(r["role_id"])
-                    if old_role and old_role in member.roles and old_role.id != guild.default_role.id:
-                        to_remove.append(old_role)
-            await member.add_roles(*to_add, reason=f"Niveau {level} atteint")
-            if to_remove:
-                await member.remove_roles(*to_remove, reason=f"Anciens paliers retirés (niveau {level} atteint)")
-            logger.info("Rôle de niveau %s (%s) attribué à %s sur %s.", level, role.name, member.id, guild.id)
-        except discord.Forbidden:
-            logger.warning("Permission refusée en attribuant le rôle de niveau %s à %s sur %s.", level, member.id, guild.id)
-        except discord.HTTPException:
-            logger.warning("Erreur Discord en attribuant le rôle de niveau %s à %s sur %s.", level, member.id, guild.id)
+            if ajouter:
+                await member.add_roles(*ajouter, reason=f"Niveau {level} atteint")
+            if retirer:
+                await member.remove_roles(*retirer, reason=f"Récompenses ajustées au niveau {level}")
+        except discord.HTTPException as exc:
+            logger.warning("Récompenses de niveau non appliquées à %s sur %s : %s", member.id, guild.id, exc)
 
     # -------------------------------------------------------------- Permissions d'affichage
 
@@ -1291,7 +1279,7 @@ class Levels(commands.Cog, name="Levels"):
                 ),
             )
         rows = await self.bot.db.fetchall(
-            "SELECT * FROM levels WHERE guild_id = ? ORDER BY level DESC, xp DESC LIMIT 50",
+            "SELECT * FROM levels WHERE guild_id = ? AND (level > 0 OR xp > 0) ORDER BY level DESC, xp DESC LIMIT 50",
             (ctx.guild.id,),
         )
         classement = []
@@ -1400,21 +1388,15 @@ class Levels(commands.Cog, name="Levels"):
     async def set_xp(self, ctx: commands.Context, membre: discord.Member, xp: int):
         if membre.bot:
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error("Un bot ne peut pas avoir d'XP.")))
-        # +set-xp écrivait directement la colonne xp sans jamais recalculer le niveau —
-        # exactement le bug que _apply_xp_delta a été créé pour corriger sur +add-xp
-        # (voir son docstring), resté présent ici. En passant par _apply_xp_delta avec
-        # le delta nécessaire pour atteindre la valeur demandée, le niveau remonte
-        # correctement si la nouvelle XP dépasse le seuil du niveau courant.
-        await self.bot.db.ensure_level(ctx.guild.id, membre.id)
-        current = await self.bot.db.get_level(ctx.guild.id, membre.id)
-        delta = max(0, xp) - current["xp"]
-        new_xp, level, leveled_up = await self._apply_xp_delta(ctx.guild.id, membre.id, delta)
-        suffix = f" — passe au niveau **{level}** 🎉" if leveled_up else ""
+        # 23/12/2026 : « XP à 0 » laissait au niveau 9. La valeur passait par un ajout, qui ne
+        # fait jamais redescendre le niveau. C'est maintenant l'XP totale : 0 = niveau 0.
+        xp = max(0, min(xp, levels_service.XP_TOTAL_MAX))
+        _reste, level = await self.fixer_xp(ctx.guild, membre, xp)
         await journaliser(self.bot, ctx, "levels_xp_set", "✨ XP redéfinie par le staff", {
             "👤 Membre": f"{membre.mention}\n`{membre.id}`",
-            "➡️ XP": f"{new_xp} (niveau {level})",
+            "➡️ XP totale": f"{xp} (niveau {level})",
         })
-        await panels.envoyer(ctx, panels.depuis_embed(embeds.success(f'XP de {membre.mention} défini à **{new_xp}** (niveau {level}){suffix}.')))
+        await panels.envoyer(ctx, panels.depuis_embed(embeds.success(f'XP totale de {membre.mention} : **{stats_service.format_number(xp)}**, soit le niveau **{level}**.')))
 
     @commands.hybrid_command(name="add-xp", description="[Admin] Ajouter de l'XP à un membre.", with_app_command=False)
     @app_commands.describe(membre="Le membre visé", xp="La quantité d'XP à ajouter")
@@ -1423,6 +1405,9 @@ class Levels(commands.Cog, name="Levels"):
         if membre.bot:
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error("Un bot ne peut pas avoir d'XP.")))
         new_xp, level, leveled_up = await self._apply_xp_delta(ctx.guild.id, membre.id, xp)
+        if leveled_up:
+            await self._assign_level_role(
+                ctx.guild, membre, level, await self.bot.db.get_stats_settings(ctx.guild.id))
         suffix = f" — passe au niveau **{level}** 🎉" if leveled_up else ""
         await journaliser(self.bot, ctx, "levels_xp_set", "✨ XP accordée par le staff", {
             "👤 Membre": f"{membre.mention}\n`{membre.id}`",
@@ -1431,21 +1416,56 @@ class Levels(commands.Cog, name="Levels"):
         })
         await panels.envoyer(ctx, panels.depuis_embed(embeds.success(f'**{xp} XP** ajoutés à {membre.mention} (XP actuelle : {new_xp}, niveau {level}){suffix}.')))
 
-    @commands.hybrid_command(name="reset-levels", description="[Admin] Réinitialiser tous les niveaux du serveur.", with_app_command=False)
+    @commands.hybrid_command(name="reset-levels", description="[Admin] Réinitialiser les niveaux d'un membre, ou de tout le serveur.", with_app_command=False)
+    @app_commands.describe(membre="Le membre à remettre à zéro (vide : tout le serveur)")
     @checks.is_owner_or_admin_for("configuration")
-    async def reset_levels(self, ctx: commands.Context):
+    async def reset_levels(self, ctx: commands.Context, membre: discord.Member = None):
+        portee = f"le niveau et l'XP de {membre.display_name}" if membre else "tous les niveaux du serveur"
         if not await helpers.double_confirm_destructive(
             ctx,
-            "réinitialiser tous les niveaux du serveur",
-            detail="Toute la progression XP/niveaux enregistrée pour ce serveur sera supprimée.",
+            f"réinitialiser {portee}",
+            detail="Les rôles de récompense seront retirés. L'économie et les autres rôles ne changent pas.",
         ):
             return
-        await self.bot.db.execute("DELETE FROM levels WHERE guild_id = ?", (ctx.guild.id,))
-        stats_service.invalidate_rank_cache(self.bot, ctx.guild.id)
+        await self.reinitialiser(ctx, membre)
+        await panels.envoyer(ctx, panels.depuis_embed(embeds.success(
+            f"{membre.mention} repart du niveau 0." if membre else
+            "Tous les niveaux du serveur repartent de zéro. Les rôles de récompense sont en cours de retrait."
+        )))
+
+    async def fixer_xp(self, guild: discord.Guild, membre: discord.Member, total: int) -> tuple[int, int]:
+        """XP totale d'un membre : niveau, classement et rôles de récompense suivent."""
+        xp, level = await levels_service.set_total_xp(self.bot.db, self._xp_locks, guild.id, membre.id, total)
+        stats_service.invalidate_rank_cache(self.bot, guild.id)
+        await self._assign_level_role(
+            guild, membre, level, await self.bot.db.get_stats_settings(guild.id), baisse=True)
+        return xp, level
+
+    async def reinitialiser(self, ctx, membre: discord.Member | None = None) -> None:
+        """Remise à zéro, depuis Discord ou le dashboard (``ctx`` : ``guild`` et ``author``)."""
+        guild = ctx.guild
+        if membre is not None:
+            await self.fixer_xp(guild, membre, 0)
+        else:
+            await levels_service.reset_guild(self.bot.db, self._xp_locks, guild.id)
+            stats_service.invalidate_rank_cache(self.bot, guild.id)
+            # Un appel Discord par membre : à part, pour ne pas bloquer la réponse.
+            # shortcut: un redémarrage au milieu laisse des rôles, relancer la remise à zéro suffit.
+            tache = asyncio.create_task(self._retirer_recompenses(guild))
+            self._taches.add(tache)
+            tache.add_done_callback(self._taches.discard)
         await journaliser(self.bot, ctx, "levels_xp_set", "💣 Niveaux réinitialisés", {
-            "🗑️ Portée": "toute la progression XP du serveur",
+            "🗑️ Portée": f"{membre.mention}\n`{membre.id}`" if membre else "toute la progression XP du serveur",
         })
-        await panels.envoyer(ctx, panels.depuis_embed(embeds.success('Tous les niveaux du serveur ont été réinitialisés.')))
+
+    async def _retirer_recompenses(self, guild: discord.Guild) -> None:
+        settings = await self.bot.db.get_stats_settings(guild.id)
+        lignes = await self.bot.db.fetchall("SELECT role_id FROM level_roles WHERE guild_id = ?", (guild.id,))
+        roles = [role for role in (guild.get_role(ligne["role_id"]) for ligne in lignes) if role is not None]
+        for membre in {m.id: m for role in roles for m in role.members}.values():
+            # Relu à chaque membre : l'un d'eux a pu regagner un niveau entre-temps.
+            ligne = await self.bot.db.get_level(guild.id, membre.id)
+            await self._assign_level_role(guild, membre, int(ligne["level"]) if ligne else 0, settings, baisse=True)
 
     # ---------------------------------------------------------------- DIAGNOSTIC NIVEAUX
 
@@ -1552,6 +1572,8 @@ class Levels(commands.Cog, name="Levels"):
             (new_xp, new_level, now(), ctx.guild.id, membre.id),
         )
         stats_service.invalidate_rank_cache(self.bot, ctx.guild.id, membre.id)
+        await self._assign_level_role(
+            ctx.guild, membre, new_level, await self.bot.db.get_stats_settings(ctx.guild.id), baisse=True)
         try:
             await panels.editer(msg, panels.depuis_embed(embeds.success(f'Niveau de {membre.mention} réparé : niveau **{new_level}**, XP **{stats_service.format_number(new_xp)}** (XP totale conservée).')))
         except discord.HTTPException:

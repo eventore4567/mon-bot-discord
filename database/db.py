@@ -1174,6 +1174,7 @@ DEFAULT_STATS_SETTINGS = {
     "level_announce_enabled": False,
     "level_announce_opt_in": False,
     "level_keep_old_roles": False,
+    "level_rewards_enabled": True,
 }
 
 # Valeurs par défaut du panneau +designsetup (Phase 1 de la refonte visuelle) — fusionnées

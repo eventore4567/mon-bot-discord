@@ -54,8 +54,9 @@ async function renderLevels() {
   }
   if (state.sub === 'roles') {
     const rows = lv.roles || [];
-    content().innerHTML = `<div class="grid">${head}<section class="card full"><div class="card-head"><div><h2>Récompenses de niveau</h2><p>Un rôle donné automatiquement quand le niveau est atteint.</p></div><button class="btn primary" type="button" id="lvRoleAdd">Ajouter une récompense</button></div><div class="list">${rows.length ? rows.map(r => `<div class="row"><div class="row-main"><b>Niveau ${esc(r.level)} : ${esc(roleName(r.role_id) || 'Rôle supprimé')}</b>${roleName(r.role_id) ? '' : '<small class="error">Ce rôle n’existe plus : retirez la récompense.</small>'}</div><button class="btn sm danger" type="button" data-lv-role-del="${esc(r.level)}">Retirer</button></div>`).join('') : emptyState('Aucune récompense', 'Par exemple, le rôle @Actif au niveau 5 et @Habitué au niveau 10.')}</div></section>${card('', '', `<label class="switch-row"><span class="switch-copy"><b>Conserver les rôles des niveaux précédents</b><span>Désactivé : seul le rôle du niveau le plus haut est gardé.</span></span><input class="switch" id="lvKeep" type="checkbox" ${lv.level_keep_old_roles ? 'checked' : ''}></label>`, 'full')}</div>`;
+    content().innerHTML = `<div class="grid">${head}<section class="card full"><div class="card-head"><div><h2>Récompenses de niveau</h2><p>Un rôle donné automatiquement quand le niveau est atteint.</p></div><button class="btn primary" type="button" id="lvRoleAdd">Ajouter une récompense</button></div><div class="list">${rows.length ? rows.map(r => `<div class="row"><div class="row-main"><b>Niveau ${esc(r.level)} : ${esc(roleName(r.role_id) || 'Rôle supprimé')}</b>${roleName(r.role_id) ? '' : '<small class="error">Ce rôle n’existe plus : retirez la récompense.</small>'}</div><button class="btn sm danger" type="button" data-lv-role-del="${esc(r.level)}">Retirer</button></div>`).join('') : emptyState('Aucune récompense', 'Par exemple, le rôle @Actif au niveau 5 et @Habitué au niveau 10.')}</div></section>${card('', '', `<label class="switch-row"><span class="switch-copy"><b>Donner les récompenses</b><span>Désactivé : aucun rôle n’est donné, la liste est conservée.</span></span><input class="switch" id="lvRewards" type="checkbox" ${lv.level_rewards_enabled ? 'checked' : ''}></label><label class="switch-row"><span class="switch-copy"><b>Conserver les rôles des niveaux précédents</b><span>Désactivé : seul le rôle du niveau le plus haut est gardé.</span></span><input class="switch" id="lvKeep" type="checkbox" ${lv.level_keep_old_roles ? 'checked' : ''}></label>`, 'full')}</div>`;
     bindModuleButtons();
+    $('lvRewards').onchange = () => saveLevels({ level_rewards_enabled: $('lvRewards').checked });
     $('lvKeep').onchange = () => saveLevels({ level_keep_old_roles: $('lvKeep').checked });
     $('lvRoleAdd').onclick = () => openModal({
       title: 'Ajouter une récompense',
@@ -72,8 +73,33 @@ async function renderLevels() {
     $('lvNoCmd').onchange = () => saveLevels({ xp_disabled_on_commands: $('lvNoCmd').checked });
     return;
   }
-  content().innerHTML = `<div class="grid">${head}${card('Progression automatique', 'SentriX définit lui-même les gains, les limites et les délais pour préserver l’équilibre du serveur.', '<p class="info">L’XP est attribuée automatiquement aux messages éligibles. Aucun réglage de quantité ou de multiplicateur n’est nécessaire.</p>', 'full')}</div>`;
+  content().innerHTML = `<div class="grid">${head}${card('Gain d’XP', 'Chaque message rapporte un nombre d’XP au hasard entre ces deux valeurs.', `<div class="fields"><div class="field"><label for="lvXpMin">XP minimum</label><input id="lvXpMin" type="number" min="1" max="100" value="${Number(lv.xp_min)}"></div><div class="field"><label for="lvXpMax">XP maximum</label><input id="lvXpMax" type="number" min="1" max="100" value="${Number(lv.xp_max)}"></div><div class="field"><label for="lvXpDelay">Délai entre deux gains (secondes)</label><input id="lvXpDelay" type="number" min="10" max="3600" value="${Number(lv.xp_cooldown)}"></div></div><div class="toolbar"><button class="btn primary" type="button" id="lvRateSave">Enregistrer</button></div>`, 'full')}${card('Remettre à zéro', 'XP, niveau et rôles de récompense repartent de zéro. L’économie et les autres rôles ne changent pas.', `<div class="field"><label for="lvResetSearch">Un membre</label><input id="lvResetSearch" type="search" autocomplete="off" placeholder="Nom ou identifiant"></div><div class="list" id="lvResetResults" aria-live="polite"></div><div class="toolbar"><button class="btn danger" type="button" id="lvResetAll">Remettre tout le serveur à zéro</button></div>`, 'full')}</div>`;
   bindModuleButtons();
+  $('lvRateSave').onclick = async () => {
+    try {
+      const r = await gpost('/levels', { xp_min: $('lvXpMin').value, xp_max: $('lvXpMax').value, xp_cooldown: $('lvXpDelay').value }, 'PUT');
+      invalidate('levels'); toast(r.message); await render();
+    } catch (e) { toast(e.message, true); }
+  };
+  const reset = async (title, payload) => {
+    if (!(await confirmDialog({ title, body: 'La progression et les rôles de récompense seront retirés. Cette action est définitive.', confirm: 'Remettre à zéro', danger: true }))) return;
+    try { const r = await gpost('/levels/reset', payload); toast(r.message); } catch (e) { toast(e.message, true); }
+  };
+  $('lvResetAll').onclick = () => reset('Remettre tout le serveur à zéro ?', { scope: 'server' });
+  let timer = null, version = 0;
+  $('lvResetSearch').oninput = () => {
+    clearTimeout(timer);
+    const query = $('lvResetSearch').value.trim(), mine = ++version, results = $('lvResetResults');
+    if (query.length < 2) { results.innerHTML = ''; return; }
+    timer = setTimeout(async () => {
+      let members;
+      try { members = (await gget('/moderation/members?q=' + encodeURIComponent(query))).members || []; }
+      catch (e) { if (mine === version) results.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
+      if (mine !== version) return;
+      results.innerHTML = members.length ? members.map(m => `<div class="row"><div class="row-main"><b>${esc(m.display_name || m.username || m.id)}</b><small>@${esc(m.username || '')}</small></div><button class="btn sm danger" type="button" data-lv-reset="${esc(m.id)}">Remettre à zéro</button></div>`).join('') : '<div class="notice">Aucun membre trouvé.</div>';
+      results.querySelectorAll('[data-lv-reset]').forEach(b => b.onclick = () => reset(`Remettre ${b.closest('.row').querySelector('b').textContent} à zéro ?`, { user_id: b.dataset.lvReset }));
+    }, 200);
+  };
 }
 async function saveLevels(values) {
   try { const r = await gpost('/levels', values, 'PUT'); invalidate('levels'); toast(r.message || 'Enregistré.'); } catch (e) { toast(e.message, true); }

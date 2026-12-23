@@ -13,9 +13,11 @@ from types import SimpleNamespace
 import discord
 from aiohttp import web
 
+from services import levels as levels_service
+
 logger = logging.getLogger("bot.dashboard-community")
 
-LEVEL_SETTING_KEYS = ("level_announce_enabled", "level_keep_old_roles", "xp_disabled_on_commands", "xp_excluded_role_ids")
+LEVEL_SETTING_KEYS = ("level_announce_enabled", "level_keep_old_roles", "level_rewards_enabled", "xp_disabled_on_commands", "xp_excluded_role_ids")
 
 
 def _int(value, minimum: int, maximum: int, field: str) -> int:
@@ -73,6 +75,7 @@ def register(app: web.Application, dashboard) -> None:
         conf = await bot.db.get_guild_config(guild.id)
         raw_channels = str((conf["xp_channel_disabled"] if conf and conf["xp_channel_disabled"] else "") or "")
         disabled_channels = [c.strip() for c in raw_channels.split(",") if c.strip()]
+        xp_min, xp_max, xp_cooldown = levels_service.bareme(settings)
         rows = await bot.db.fetchall("SELECT level, role_id FROM level_roles WHERE guild_id = ? ORDER BY level ASC", (guild.id,))
         return web.json_response({
             "ok": True,
@@ -80,6 +83,7 @@ def register(app: web.Application, dashboard) -> None:
             "level_announce_enabled": bool(settings.get("level_announce_enabled") and settings.get("level_announce_opt_in")),
             "xp_excluded_role_ids": [str(r) for r in settings.get("xp_excluded_role_ids", [])],
             "xp_channel_disabled": disabled_channels,
+            "xp_min": xp_min, "xp_max": xp_max, "xp_cooldown": xp_cooldown,
             "roles": [{"level": int(r["level"]), "role_id": str(r["role_id"])} for r in rows],
         })
 
@@ -88,13 +92,18 @@ def register(app: web.Application, dashboard) -> None:
         if error:
             return error
         payload = await _payload(request)
-        # Le bareme automatique appartient a SentriX, pas au serveur.
-        if any(key in payload for key in ("xp_min", "xp_max", "xp_cooldown", "xp_multiplier")):
-            return dashboard._json_error(
-                "Les gains automatiques d'XP sont geres par SentriX et ne sont pas configurables.", 400
-            )
         updates: dict = {}
-        for key in ("level_announce_enabled", "level_keep_old_roles", "xp_disabled_on_commands"):
+        if any(key in payload for key in ("xp_min", "xp_max", "xp_cooldown")):
+            try:
+                mini = _int(payload.get("xp_min"), 1, levels_service.XP_GAIN_MAX, "XP minimum")
+                maxi = _int(payload.get("xp_max"), 1, levels_service.XP_GAIN_MAX, "XP maximum")
+                delai = _int(payload.get("xp_cooldown"), levels_service.XP_DELAI_MIN, levels_service.XP_DELAI_MAX, "délai")
+            except ValueError as exc:
+                return dashboard._json_error(str(exc), 400)
+            if mini > maxi:
+                return dashboard._json_error("L'XP minimum doit être inférieure ou égale à l'XP maximum.", 400)
+            updates["xp_rate"] = [mini, maxi, delai]
+        for key in ("level_announce_enabled", "level_keep_old_roles", "level_rewards_enabled", "xp_disabled_on_commands"):
             if key in payload:
                 updates[key] = bool(payload[key])
         if "level_announce_enabled" in updates:  # le moteur exige aussi cet accord explicite
@@ -114,6 +123,37 @@ def register(app: web.Application, dashboard) -> None:
                     ids.append(str(cid))
             await bot.db.set_guild_config(guild.id, "xp_channel_disabled", ",".join(ids))
         return web.json_response({"ok": True, "message": "Réglages des niveaux enregistrés."})
+
+    async def levels_reset(request: web.Request):
+        """Remise à zéro d'un membre ou du serveur, avec les mêmes droits que sur Discord."""
+        session, guild, error = await _guard(request, write=True)
+        if error:
+            return error
+        payload = await _payload(request)
+        user_id = int(session["user"]["id"])
+        auteur = await dashboard._administrator_member(guild, user_id)
+        if auteur is None:
+            return dashboard._json_error("Vos permissions Discord n'ont pas pu être vérifiées. Rechargez la page.", 403)
+        acces = dashboard._dashboard_access_level(guild, auteur, user_id)
+        membre = None
+        if payload.get("scope") == "server":
+            if acces != "owner":
+                return dashboard._json_error("Seul le propriétaire du serveur peut remettre tout le monde à zéro.", 403)
+        else:
+            if acces not in ("owner", "administrator"):
+                return dashboard._json_error("Il faut être administrateur pour remettre un membre à zéro.", 403)
+            try:
+                membre = guild.get_member(int(payload.get("user_id")))
+            except (TypeError, ValueError):
+                pass
+            if membre is None:
+                return dashboard._json_error("Ce membre n'est plus sur le serveur.", 404)
+        cog = bot.get_cog("Levels")
+        if cog is None:
+            return dashboard._json_error("Le module Niveaux n'est pas disponible.", 503)
+        await cog.reinitialiser(SimpleNamespace(guild=guild, author=auteur), membre)
+        return web.json_response({"ok": True, "message": (
+            f"{membre.display_name} repart du niveau 0." if membre else "Tout le serveur repart du niveau 0.")})
 
     async def level_role_post(request: web.Request):
         session, guild, error = await _guard(request, write=True)
@@ -508,6 +548,7 @@ def register(app: web.Application, dashboard) -> None:
 
     app.router.add_get("/api/guilds/{guild_id}/levels", levels_get)
     app.router.add_put("/api/guilds/{guild_id}/levels", levels_put)
+    app.router.add_post("/api/guilds/{guild_id}/levels/reset", levels_reset)
     app.router.add_post("/api/guilds/{guild_id}/levels/roles", level_role_post)
     app.router.add_delete("/api/guilds/{guild_id}/levels/roles/{level}", level_role_delete)
     app.router.add_get("/api/guilds/{guild_id}/economy", economy_get)

@@ -52,7 +52,7 @@ async def lire(bot, guild_id: int, categorie: str, limite: int = 100) -> list[tu
     db = bot.db
     if categorie == "niveaux":
         lignes = await db.fetchall(
-            "SELECT user_id, level, xp FROM levels WHERE guild_id = ? "
+            "SELECT user_id, level, xp FROM levels WHERE guild_id = ? AND (level > 0 OR xp > 0) "
             "ORDER BY level DESC, xp DESC LIMIT ?", (guild_id, limite),
         )
         return [(int(l["user_id"]), int(l["level"]) * NIVEAU_FACTEUR + int(l["xp"])) for l in lignes]
