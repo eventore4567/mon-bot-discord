@@ -35,6 +35,7 @@ TOTAL_MAX = 2400
 
 _MENTION_BRUTE = re.compile(r"<(?:@[!&]?|#)\d+>")
 _EMOJI_PERSO = re.compile(r"<a?:(\w+):\d+>")
+_MOI = "SentriX (toi)"  # comment ses propres messages apparaissent dans la transcription
 _EMOJI = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
 
 CONSIGNE_CONVERSATION = (
@@ -109,7 +110,7 @@ def _texte_lisible(message: Any) -> str:
 
 def _pseudo(auteur: Any, bot_id: int | None) -> str:
     if bot_id is not None and getattr(auteur, "id", None) == bot_id:
-        return "SentriX (toi)"
+        return _MOI
     nom = getattr(auteur, "display_name", None) or getattr(auteur, "name", None) or "Quelqu'un"
     return str(nom).replace("\n", " ")[:40]
 
@@ -232,7 +233,7 @@ def consigne_avec_contexte(contexte: str) -> str:
     # Le modèle recopie ses propres messages : « varie » ne suffit pas, il faut nommer
     # les emojis qu'il vient d'utiliser.
     deja = dict.fromkeys(
-        emoji for ligne in contexte.splitlines() if ligne.startswith("SentriX (toi)")
+        emoji for ligne in contexte.splitlines() if ligne.startswith(_MOI)
         for emoji in _EMOJI.findall(ligne)
     )
     interdits = (
