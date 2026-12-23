@@ -2049,10 +2049,10 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         bouton.callback = basculer
         container.add_item(discord.ui.Section(
             discord.ui.TextDisplay(
-                "**🎙️ Voice**\n-# SentriX joins, talks when someone says its name, and applies the insult "
+                "**🎙️ Voice**\n-# SentriX joins, answers when a sentence starts with “SentriX”, and applies the insult "
                 "filter if it is on. Members are told that their speech is transcribed by an AI."
                 if english else
-                "**🎙️ Voix**\n-# SentriX vient en vocal, répond quand on dit son nom et applique "
+                "**🎙️ Voix**\n-# SentriX vient en vocal, répond quand une phrase commence par « SentriX » et applique "
                 "l'anti-insultes s'il est activé. Les membres sont prévenus qu'une IA transcrit leurs paroles."
             ),
             accessory=bouton,

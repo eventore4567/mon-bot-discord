@@ -35,9 +35,10 @@ VOIX = os.getenv("SENTRIX_VOIX_NOM", "marin")
 # shortcut: comptés en mémoire, un redémarrage les remet à zéro.
 MINUTES_PAR_JOUR = int(os.getenv("SENTRIX_VOIX_MINUTES_PAR_JOUR", "90") or 0)
 REPONSES_PAR_JOUR = int(os.getenv("SENTRIX_VOIX_REPONSES_PAR_JOUR", "100") or 0)
-SUITE = 20  # secondes pendant lesquelles on peut répondre à SentriX sans redire son nom
 
-_APPEL = re.compile(r"\b[sc][ea]n?tri(?:x|xe|cs|cks|ks|que|ques)\b", re.IGNORECASE)
+# 23/12/2026 (Jayden) : « SentriX » au DÉBUT de la phrase (« hé SentriX » passe), pour qu'il
+# ne parle pas sans arrêt. Être cité au milieu d'une conversation n'est pas un appel.
+_APPEL = re.compile(r"^\W*(?:\w+\W+){0,2}[sc][ea]n?tri(?:x|xe|cs|cks|ks|que|ques)\b", re.IGNORECASE)
 
 CONSIGNE = (
     "Tu es SentriX, dans un salon vocal Discord avec des amis. Parle comme eux : naturel, vivant, "
@@ -100,7 +101,6 @@ class Session:
         self.salon_id = vc.channel.id  # celui dont les membres ont été prévenus
         self.propos: deque[tuple[str, str]] = deque(maxlen=10)
         self.entendu = False
-        self.suite: tuple[int, float] = (0, 0.0)
         self.avis: discord.Message | None = None
         self.plafond_dit = False
         self.tache: asyncio.Task | None = None
@@ -224,11 +224,11 @@ class VoixIA(commands.Cog, name="VoixIA"):
             session.avis = await salon.send(
                 "🎙️ **SentriX écoute ce salon.** Vos paroles sont transcrites par une IA (OpenAI) pour "
                 "vous répondre et appliquer l'anti-insultes ; aucun enregistrement n'est gardé. Sa voix "
-                "est générée par IA. Dites « SentriX » pour lui parler."
+                "est générée par IA. Commencez par « SentriX » pour lui parler, sinon il se tait."
                 if fr else
                 "🎙️ **SentriX is listening to this channel.** Your speech is transcribed by an AI (OpenAI) to "
                 "answer you and apply the insult filter; no recording is kept. Its voice is AI-generated. "
-                "Say “SentriX” to talk to it.",
+                "Start with “SentriX” to talk to it; otherwise it stays quiet.",
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except discord.HTTPException:
@@ -237,26 +237,12 @@ class VoixIA(commands.Cog, name="VoixIA"):
             return None
         vc._connection.add_socket_listener(vc.ecoute.recevoir)
         session.tache = asyncio.create_task(self._ecouter(salon.guild, session))
-        self._lancer(self._saluer(session, fr))
         return vc
 
     def _lancer(self, travail) -> None:
         tache = asyncio.create_task(travail)
         self._taches.add(tache)
         tache.add_done_callback(self._taches.discard)
-
-    async def _saluer(self, session: Session, fr: bool) -> None:
-        """L'avis écrit ne suffit pas : en vocal, on n'a pas toujours le texte sous les yeux."""
-        try:
-            async with session.parole:
-                if self.budget.prendre("reponses", session.vc.guild.id, 1, REPONSES_PAR_JOUR):
-                    await self.parler(session.vc, CONSIGNE + ("français." if fr else "anglais."), (
-                        "Salue le salon en une phrase et annonce clairement une IA qui écoute et "
-                        "transcrit ce salon, et à qui l'on parle en disant « SentriX »."
-                    ))
-                    await self.rendre_la_musique(session.vc.guild)
-        except Exception:  # noqa: BLE001 — l'avis écrit est déjà affiché
-            logger.warning("Salut vocal impossible guild=%s", session.vc.guild.id, exc_info=True)
 
     async def quitter(self, guild_id: int, *, deconnecter: bool = True) -> None:
         session = self.sessions.pop(guild_id, None)
@@ -303,8 +289,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
             session.propos.append((membre.display_name[:40], texte[:300]))
             if await self.moderer(session, membre, texte):
                 return
-            suite = session.suite[0] == membre.id and time.monotonic() < session.suite[1]
-            if _APPEL.search(texte) or suite:
+            if _APPEL.search(texte):
                 await self.repondre(session, membre, texte)
         except Exception:  # noqa: BLE001 — une phrase perdue ne doit pas couper l'écoute
             logger.warning("Phrase vocale non traitée guild=%s", membre.guild.id, exc_info=True)
@@ -395,7 +380,6 @@ class VoixIA(commands.Cog, name="VoixIA"):
             )
             if dit:
                 session.propos.append(("SentriX", dit[:300]))
-            session.suite = (membre.id, time.monotonic() + SUITE)
             await self.rendre_la_musique(guild)
 
     async def parler(self, vc, consigne: str, texte: str) -> str:
@@ -442,7 +426,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
                         break
         finally:
             source.finir()
-        # La suite d'une conversation commence quand SentriX a fini de parler.
+        # Rendre la main quand SentriX a fini de parler, pas quand le son est reçu.
         while commence and vc.is_playing() and vc.source is source:
             await asyncio.sleep(0.1)
         return dit

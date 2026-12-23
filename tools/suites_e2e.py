@@ -87,25 +87,37 @@ async def main() -> int:
     flags = [((js or {}).get("data") or {}).get("flags") for m, p, js in h.CALLS[since:] if p.endswith("/callback")]
     check(any((f or 0) & 64 for f in flags), "la réponse au clic est privée (éphémère)", str(flags))
 
-    # 3 bis — La confirmation de l'exclusion propose à son tour « Lever l'exclusion ».
-    lift = next((i for i in ids_anywhere(since) if ":untimeout:" in i), None)
-    check(lift is not None, "la confirmation de l'exclusion propose « Lever l'exclusion »", str(ids_anywhere(since)))
-    since = await click(bot, lift or "", h.next_id(), "admin")
+    # 3 bis — 23/12/2026 (Jayden) : plus de « Lever l'exclusion » sous une exclusion.
+    # Le bouton d'une carte déjà publiée doit encore marcher.
+    check(not any("untimeout" in i for i in ids_anywhere(since)), "l'exclusion ne propose plus « Lever l'exclusion »",
+          str(ids_anywhere(since)))
+    since = await click(bot, f"sx:suite:mute:untimeout:{h.SECOND_ID}:{origin}", h.next_id(), "admin")
     await h.settle(idle=0.6, maximum=4)
     check(None in timeouts(since, h.SECOND_ID), "« Lever l'exclusion » lève réellement l'exclusion", str(timeouts(since, h.SECOND_ID)))
 
-    # 3 ter — Bannissement puis « Débannir ».
+    # 3 ter — Bannissement : plus de « Débannir », ni en réponse ni dans le journal (23/12/2026).
     since = len(h.CALLS)
     await asyncio.wait_for(h.run_prefix(bot, guild, f"+ban <@{h.SECOND_ID}> raid", **ADMIN), 15)
     await h.settle(idle=0.6, maximum=4)
-    # Le bouton de SUITE (sx:suite:…) : la carte de log a aussi un « Débannir »
-    # premium, qui demande une confirmation (cogs/log_history_center.ConfirmUnban).
-    unban = next((i for i in ids_anywhere(since) if ":unban:" in i and i.startswith("sx:suite:")), None)
-    check(unban is not None, "+ban : bouton « Débannir »", str(ids_anywhere(since)))
-    since = await click(bot, unban or "", h.next_id(), "admin")
+    check(any(m == "POST" and p == f"/channels/{h.LOGCID}/messages" for m, p, _ in h.CALLS[since:]),
+          "+ban : la carte de log est bien partie")
+    check(not any("unban" in i for i in ids_anywhere(since)), "+ban : aucun bouton « Débannir »",
+          str(ids_anywhere(since)))
+    since = await click(bot, f"sx:suite:ban:unban:{h.SECOND_ID}:{origin}", h.next_id(), "admin")
     await h.settle(idle=0.6, maximum=4)
     check(any(m == "DELETE" and p == f"/guilds/{h.GID}/bans/{h.SECOND_ID}" for m, p, _ in h.CALLS[since:]),
           "« Débannir » lève réellement le bannissement")
+
+    # 3 quater — Pareil avec les commandes slash.
+    for spec, cible in ((f"ban member={h.SECOND_ID}", h.SECOND_ID),
+                        (f"moderation tempban member={h.TARGET_ID} duration=10m", h.TARGET_ID)):
+        since = len(h.CALLS)
+        await asyncio.wait_for(h.run_slash(bot, guild, spec), 15)
+        await h.settle(idle=0.6, maximum=4)
+        agi = any(m == "PUT" and p == f"/guilds/{h.GID}/bans/{cible}" for m, p, _ in h.CALLS[since:])
+        check(agi and not any("unban" in i for i in ids_anywhere(since)),
+              f"/{spec.split(' member')[0]} : sanction appliquée, sans bouton d'annulation",
+              h.visible_text(h.CALLS[since:])[:200] + str(ids_anywhere(since)))
 
     # 4 — Historique (bouton d'un ancien message) : le dossier du membre, en privé.
     since = await click(bot, history or "", h.next_id(), "admin")

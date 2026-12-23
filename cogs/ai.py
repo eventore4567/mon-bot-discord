@@ -1619,7 +1619,7 @@ class Ai(commands.Cog, name="Ai"):
                     voix = self.bot.get_cog("VoixIA")
                     if voix is not None and (await voix.autorisee(guild))[0]:
                         await reply(
-                            f"J’ai rejoint **{channel.name}**. Dites « SentriX » pour me parler."
+                            f"J’ai rejoint **{channel.name}**. Commencez par « SentriX » pour me parler."
                             if await voix.venir(channel) else
                             "Je n’ai pas pu rejoindre ce salon vocal. Vérifiez mes permissions vocales."
                         )

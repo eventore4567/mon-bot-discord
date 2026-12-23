@@ -69,13 +69,16 @@ def test_un_lien_d_arnaque_est_sanctionne_tout_de_suite():
 def test_plus_de_bouton_historique_sous_les_sanctions():
     from utils import sentrix_trace
 
-    vue = sentrix_trace.suites_view("mute", 42, "SX-1")
-    libelles = [getattr(b, "label", "") for b in vue.children]
-    assert "Historique" not in libelles
-    assert "Lever l'exclusion" in libelles
-    assert sentrix_trace.suites_view("kick", 42, "SX-1") is None
+    # 23/12/2026 (Jayden) : « Lever l'exclusion » et « Débannir » partent aussi ; ce test
+    # exigeait le premier. Restent les gestes d'un avertissement ou d'un incident AutoMod.
+    for commande in ("mute", "ban", "tempban", "kick", "unmute", "unban"):
+        assert sentrix_trace.suites_view(commande, 42, "SX-1") is None, commande
+    for commande in ("warn", "automod"):
+        libelles = [b.label for b in sentrix_trace.suites_view(commande, 42, "SX-1").children]
+        assert "Exclure 10 min" in libelles and "Historique" not in libelles
     # Les anciens boutons publiés restent utilisables.
     assert sentrix_trace.suite_command("mute", "history", 42, "SX-1") == ("modhistory", "<@42>")
+    assert sentrix_trace.suite_command("ban", "unban", 42, "SX-1")[0] == "unban"
 
 
 def test_un_refus_de_permission_est_une_carte_rouge():

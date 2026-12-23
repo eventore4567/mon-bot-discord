@@ -182,7 +182,7 @@ def test_previent_les_membres_avant_d_ecouter(scene):
     scene.vc._connection.add_socket_listener.side_effect = lambda _c: ordre.append("écoute")
     jouer(scene, lambda: scene.cog.ajuster(scene.guild))
     assert "transcrites par une IA" in ordre[0] and ordre[1] == "écoute"
-    assert "une IA qui écoute" in scene.cog.parler.await_args.args[2]
+    scene.cog.parler.assert_not_awaited()  # il ne parle que si on l'appelle
 
 
 def test_n_ecoute_pas_si_l_avis_est_refuse(scene):
@@ -239,12 +239,17 @@ def _dire(scene, texte):
     return etape
 
 
-def test_repond_a_son_nom_puis_a_la_suite_mais_pas_au_reste(scene):
-    jouer(scene, _dire(scene, "on joue à quoi ce soir"))
-    scene.cog.parler.assert_not_awaited()
-    jouer(scene, _dire(scene, "Sentrix, tu en penses quoi ?"), _dire(scene, "et toi alors ?"))
-    assert scene.cog.parler.await_count == 2
+@pytest.mark.parametrize("texte", ["SentriX, quelle heure est-il ?", "hé sentrix t'es là", "Dis donc, Centrix !"])
+def test_repond_quand_la_phrase_commence_par_son_nom(scene, texte):
+    jouer(scene, _dire(scene, "on joue à quoi ce soir"), _dire(scene, texte))
+    scene.cog.parler.assert_awaited_once()
     assert "kam : on joue à quoi ce soir" in scene.cog.parler.await_args.args[2]
+
+
+def test_se_tait_si_on_parle_de_lui_ou_apres_une_reponse(scene):
+    jouer(scene, _dire(scene, "je crois que le bot SentriX est bugué"), _dire(scene, "SentriX ?"),
+          _dire(scene, "et toi alors ?"))
+    scene.cog.parler.assert_awaited_once()
 
 
 def test_la_musique_demandee_pendant_la_reponse_demarre_apres(scene):
