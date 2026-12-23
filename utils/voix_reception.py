@@ -78,6 +78,12 @@ class Ecoute:
 
     async def evenement(self, _ws, message: dict) -> None:
         """Discord annonce qui parle derrière chaque flux (5) et qui part (13)."""
+        try:
+            self._noter(message)
+        except Exception:  # noqa: BLE001 — une exception ici couperait aussi la musique
+            logger.debug("Événement vocal ignoré", exc_info=True)
+
+    def _noter(self, message: dict) -> None:
         donnees = message.get("d") or {}
         if message.get("op") == 5 and donnees.get("user_id") and donnees.get("ssrc"):
             self.utilisateurs[int(donnees["ssrc"])] = int(donnees["user_id"])
@@ -125,6 +131,10 @@ class Ecoute:
                 return
             flux.dernier = time.monotonic()
 
+    def vider(self) -> None:
+        with self._verrou:
+            self._flux.clear()
+
     def phrases(self) -> list[tuple[int, bytes, float]]:
         """(membre, WAV 16 kHz mono, durée) de chaque phrase terminée depuis le dernier appel."""
         finies = []
@@ -152,14 +162,19 @@ def en_wav(pcm: bytes) -> bytes:
     return sortie.getvalue()
 
 
+def _avec_oreille(client) -> VoiceConnectionState:
+    client.ecoute = Ecoute(client)
+    return VoiceConnectionState(client, hook=client.ecoute.evenement)
+
+
+# Toutes les connexions, celle de la musique comprise : SentriX n'a qu'une place par serveur, et
+# Discord n'annonce qui parle qu'une fois, donc l'oreille doit être là dès la connexion.
+# Elle ne fait que noter ces annonces : l'audio n'est reçu que si cogs/voix_ia s'y branche.
+discord.VoiceClient.create_connection_state = _avec_oreille
+
+
 class ClientVocal(discord.VoiceClient):
-    """Connexion vocale de l'IA : la même que d'habitude, avec une oreille."""
-
-    ecoute: Ecoute
-
-    def create_connection_state(self) -> VoiceConnectionState:
-        self.ecoute = Ecoute(self)
-        return VoiceConnectionState(self, hook=self.ecoute.evenement)
+    """Connexion ouverte par l'IA, à distinguer de celle de la musique."""
 
 
 class SourceFlux(discord.AudioSource):

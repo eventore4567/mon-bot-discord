@@ -1612,12 +1612,19 @@ class Ai(commands.Cog, name="Ai"):
                 return True
             try:
                 vc = guild.voice_client
+                voix = self.bot.get_cog("VoixIA")
+                parle = voix is not None and (await voix.autorisee(guild))[0]
                 if vc and vc.is_connected():
                     if vc.channel.id != channel.id:
                         await vc.move_to(channel)
+                    if parle:
+                        await voix.venir(channel)
+                        vc = guild.voice_client  # venir() peut avoir rouvert la connexion
+                        if vc is None:
+                            await reply("Je n’ai pas pu rejoindre ce salon vocal. Vérifiez mes permissions vocales.")
+                            return True
                 else:
-                    voix = self.bot.get_cog("VoixIA")
-                    if voix is not None and (await voix.autorisee(guild))[0]:
+                    if parle:
                         await reply(
                             f"J’ai rejoint **{channel.name}**. Commencez par « SentriX » pour me parler."
                             if await voix.venir(channel) else
