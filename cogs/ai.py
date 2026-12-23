@@ -1619,6 +1619,10 @@ class Ai(commands.Cog, name="Ai"):
                         await vc.move_to(channel)
                     if parle:
                         await voix.venir(channel)
+                        vc = guild.voice_client  # venir() peut avoir rouvert la connexion
+                        if vc is None:
+                            await reply("Je n’ai pas pu rejoindre ce salon vocal. Vérifiez mes permissions vocales.")
+                            return True
                 else:
                     if parle:
                         await reply(

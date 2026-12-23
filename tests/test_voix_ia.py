@@ -18,8 +18,8 @@ import discord  # noqa: E402
 import nacl.secret  # noqa: E402
 import pytest  # noqa: E402
 
-from cogs import language_runtime, voix_ia  # noqa: E402
-from utils import ai_service, voix_reception as vr  # noqa: E402
+from cogs import ai, language_runtime, voix_ia  # noqa: E402
+from utils import ai_actions, ai_service, voix_reception as vr  # noqa: E402
 
 CLE = bytes(range(32))
 
@@ -572,3 +572,38 @@ def test_setup_dit_quand_la_musique_retient_sentrix_ailleurs(scene, musique_en_p
     asyncio.run(voix_ia.regler(scene.bot, 2, True, 10))
     textes = [getattr(i, "content", "") for i in _panneau(scene)[1].walk_children()]
     assert any("La musique garde SentriX dans <#9>" in t for t in textes)
+
+
+@pytest.mark.parametrize("reconnecte", [True, False])
+def test_viens_en_vocal_ne_laisse_pas_une_connexion_fermee_a_la_musique(scene, reconnecte):
+    """Changer de salon ferme la connexion de l'IA puis en ouvre une autre : la musique doit recevoir la neuve."""
+    neuve = MagicMock(spec=vr.ClientVocal)
+    neuve.ecoute, neuve._connection, neuve.guild = MagicMock(phrases=lambda: []), MagicMock(), scene.guild
+    neuve.is_connected.return_value = True
+    autre = SimpleNamespace(id=10, name="Autre", guild=scene.guild, members=[scene.membre], mention="<#10>",
+                            permissions_for=scene.salon.permissions_for, send=AsyncMock())
+    neuve.channel = autre
+
+    async def connecter(**_k):
+        if not reconnecte:
+            raise asyncio.TimeoutError
+        scene.guild.voice_client = neuve
+        return neuve
+    autre.connect = connecter
+
+    async def deplacer(salon):
+        scene.vc.channel = salon
+    scene.vc.move_to = AsyncMock(side_effect=deplacer)
+    file = SimpleNamespace(voice_client=None, text_channel=None, tracks=[], current=None, keep_connected=False)
+    scene.musique.get_queue = lambda _g: file
+    scene.musique.queues[2] = file
+    scene.bot.get_cog = {"VoixIA": scene.cog, "Music": scene.musique}.get
+    scene.membre.id, scene.membre.voice = 777, SimpleNamespace(channel=autre)
+    message = SimpleNamespace(guild=scene.guild, author=scene.membre, channel=object(), reply=AsyncMock())
+    cog = ai.Ai.__new__(ai.Ai)
+    cog.bot = scene.bot
+    action = ai_actions.ParsedAction("voice.join", {}, confidence=99, source="local")
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), lambda: cog._execute_native_action(message, action))
+    scene.vc.disconnect.assert_awaited_once()
+    assert file.voice_client is (neuve if reconnecte else None)
+    assert ("J’ai rejoint" in message.reply.await_args.args[0]) is reconnecte
