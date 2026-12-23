@@ -23,14 +23,17 @@ from utils import ai_service, embeds, log_service, sentrix_trace
 logger = logging.getLogger("bot.veille-ia")
 
 DELAI_LECTURE = 30          # secondes : laisse la conversation se dérouler
-ESPACEMENT_SALON = 120      # secondes entre deux relectures d'un même salon
-MESSAGES_GARDES = 25
+ESPACEMENT_SALON = 360      # secondes entre deux relectures d'un même salon
+MESSAGES_GARDES = 50
 MESSAGES_MIN = 3
 PAUSE_MEMBRE = 1800         # une alerte par membre et par demi-heure
 PAUSE_PANNE = 600
 # Plafond de dépense, tous serveurs confondus. 0 coupe la veille.
 PAR_HEURE = int(os.getenv("SENTRIX_VEILLE_IA_PAR_HEURE", "150") or 0)
-# Un seul serveur bavard ne doit pas épuiser le plafond commun.
+# Un seul serveur bavard ne doit pas épuiser le plafond commun, ni un seul salon celui de
+# son serveur : ESPACEMENT_SALON le limite à 10 relectures par heure.
+# shortcut: au plafond, les messages en attente ne sont pas relus ; les filtres d'AutoMod
+# restent actifs. À revoir si des alertes manquent sur les gros serveurs.
 PAR_HEURE_SERVEUR = 20
 
 CONSIGNE = (

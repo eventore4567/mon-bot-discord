@@ -151,6 +151,10 @@ def test_une_conversation_refusee_ne_coupe_pas_la_veille_des_autres(scene):
     assert scene.creer.await_count == 2
 
 
+def test_un_salon_ne_prend_que_la_moitie_du_quota_de_son_serveur():
+    assert 3600 / veille_ia.ESPACEMENT_SALON <= veille_ia.PAR_HEURE_SERVEUR / 2
+
+
 def test_un_serveur_n_epuise_pas_le_plafond_des_autres(monkeypatch):
     veille_ia._appels.clear()
     monkeypatch.setattr(veille_ia, "_en_panne_jusqua", 0.0)
