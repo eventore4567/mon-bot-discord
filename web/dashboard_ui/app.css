@@ -695,7 +695,7 @@ body.save-pending .workspace{padding-bottom:104px}
 /* Tickets navigation interne v3 */
 .ticket-panels-home{max-width:1180px}
 .ticket-panels-card{padding:14px!important}
-.ticket-panel-list{display:grid;gap:8px}
+.ticket-panel-list,.ticket-questions{display:grid;gap:8px}
 .ticket-panel-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg2)}
 .ticket-panel-main{display:grid;gap:2px;min-width:0}
 .ticket-panel-main b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -94,7 +94,7 @@ class TicketCardV3(discord.ui.LayoutView):
             container.add_item(discord.ui.TextDisplay(intro))
 
         for name, body in list(sections)[:4]:
-            clean = _safe(body, 1500)
+            clean = _safe(body, 2900 if name == "Formulaire" else 1500)
             container.add_item(discord.ui.Separator())
             container.add_item(discord.ui.TextDisplay(
                 f"**{_safe(name, 100)}**\n{clean}"
@@ -177,11 +177,12 @@ def opening_card(*, ticket_number: int, ticket_type: str, opener: discord.abc.Us
     sections = [("Demande", ligne)]
     questions = [
         f"**{discord.utils.escape_markdown(_safe(key, 70))}**\n"
-        f"{discord.utils.escape_mentions(discord.utils.escape_markdown(_safe(value, 380)))}"
+        f"{discord.utils.escape_mentions(discord.utils.escape_markdown(_safe(value, 1000)))}"
         for key, value in answers if str(value or "").strip()
     ]
     if questions:
-        sections.append(("Formulaire", "\n".join(questions)[:1450]))
+        # 2900 : avec le reste de la carte, on reste sous les 4000 caractères de Discord.
+        sections.append(("Formulaire", _safe("\n".join(questions), 2900)))
     return TicketCardV3(
         title=_icon("ticket", f"Ticket #{int(ticket_number)} · {_safe(ticket_type, 70)}"),
         description=_safe(description, 300),

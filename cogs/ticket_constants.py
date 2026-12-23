@@ -5,6 +5,7 @@ import re
 import discord
 
 TEXT_STYLES = {"court": discord.TextStyle.short, "long": discord.TextStyle.paragraph}
+MAX_QUESTIONS = 5  # limite de Discord par formulaire
 BUTTON_STYLES = {
     "bleu": discord.ButtonStyle.primary,
     "gris": discord.ButtonStyle.secondary,

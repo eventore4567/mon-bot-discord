@@ -363,6 +363,54 @@ async def handle_v62_post(request: web.Request) -> web.Response:
         await db.execute("DELETE FROM ticket_types WHERE id=? AND guild_id=?", (type_id, guild.id))
         return web.json_response({"ok": True, "message": "Type de ticket supprimé."})
 
+    if action == "ticket_form_save":
+        # Le formulaire entier d'un coup : ajout, modification, suppression et ordre.
+        from cogs.ticket_constants import MAX_QUESTIONS
+
+        type_id = _int_or_none(payload.get("type_id"))
+        type_row = await db.fetchone("SELECT id, panel_id FROM ticket_types WHERE id=? AND guild_id=?", (type_id, guild.id)) if type_id else None
+        if not type_row:
+            return dashboard._json_error("Type de ticket introuvable.", 404)
+        recues = payload.get("questions")
+        if not isinstance(recues, list) or not all(isinstance(q, dict) for q in recues):
+            return dashboard._json_error("Formulaire invalide.", 400)
+        if len(recues) > MAX_QUESTIONS:
+            return dashboard._json_error(f"Discord limite un formulaire à {MAX_QUESTIONS} questions.", 400)
+        enabled = int(bool(payload.get("enabled")))
+        if enabled and not recues:
+            return dashboard._json_error("Ajoutez au moins une question pour activer le formulaire.", 400)
+        questions = []
+        # Toutes les réponses tiennent ensemble dans la carte du ticket : rien n'est coupé.
+        plafond = min(1000, 2600 // max(1, len(recues)))
+        for position, question in enumerate(recues):
+            label = str(question.get("label") or "").strip()[:45]
+            if not label:
+                return dashboard._json_error(f"La question {position + 1} n'a pas de texte.", 400)
+            minimum = _bounded_int(question.get("min_length"), 0, plafond, 0)
+            questions.append((
+                position, label, str(question.get("placeholder") or "").strip()[:100],
+                "long" if question.get("style") == "long" else "court", int(bool(question.get("required", True))),
+                minimum, _bounded_int(question.get("max_length"), max(1, minimum), plafond, plafond if question.get("style") == "long" else min(500, plafond)),
+            ))
+        cibles = [type_id]
+        if payload.get("apply_all"):
+            cibles = [int(row["id"]) for row in await db.fetchall(
+                "SELECT id FROM ticket_types WHERE guild_id=? AND panel_id=?", (guild.id, type_row["panel_id"]))]
+        titre = str(payload.get("title") or "").strip()[:45]
+        for cible in cibles:
+            anciennes = [int(row["id"]) for row in await db.fetchall(
+                "SELECT id FROM ticket_form_questions WHERE ticket_type_id=?", (cible,))]
+            for question in questions:
+                await db.execute(
+                    "INSERT INTO ticket_form_questions (ticket_type_id,position,label,placeholder,style,required,min_length,max_length) VALUES (?,?,?,?,?,?,?,?)",
+                    (cible, *question),
+                )
+            # Les anciennes partent après : une coupure au milieu ne perd aucune question.
+            for ancienne in anciennes:
+                await db.execute("DELETE FROM ticket_form_questions WHERE id=?", (ancienne,))
+            await db.execute("UPDATE ticket_types SET use_form=?, form_title=? WHERE id=? AND guild_id=?", (enabled, titre, cible, guild.id))
+        return web.json_response({"ok": True, "message": "Formulaire enregistré." if len(cibles) == 1 else f"Formulaire appliqué à {len(cibles)} types."})
+
     if action == "ticket_question_save":
         question_id = _int_or_none(payload.get("question_id"))
         type_id = _int_or_none(payload.get("type_id"))
@@ -381,6 +429,10 @@ async def handle_v62_post(request: web.Request) -> web.Response:
                 (label, placeholder, style, required, min_length, max_length, question_id, type_id),
             )
         else:
+            from cogs.ticket_constants import MAX_QUESTIONS
+            total = await db.fetchone("SELECT COUNT(*) AS n FROM ticket_form_questions WHERE ticket_type_id=?", (type_id,))
+            if total["n"] >= MAX_QUESTIONS:
+                return dashboard._json_error(f"Discord limite un formulaire à {MAX_QUESTIONS} questions.", 400)
             position_row = await db.fetchone("SELECT COALESCE(MAX(position),-1)+1 AS p FROM ticket_form_questions WHERE ticket_type_id=?", (type_id,))
             position = int(position_row["p"] if position_row else 0)
             cur = await db.execute(

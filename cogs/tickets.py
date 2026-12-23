@@ -2930,11 +2930,11 @@ class Tickets(commands.Cog):
         for t in types:
             cur2 = await self.bot.db.execute(
                 "INSERT INTO ticket_types (panel_id, guild_id, name, description, emoji, button_label, button_style, staff_role_id, "
-                "category_id, name_format, open_message, max_per_member, autoclose_hours, log_channel_id, mention_staff, use_form, position) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "category_id, name_format, open_message, max_per_member, autoclose_hours, log_channel_id, mention_staff, use_form, form_title, position) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (new_panel_id, ctx.guild.id, t["name"], t["description"], t["emoji"], t["button_label"], t["button_style"],
                  t["staff_role_id"], t["category_id"], t["name_format"], t["open_message"], t["max_per_member"],
-                 t["autoclose_hours"], t["log_channel_id"], t["mention_staff"], t["use_form"], t["position"]),
+                 t["autoclose_hours"], t["log_channel_id"], t["mention_staff"], t["use_form"], t["form_title"], t["position"]),
             )
             new_type_id = cur2.lastrowid
             questions = await self.bot.db.fetchall("SELECT * FROM ticket_form_questions WHERE ticket_type_id = ?", (t["id"],))
@@ -3222,7 +3222,7 @@ class TicketFormModal(discord.ui.Modal):
     partir des questions configurées par l'administrateur pour ce type (5 max, limite Discord)."""
 
     def __init__(self, cog: Tickets, ticket_type, questions: list):
-        super().__init__(title=f"🎫 {ticket_type['name']}"[:45])
+        super().__init__(title=(ticket_type["form_title"] or f"🎫 {ticket_type['name']}")[:45])
         self.cog = cog
         self.ticket_type = ticket_type
         self._inputs = []
