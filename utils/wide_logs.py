@@ -1221,14 +1221,22 @@ def build_rows(old_view: discord.ui.View | None) -> list[discord.ui.ActionRow]:
     if old_view is None:
         return []
     buttons: list[discord.ui.Button] = []
+    vus: set[str | None] = set()
     # Boutons qui redisent la carte : le responsable y est mentionné, et le salon
     # a déjà son bouton d'accès. Un salon supprimé garde « Copier l'ID ».
     inutiles = {"Copier l'ID du responsable"}
     if any(getattr(item, "label", None) == "Accéder au salon" for item in old_view.children):
         inutiles.add("Copier l'ID du salon")
     for item in old_view.children:
-        if getattr(getattr(item, "item", item), "label", None) in inutiles:
+        brut = getattr(item, "item", item)
+        if getattr(brut, "label", None) in inutiles:
             continue
+        # 21/12/2026 : deux « Copier l'ID » du même membre (il agit sur lui-même) ont le
+        # même custom_id ; Discord refusait la carte entière et le log était perdu.
+        custom_id = getattr(brut, "custom_id", None)
+        if custom_id is not None and custom_id in vus:
+            continue
+        vus.add(custom_id)
         # « Copier l'ID » est un DynamicItem, pas un Button : il était jeté ici.
         if isinstance(item, discord.ui.DynamicItem):
             buttons.append(item)

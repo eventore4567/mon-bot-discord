@@ -29,6 +29,37 @@ Parmi les commandes jamais utilisées, n'ont PAS été masquées :
 """
 from __future__ import annotations
 
+#: SUPPRIMÉES le 21/12/2026 (Jayden : « supprime au minimum 50 commandes »).
+#: Relevé de production du 21/12 : aucune exécution depuis le 05/08/2026 (3 116
+#: exécutions, 93 serveurs). Chacune est un doublon, un outil interne ou un réglage
+#: qui a son écran ; les données restent en base.
+#: Gardées malgré zéro usage : urgence et sécurité, musique du lecteur, économie de
+#: base, jeux du panneau public, et les « giveaway-… » que « giveaway … » appelle.
+SUPPRIMEES_2026_12_21: frozenset[str] = frozenset({
+    # Réactions sociales : « fun <action> @membre » les fait toutes
+    "compliment", "dance", "hug", "poke", "roast", "ship", "slap", "tickle", "wave",
+    # Événements jamais créés
+    "event-create", "event-cancel", "event-join", "event-leave", "event-list",
+    # Modèles d'embed (embed create / edit / send / list / delete / message restent)
+    "embed duplicate", "embed export", "embed import", "embed preview", "embed rename",
+    # Doublons de « rolepanel » et du panneau ouvert par « sticky »
+    "reactionrole-add", "reactionrole-list", "reactionrole-remove",
+    "sticky add", "sticky edit", "sticky list", "sticky remove",
+    # Réputation : « rep » et « reputation » restent
+    "repadd", "repconfig", "rephistory", "repremove", "represet",
+    # Outils du propriétaire global
+    "alias", "set-nickname", "syncbl", "unsyncbl", "command-stats", "economy-audit",
+    # Tickets : « ticket-reopen » et « ticketstats » restent
+    "reopenticket", "ticketreopenwindow", "ticketstaffstats",
+    # Suite staff : « staff », « member », « note », « case » et « modhistory » restent
+    "handover", "staff-audit", "staff-diagnostic", "staff-history", "staff-proof", "staff-reminder",
+    # Divers
+    "verification-calibration", "verification-review",
+    "invitebonushistory", "sync-invites",
+    "mots-interdits-ajouter", "mots-interdits-retirer",
+    "music playlist clear", "music playlist rename", "music playlist show",
+})
+
 RELEVE = "2026-10-20"
 PERIODE = ("2026-08-05", "2026-10-16")
 
@@ -169,7 +200,7 @@ MASQUEES: frozenset[str] = frozenset({
     "weekly",
     "wordgame",
     "zombie",
-})
+}) | SUPPRIMEES_2026_12_21
 
 
 def masquee(nom: str) -> bool:
@@ -213,7 +244,7 @@ SUPPRIMEES: frozenset[str] = frozenset({
     # Divers
     "achievements", "challenges", "changelog", "choose", "emoji-list", "roll", "theme",
     "footer", "say", "systemstatus", "logevent", "notifs-list", "notifs-status", "profilecard",
-})
+}) | SUPPRIMEES_2026_12_21
 
 
 #: OUTILS DU PROPRIÉTAIRE GLOBAL retirés (Jayden, 29/10/2026 : « supprime les

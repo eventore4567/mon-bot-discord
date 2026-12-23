@@ -35,7 +35,8 @@ MEMBER_JOURNEYS = {
     "economie": ("balance", "daily", "weekly", "work", "pay", "shop", "buy", "inventory", "deposit", "withdraw"),
     "profil": ("stats", "level", "rep", "reputation", "voice-time"),
     "tickets": ("ticket",),
-    "evenements": ("giveaway-list", "event-join", "event-list", "tournament-join", "tournament-list"),
+    # 21/12/2026 : +event-join et +event-list supprimées (jamais utilisées depuis le 05/08/2026).
+    "evenements": ("giveaway-list", "tournament-join", "tournament-list"),
     # 07/12/2026 : +invite-leaderboard retirée (jamais utilisée depuis le 05/08/2026).
     "invites": ("invites", "invited-by"),
     # +play reste une racine directe autonome ; le reste vit sous le groupe /music
