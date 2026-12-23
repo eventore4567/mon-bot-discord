@@ -501,48 +501,16 @@ class RoleSetupView(discord.ui.View):
 
 
 class DestinationSelect(discord.ui.ChannelSelect):
-    def __init__(self, owner: "DestinationView"):
-        self.owner = owner
+    def __init__(self, builder: "GiveawayBuilderView"):
+        self.builder = builder
         super().__init__(
-            placeholder="Salon où publier le giveaway",
-            min_values=1,
-            max_values=1,
+            placeholder="📢 Salon où publier le giveaway",
             channel_types=[discord.ChannelType.text, discord.ChannelType.news],
-            row=0,
         )
 
     async def callback(self, interaction: discord.Interaction):
-        self.owner.builder.state.channel_id = self.values[0].id
-        await interaction.response.edit_message(
-            embed=self.owner.summary_embed(),
-            view=self.owner,
-        )
-        await self.owner.builder.sync_main_message()
-
-
-class DestinationView(discord.ui.View):
-    def __init__(self, builder: "GiveawayBuilderView"):
-        super().__init__(timeout=180)
-        self.builder = builder
-        self.add_item(DestinationSelect(self))
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.builder.state.author_id:
-            await interaction.response.send_message("Ce menu ne vous appartient pas.", ephemeral=True)
-            return False
-        return True
-
-    def summary_embed(self) -> discord.Embed:
-        channel = self.builder.ctx.guild.get_channel(self.builder.state.channel_id or 0)
-        return discord.Embed(
-            title="Giveaway — salon de publication",
-            description=(
-                f"Salon sélectionné : {channel.mention}"
-                if channel is not None
-                else "Choisissez le salon dans lequel le giveaway sera publié."
-            ),
-            colour=discord.Colour.blurple(),
-        )
+        self.builder.state.channel_id = self.values[0].id
+        await self.builder.refresh(interaction)
 
 
 class GiveawayBuilderView(discord.ui.View):
@@ -555,28 +523,26 @@ class GiveawayBuilderView(discord.ui.View):
         self.message: discord.Message | None = None
         self._publishing = False
         self._published_url: str | None = None
-        # Les cinq étapes dans un menu, mêmes actions qu'avant (Jayden, 22/10/2026 :
-        # moins de boutons) ; restent Aperçu, Publier, Annuler.
-        etapes = [
-            ("base", "1 · Lot, durée et gagnants", "🎁", self.base),
-            ("salon", "2 · Salon de publication", "📢", self.destination),
-            ("roles", "3 · Rôles, ping et bonus", "🎭", self.roles),
-            ("conditions", "4 · Conditions de participation", "📋", self.conditions),
-            ("media", "5 · Image ou GIF", "🖼️", self.media),
-        ]
-        actions = {cle: item for cle, _l, _e, item in etapes}
-        for *_reste, item in etapes:
-            self.remove_item(item)
+        # 23/12/2026, Jayden : « un grand panneau moche et nul ». Le salon se choisit dans
+        # le panneau, tout le facultatif tient dans un menu.
+        self.salon = DestinationSelect(self)
+        facultatif = {"roles": self.roles, "conditions": self.conditions, "media": self.media}
         menu = discord.ui.Select(
-            placeholder="🛠️ Configurer le giveaway…", row=0,
-            options=[discord.SelectOption(label=l, value=cle, emoji=e) for cle, l, e, _i in etapes],
+            placeholder="⚙️ Options (facultatif)",
+            options=[
+                discord.SelectOption(label="Rôles, ping et bonus", value="roles", emoji="🎭"),
+                discord.SelectOption(label="Conditions de participation", value="conditions", emoji="📋"),
+                discord.SelectOption(label="Image ou GIF", value="media", emoji="🖼️"),
+            ],
         )
 
         async def choisir(interaction: discord.Interaction):
-            await actions[menu.values[0]].callback(interaction)
+            await facultatif[menu.values[0]].callback(interaction)
 
         menu.callback = choisir
-        self.add_item(menu)
+        self.clear_items()
+        for item in (self.salon, menu, self.base, self.preview, self.publish, self.cancel):
+            self.add_item(item)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.state.author_id:
@@ -584,103 +550,76 @@ class GiveawayBuilderView(discord.ui.View):
             return False
         return True
 
-    def setup_embed(self) -> discord.Embed:
-        """État complet et lisible du brouillon, sans réglage masqué."""
+    def resume(self) -> str:
+        """L'essentiel, puis seulement les options réellement choisies."""
         state = self.state
-        guild = self.ctx.guild
-        channel = guild.get_channel(state.channel_id) if state.channel_id else None
-        missing = self.cog.missing_base(state)
-        configured = 4 - len(missing)
-        if state.channel_id and channel is None:
-            missing.append("le salon sélectionné a été supprimé")
 
         def escape(value: object, limit: int = 160) -> str:
-            raw = str(value or "").strip()
-            return discord.utils.escape_markdown(discord.utils.escape_mentions(raw))[:limit] or "Non défini"
+            return discord.utils.escape_markdown(discord.utils.escape_mentions(str(value).strip()))[:limit]
 
-        end_at = int(time.time()) + int(state.duration_seconds or 0)
-        main = [
-            f"**Récompense** · {escape(state.prize) if state.prize else 'À configurer'}",
-            f"**Durée** · {escape(state.duration_text, 32) if state.duration_seconds else 'À configurer'}"
-            + (f" (fin <t:{end_at}:R>)" if state.duration_seconds else ""),
-            f"**Gagnants** · {state.winners}",
-            f"**Salon** · {channel.mention if channel else 'À configurer'}",
+        def pluriel(nombre: int, mot: str) -> str:
+            return f"{nombre} {mot}{'s' if nombre > 1 else ''}"
+
+        lignes = [f"🎁 **{escape(state.prize)}**" if state.prize else "🎁 *Lot à choisir*"]
+        lignes.append(
+            f"⏱️ {escape(state.duration_text, 32)} · fin <t:{int(time.time()) + int(state.duration_seconds)}:R>"
+            if state.duration_seconds else "⏱️ *Durée à choisir*"
+        )
+        lignes.append(f"🏆 {pluriel(state.winners, 'gagnant')}")
+        channel = self.ctx.guild.get_channel(state.channel_id) if state.channel_id else None
+        lignes.append(f"📢 {channel.mention}" if channel else "📢 *Salon à choisir*")
+
+        options = []
+        if state.description:
+            options.append(f"📝 {escape(state.description, 260)}")
+        conditions = [
+            texte for valeur, texte in (
+                (state.min_level, f"niveau {state.min_level}"),
+                (state.min_invites, pluriel(state.min_invites, "invitation")),
+                (state.min_account_age_days, f"compte de {pluriel(state.min_account_age_days, 'jour')}"),
+                (state.min_server_age_days, f"{pluriel(state.min_server_age_days, 'jour')} sur le serveur"),
+            ) if valeur
         ]
-        rules = [
-            f"**Invitations** · {state.min_invites} min.",
-            f"**Ancienneté compte** · {state.min_account_age_days} jour(s)",
-            f"**Présence serveur** · {state.min_server_age_days} jour(s)",
-            f"**Niveau XP** · {state.min_level} min.",
-        ]
+        if conditions:
+            options.append("📋 Minimum : " + ", ".join(conditions))
         if state.custom_condition:
-            rules.append(f"**Condition annoncée** · {escape(state.custom_condition, 350)} *(indicative, non vérifiée)*")
-            rules.append("-# Condition informative : validation manuelle par l'organisateur.")
+            options.append(f"📋 {escape(state.custom_condition, 350)} *(à vérifier vous-même)*")
+        if state.required_roles:
+            options.append("✅ Réservé à " + ", ".join(f"<@&{x}>" for x in state.required_roles))
+        if state.excluded_roles:
+            options.append("🚫 Interdit à " + ", ".join(f"<@&{x}>" for x in state.excluded_roles))
+        if state.bonus_roles:
+            options.append("🍀 Chances : " + ", ".join(
+                f"<@&{x}> x{state.bonus_multipliers.get(x, state.bonus_multiplier)}" for x in state.bonus_roles
+            ))
+        if state.ping_role_id:
+            options.append(f"🔔 <@&{state.ping_role_id}>")
+        if state.image_url or state.image_bytes:
+            options.append("🖼️ Image ajoutée")
+        return "\n".join(lignes + ([""] + options if options else []))
 
-        roles = [
-            "**Rôles obligatoires** · " + (", ".join(f"<@&{x}>" for x in state.required_roles) or "Aucun"),
-            "**Rôles exclus** · " + (", ".join(f"<@&{x}>" for x in state.excluded_roles) or "Aucun"),
-            "**Rôles bonus** · " + (
-                ", ".join(
-                    f"<@&{role_id}> x{state.bonus_multipliers.get(role_id, state.bonus_multiplier)}"
-                    for role_id in state.bonus_roles
-                ) or "Aucun"
-            ),
-        ]
-        announce = [
-            "**Ping** · " + (f"<@&{state.ping_role_id}>" if state.ping_role_id else "Aucun"),
-            "**Image / GIF** · " + ("Ajouté" if (state.image_url or state.image_bytes) else "Aucun"),
-            "**Description** · " + (escape(state.description, 260) if state.description else "Aucune"),
-        ]
-        status = (
-            f"**Giveaway publié.** [Ouvrir le concours]({self._published_url})"
-            if self._published_url else (
-                "**Prêt pour l'aperçu et la publication.**"
-                if not missing else "À compléter : **" + ", ".join(missing) + "**."
-            )
-        )
-        e = discord.Embed(
-            title="Giveaway · Configuration",
-            description=f"**{configured}/4** paramètres obligatoires remplis. {status}\n"
-                        "Choisissez une rubrique dans le menu, puis vérifiez l'aperçu.",
-            colour=discord.Colour.blurple(),
-        )
-        e.add_field(name="Informations principales", value="\n".join(main), inline=False)
-        e.add_field(name="Conditions de participation", value="\n".join(rules), inline=False)
-        e.add_field(name="Rôles et chances", value="\n".join(roles), inline=False)
-        e.add_field(name="Annonce", value="\n".join(announce), inline=False)
-        e.set_footer(text="Les conditions automatiques sont vérifiées à l'entrée et au tirage.")
-        return e
+    def manquants(self) -> list[str]:
+        missing = self.cog.missing_base(self.state)
+        if self.state.channel_id and self.ctx.guild.get_channel(self.state.channel_id) is None:
+            missing.append("le salon choisi n'existe plus")
+        return missing
 
     def setup_panel(self) -> panels.Panneau:
-        """Carte Components V2 large, avec un vrai filet horizontal central."""
-        summary = self.setup_embed()
-        fields = list(summary.fields)
-        panneau = panels.Panneau(
-            titre="Giveaway · Configuration",
-            sous_titre=summary.description,
-            kind="evenements",
-            sections=(panels.Section(fields[0].name, texte=str(fields[0].value)),),
-            banniere=True,
-        )
-        container = next(
-            (item for item in panneau.children if isinstance(item, discord.ui.Container)),
-            None,
-        )
-        if container is not None:
-            # Vraie barre pleine largeur, pas une suite de tirets
-            # qui se réorganise mal sur mobile.
-            container.add_item(
-                discord.ui.Separator(spacing=discord.SeparatorSpacing.large)
-            )
-            for section in fields[1:]:
-                container.add_item(
-                    discord.ui.TextDisplay(f"### {section.name}\n{section.value}")
-                )
-            container.add_item(
-                discord.ui.TextDisplay(
-                    "-# Les conditions automatiques sont vérifiées à l'entrée et au tirage."
-                )
-            )
+        missing = self.manquants()
+        self.publish.disabled = self.preview.disabled = bool(missing) or bool(self._published_url)
+        self.base.style = discord.ButtonStyle.secondary if self.state.prize else discord.ButtonStyle.primary
+        self.salon.default_values = [
+            discord.SelectDefaultValue(id=self.state.channel_id, type=discord.SelectDefaultValueType.channel)
+        ] if self.state.channel_id else []
+        if self._published_url:
+            etat = f"**Giveaway publié.** [Ouvrir le concours]({self._published_url})"
+        elif missing:
+            etat = "Il manque : " + ", ".join(missing) + "."
+        else:
+            etat = "Prêt à publier."
+        panneau = panels.Panneau(titre="Nouveau giveaway", sous_titre=etat, kind="evenements", banniere=True)
+        container = next(item for item in panneau.children if isinstance(item, discord.ui.Container))
+        container.add_item(discord.ui.TextDisplay(self.resume()))
         return panels.avec_composants(panneau, self)
 
     async def refresh(self, interaction: discord.Interaction):
@@ -696,20 +635,11 @@ class GiveawayBuilderView(discord.ui.View):
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             pass
 
-    @discord.ui.button(label="1. Lot / durée / gagnants", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="Lot et durée", emoji="🎁", style=discord.ButtonStyle.primary)
     async def base(self, interaction: discord.Interaction, _button: discord.ui.Button):
         await interaction.response.send_modal(BaseModal(self))
 
-    @discord.ui.button(label="2. Salon", style=discord.ButtonStyle.primary, row=0)
-    async def destination(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        view = DestinationView(self)
-        await interaction.response.send_message(
-            embed=view.summary_embed(),
-            view=view,
-            ephemeral=True,
-        )
-
-    @discord.ui.button(label="3. Rôles / ping / bonus", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="Rôles, ping et bonus")
     async def roles(self, interaction: discord.Interaction, _button: discord.ui.Button):
         view = RoleSetupView(self)
         await interaction.response.send_message(
@@ -718,17 +648,17 @@ class GiveawayBuilderView(discord.ui.View):
             ephemeral=True,
         )
 
-    @discord.ui.button(label="4. Conditions", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="Conditions")
     async def conditions(self, interaction: discord.Interaction, _button: discord.ui.Button):
         await interaction.response.send_modal(ConditionsModal(self))
 
-    @discord.ui.button(label="5. Média", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="Image")
     async def media(self, interaction: discord.Interaction, _button: discord.ui.Button):
         await interaction.response.send_modal(MediaModal(self))
 
-    @discord.ui.button(label="Aperçu", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="Aperçu", style=discord.ButtonStyle.secondary)
     async def preview(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        missing = self.cog.missing_base(self.state)
+        missing = self.manquants()
         if missing:
             return await interaction.response.send_message("Il manque : " + ", ".join(missing) + ".", ephemeral=True)
         end_at = int(time.time()) + int(self.state.duration_seconds or 0)
@@ -747,11 +677,11 @@ class GiveawayBuilderView(discord.ui.View):
             file=preview_file,
         )
 
-    @discord.ui.button(label="Publier", style=discord.ButtonStyle.success, row=1)
+    @discord.ui.button(label="Publier", style=discord.ButtonStyle.success)
     async def publish(self, interaction: discord.Interaction, _button: discord.ui.Button):
         if self._publishing:
             return await interaction.response.send_message("La publication est déjà en cours.", ephemeral=True)
-        missing = self.cog.missing_base(self.state)
+        missing = self.manquants()
         if missing:
             return await interaction.response.send_message("À compléter : " + ", ".join(missing) + ".", ephemeral=True)
         self._publishing = True
@@ -773,7 +703,7 @@ class GiveawayBuilderView(discord.ui.View):
         self.stop()
         await interaction.followup.send(f"Giveaway publié : {msg.jump_url}", ephemeral=True)
 
-    @discord.ui.button(label="Annuler", style=discord.ButtonStyle.danger, row=1)
+    @discord.ui.button(label="Annuler", style=discord.ButtonStyle.danger)
     async def cancel(self, interaction: discord.Interaction, _button: discord.ui.Button):
         for child in self.children:
             child.disabled = True
@@ -949,6 +879,11 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
 
     async def open_builder(self, ctx: commands.Context):
         view = GiveawayBuilderView(self, ctx)
+        # Le « Salon des giveaways » de /setup est proposé d'office ; il reste modifiable.
+        conf = await self.bot.db.get_guild_config(ctx.guild.id)
+        salon = int((conf["giveaway_channel"] if conf else 0) or 0)
+        if ctx.guild.get_channel(salon) is not None:
+            view.state.channel_id = salon
         panneau = view.setup_panel()
         msg = await panels.envoyer(ctx, panneau)
         view.message = msg
