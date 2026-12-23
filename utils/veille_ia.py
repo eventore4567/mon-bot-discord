@@ -156,7 +156,10 @@ async def relire(bot, messages) -> None:
     if not (await ai_service.get_settings(bot, guild.id))["enabled"]:
         return
     # Un ticket est une conversation privée avec le staff, qui est déjà là.
-    if await bot.db.fetchone("SELECT 1 FROM tickets WHERE channel_id = ?", (messages[-1].channel.id,)):
+    # Un fil ouvert dans un ticket porte son propre identifiant : on cherche aussi le parent.
+    salon = messages[-1].channel
+    if await bot.db.fetchone("SELECT 1 FROM tickets WHERE channel_id IN (?, ?)",
+                             (salon.id, getattr(salon, "parent_id", None) or salon.id)):
         return
 
     from cogs import language_runtime

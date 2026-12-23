@@ -117,6 +117,17 @@ def test_une_reponse_inattendue_ne_signale_personne(scene, reponse):
     scene.alerte.assert_not_awaited()
 
 
+def test_un_fil_ouvert_dans_un_ticket_reste_prive(scene):
+    """Codex, PR 805 : seul l'identifiant du fil était cherché, pas celui du ticket parent."""
+    ticket = 42
+    scene.db.fetchone.side_effect = lambda _sql, params: {"id": 1} if ticket in params else None
+    messages = _capture()
+    for message in messages:
+        message.channel.parent_id = ticket
+    _jouer(scene, messages)
+    scene.creer.assert_not_awaited()
+
+
 def test_une_panne_suspend_la_veille(scene):
     scene.creer.side_effect = TimeoutError()
     _jouer(scene, _capture())
