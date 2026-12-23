@@ -55,7 +55,7 @@ def ecoute(monkeypatch):
             return b"\x01\x02" * 1920  # 20 ms, 48 kHz, stéréo
     monkeypatch.setattr(vr, "_Flux", lambda: SimpleNamespace(
         decodeur=Decodeur(), pcm=bytearray(), numero=None, dernier=0.0))
-    dave = SimpleNamespace(decrypt=MagicMock(side_effect=lambda _m, _t, trame: trame))
+    dave = SimpleNamespace(ready=True, decrypt=MagicMock(side_effect=lambda _m, _t, trame: trame))
     vc = SimpleNamespace(mode=vr.MODE, secret_key=list(CLE), _connection=SimpleNamespace(
         dave_protocol_version=1, dave_session=dave))
     oreille = vr.Ecoute(vc)
@@ -67,7 +67,7 @@ def test_une_phrase_sort_quand_la_personne_se_tait(ecoute, monkeypatch):
     heure = [100.0]
     monkeypatch.setattr(vr.time, "monotonic", lambda: heure[0])
     for numero in range(50):
-        ecoute.oreille.recevoir(paquet(b"voix", numero=numero))
+        ecoute.oreille.recevoir(paquet(b"voix\xfa\xfa", numero=numero))
     assert ecoute.oreille.phrases() == []  # elle parle encore
     heure[0] += vr.SILENCE_FIN + 0.1
     [(membre, wav, duree)] = ecoute.oreille.phrases()
@@ -182,7 +182,7 @@ def test_previent_les_membres_avant_d_ecouter(scene):
     scene.vc._connection.add_socket_listener.side_effect = lambda _c: ordre.append("écoute")
     jouer(scene, lambda: scene.cog.ajuster(scene.guild))
     assert "transcrites par une IA" in ordre[0] and ordre[1] == "écoute"
-    assert "tu es une IA" in scene.cog.parler.await_args.args[2]
+    assert "une IA qui écoute" in scene.cog.parler.await_args.args[2]
 
 
 def test_n_ecoute_pas_si_l_avis_est_refuse(scene):
@@ -237,7 +237,7 @@ def test_repond_a_son_nom_puis_a_la_suite_mais_pas_au_reste(scene):
 
 
 def test_la_musique_demandee_pendant_la_reponse_demarre_apres(scene):
-    file = SimpleNamespace(tracks=[1], current=None, keep_connected=False)
+    file = SimpleNamespace(tracks=[1], current=None, keep_connected=False, voice_client=None)
     scene.musique.queues[2] = file
     jouer(scene, _dire(scene, "SentriX raconte"))
     scene.musique._advance.assert_awaited_once_with(file)
@@ -274,6 +274,32 @@ def test_pas_de_sanction_si_coupe_exempte_ou_non_confirme(scene, nom, valeur):
     scene.automod._maybe_escalate.assert_not_awaited()
 
 
+def test_les_vraies_regles_d_automod_acceptent_une_phrase_dite(scene, monkeypatch):
+    """Le vrai AutoMod, pas un double : une erreur d'attribut couperait la modération sans bruit."""
+    from cogs.automod import AutoMod
+
+    vrai = AutoMod(SimpleNamespace(user=SimpleNamespace(id=1), db=MagicMock()))
+    vrai.get_security_filter_policy_cached = AsyncMock(
+        return_value={"strict_channel_ids": set(), "role_ids": set(), "member_ids": set()})
+    vrai.get_immunity_override_cached = AsyncMock(return_value=None)
+    vrai.get_exempt_roles_cached = AsyncMock(return_value=set())
+    vrai.get_ignored_channels_cached = AsyncMock(return_value=set())
+    for nom in ("security_filter_applies_to", "_insulte_selon_contexte", "moderation_dataset"):
+        monkeypatch.setattr(scene.automod, nom, getattr(vrai, nom))
+    generer = AsyncMock(return_value=SimpleNamespace(ok=True, text="OFFENSANT"))
+    monkeypatch.setattr(ai_service, "generate", generer)
+    # Un vrai Member : sans lui, les exemptions par rôle ne seraient jamais lues.
+    membre = MagicMock(spec=discord.Member)
+    membre.id, membre.bot, membre.guild, membre.roles, membre.display_name = 777, False, scene.guild, [], "kam"
+    membre.mention, membre.guild_permissions = "<@777>", discord.Permissions.none()
+    scene.guild.owner_id = 1
+    scene.membre = membre
+
+    jouer(scene, _dire(scene, "il a encore perdu"), _dire(scene, "ferme ta gueule sale fils de pute"))
+    scene.automod._maybe_escalate.assert_awaited_once()
+    assert "kam : il a encore perdu" in generer.await_args.args[0]
+
+
 # ------------------------------------------------------------------ OpenAI
 
 def test_parler_joue_le_son_recu(scene, monkeypatch):
@@ -306,8 +332,9 @@ def test_parler_joue_le_son_recu(scene, monkeypatch):
 
 
 def test_transcription_envoie_langues_et_nom(scene, monkeypatch):
-    httpx2 = pytest.importorskip("httpx2")
+    import httpx2
     import openai
+
     recu = []
 
     async def repondre(requete):

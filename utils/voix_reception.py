@@ -24,6 +24,7 @@ logger = logging.getLogger("bot.voix")
 
 MODE = "aead_xchacha20_poly1305_rtpsize"
 _SILENCE = b"\xf8\xff\xfe"
+_DAVE = b"\xfa\xfa"     # fin de toute trame chiffrée de bout en bout ; sinon c'est de l'Opus en clair
 _OPUS = 120            # type RTP de l'audio Discord ; le reste est vidéo ou contrôle
 SILENCE_FIN = 0.8      # secondes sans paquet : la phrase est finie
 PHRASE_MIN = 0.5
@@ -73,6 +74,7 @@ class Ecoute:
         self._flux: dict[int, _Flux] = {}
         self._verrou = threading.Lock()
         self._refus = 0
+        self._mode_signale = False
 
     async def evenement(self, _ws, message: dict) -> None:
         """Discord annonce qui parle derrière chaque flux (5) et qui part (13)."""
@@ -88,6 +90,9 @@ class Ecoute:
 
     def recevoir(self, paquet: bytes) -> None:
         if self.vc.mode != MODE:
+            if not self._mode_signale:
+                self._mode_signale = True
+                logger.warning("Écoute vocale impossible : chiffrement %s non géré", self.vc.mode)
             return
         recu = dechiffrer(paquet, bytes(self.vc.secret_key))
         if recu is None:
@@ -97,10 +102,12 @@ class Ecoute:
         if membre is None or trame == _SILENCE or not trame:
             return
         etat = self.vc._connection
-        if etat.dave_protocol_version and etat.dave_session is not None:
+        if trame.endswith(_DAVE):
+            if etat.dave_session is None or not etat.dave_session.ready:
+                return
             try:
                 trame = etat.dave_session.decrypt(membre, davey.MediaType.audio, trame)
-            except Exception as exc:  # noqa: BLE001 — clé pas encore échangée : on perd 20 ms
+            except BaseException as exc:  # noqa: BLE001 — davey (Rust) peut lever hors d'Exception ; on perd 20 ms
                 self._refus += 1
                 if self._refus in (1, 500):
                     logger.warning("Voix illisible (%s trame(s)) : %s", self._refus, exc)

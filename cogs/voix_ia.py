@@ -98,12 +98,27 @@ class Session:
     def __init__(self, vc: ClientVocal) -> None:
         self.vc = vc
         self.salon_id = vc.channel.id  # celui dont les membres ont été prévenus
-        self.propos: deque[str] = deque(maxlen=10)
+        self.propos: deque[tuple[str, str]] = deque(maxlen=10)
+        self.entendu = False
         self.suite: tuple[int, float] = (0, 0.0)
         self.avis: discord.Message | None = None
         self.plafond_dit = False
         self.tache: asyncio.Task | None = None
         self.parole = asyncio.Lock()
+
+
+class _SalonOral:
+    """Le salon vu par l'anti-insultes : son « historique » est ce qui vient d'être dit,
+    pas ce qui est écrit dans le tchat du vocal."""
+
+    def __init__(self, session: Session) -> None:
+        self.id = session.vc.channel.id
+        self.parent_id = None
+        self._avant = list(session.propos)[:-1]
+
+    async def history(self, **_options):
+        for nom, texte in reversed(self._avant):
+            yield SimpleNamespace(author=SimpleNamespace(id=None, display_name=nom), content=texte)
 
 
 class VoixIA(commands.Cog, name="VoixIA"):
@@ -234,8 +249,8 @@ class VoixIA(commands.Cog, name="VoixIA"):
             async with session.parole:
                 if self.budget.prendre("reponses", session.vc.guild.id, 1, REPONSES_PAR_JOUR):
                     await self.parler(session.vc, CONSIGNE + ("français." if fr else "anglais."), (
-                        "Salue le salon en une phrase et dis clairement que tu es une IA, que tu écoutes et "
-                        "transcris ce salon, et qu'il suffit de dire « SentriX » pour te parler."
+                        "Salue le salon en une phrase et annonce clairement une IA qui écoute et "
+                        "transcrit ce salon, et à qui l'on parle en disant « SentriX »."
                     ))
                     await self.rendre_la_musique(session.vc.guild)
         except Exception:  # noqa: BLE001 — l'avis écrit est déjà affiché
@@ -248,6 +263,9 @@ class VoixIA(commands.Cog, name="VoixIA"):
         if session.tache is not None:
             session.tache.cancel()
         session.vc._connection.remove_socket_listener(session.vc.ecoute.recevoir)
+        queue = getattr(self.bot.get_cog("Music"), "queues", {}).get(guild_id)
+        if queue and queue.voice_client is session.vc:
+            queue.voice_client = None  # sinon la musique croirait encore être connectée
         try:
             await session.vc.disconnect(force=True)
             if session.avis is not None:
@@ -276,7 +294,10 @@ class VoixIA(commands.Cog, name="VoixIA"):
             texte = await self.transcrire(wav, await self._francais(membre.guild))
             if not texte:
                 return
-            session.propos.append(f"{membre.display_name[:40]} : {texte[:300]}")
+            if not session.entendu:
+                session.entendu = True
+                logger.info("Écoute vocale en marche guild=%s", membre.guild.id)
+            session.propos.append((membre.display_name[:40], texte[:300]))
             if await self.moderer(session, membre, texte):
                 return
             suite = session.suite[0] == membre.id and time.monotonic() < session.suite[1]
@@ -316,7 +337,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
         if menaces.menace_probable(texte) is None and (trouve is None or trouve.confidence < 0.70):
             return False
         propos = SimpleNamespace(
-            guild=guild, author=membre, channel=session.vc.channel, content=texte, id=None, reference=None,
+            guild=guild, author=membre, channel=_SalonOral(session), content=texte, id=None, reference=None,
         )
         if (
             not await automod.security_filter_applies_to(propos, "antiinsult")
@@ -365,10 +386,10 @@ class VoixIA(commands.Cog, name="VoixIA"):
             langue = "français." if await self._francais(guild) else "anglais."
             dit = await self.parler(
                 session.vc, CONSIGNE + langue,
-                "[Transcription du salon, la dernière ligne s'adresse à toi]\n" + "\n".join(session.propos),
+                "[Transcription du salon, la dernière ligne s'adresse à SentriX]\n" + "\n".join(f"{nom} : {propos}" for nom, propos in session.propos),
             )
             if dit:
-                session.propos.append(f"SentriX : {dit[:300]}")
+                session.propos.append(("SentriX", dit[:300]))
             session.suite = (membre.id, time.monotonic() + SUITE)
             await self.rendre_la_musique(guild)
 
