@@ -58,7 +58,8 @@ def main() -> int:
         problemes += [f"EXTENSION EN ECHEC   {e}" for e in echecs]
 
     commandes = list(bot.walk_commands())
-    if len(commandes) < 500:
+    # 500 → 450 le 23/12/2026 : 19 commandes redondantes supprimées (utils/unused_commands.py).
+    if len(commandes) < 450:
         problemes.append(
             f"REGISTRE TROP PETIT   {len(commandes)} commandes — chargement incomplet"
         )

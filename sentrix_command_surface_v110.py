@@ -65,7 +65,7 @@ STANDARD_DIRECT_SLASH: dict[str, str] = {
 
     # Niveaux — /level et /leaderboard sont des conventions répandues.
     "level": "level",
-    "leaderboard-levels": "leaderboard",
+    "classement": "leaderboard",
     "set-xp": "setxp",
     "add-xp": "addxp",
 

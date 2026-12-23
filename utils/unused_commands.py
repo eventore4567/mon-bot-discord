@@ -60,6 +60,22 @@ SUPPRIMEES_2026_12_21: frozenset[str] = frozenset({
     "music playlist clear", "music playlist rename", "music playlist show",
 })
 
+#: SUPPRIMÉES le 23/12/2026 (Jayden : « supprimer les commandes inutiles, obsolètes
+#: ou redondantes »). Aucune fonction perdue : chacune a déjà son écran ou son bouton.
+SUPPRIMEES_2026_12_23: frozenset[str] = frozenset({
+    # /leaderboard réunit niveaux, économie, messages, vocal et invitations
+    "leaderboard-levels", "economyleaderboard",
+    # Récompenses et interrupteur : /setup et le dashboard, page Niveaux
+    "set-level-role", "remove-level-role", "level-system",
+    # Diagnostic d'un ancien bug : « set-xp » remet niveau et XP d'accord
+    "levelcheck", "levelrepair",
+    # Jeux lancés depuis le panneau d'activités (cogs/economy_panel_builder.py)
+    "connect4", "guessrace", "lastmessage", "numberduel",
+    "quizduel", "reactionduel", "tictactoe", "triviastart", "gametop",
+    # Boutique de rôles : /setup → Économie (cogs/economy_setup.py)
+    "shoprole list", "shoprole price", "shoprole remove",
+})
+
 RELEVE = "2026-10-20"
 PERIODE = ("2026-08-05", "2026-10-16")
 
@@ -200,7 +216,7 @@ MASQUEES: frozenset[str] = frozenset({
     "weekly",
     "wordgame",
     "zombie",
-}) | SUPPRIMEES_2026_12_21
+}) | SUPPRIMEES_2026_12_21 | SUPPRIMEES_2026_12_23
 
 
 def masquee(nom: str) -> bool:
@@ -244,7 +260,7 @@ SUPPRIMEES: frozenset[str] = frozenset({
     # Divers
     "achievements", "challenges", "changelog", "choose", "emoji-list", "roll", "theme",
     "footer", "say", "systemstatus", "logevent", "notifs-list", "notifs-status", "profilecard",
-}) | SUPPRIMEES_2026_12_21
+}) | SUPPRIMEES_2026_12_21 | SUPPRIMEES_2026_12_23
 
 
 #: OUTILS DU PROPRIÉTAIRE GLOBAL retirés (Jayden, 29/10/2026 : « supprime les

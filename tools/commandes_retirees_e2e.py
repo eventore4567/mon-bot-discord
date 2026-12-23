@@ -50,6 +50,21 @@ async def main() -> int:
     perdues = [n for n in GARDEES if bot.get_command(n) is None]
     check(not perdues, "les commandes voisines sont toujours là", str(perdues))
 
+    # 23/12/2026 : ce qui part garde son bouton, et le menu « / » est regroupé.
+    from cogs.economy_panel_builder import ACTIONS
+    sans_bouton = [n for n, (_t, cog) in ACTIONS.items() if not hasattr(getattr(bot.get_cog(cog), n, None), "callback")]
+    check(not sans_bouton, "chaque jeu du panneau d'activités se lance encore sans sa commande", str(sans_bouton))
+    racines = {c.name: c for c in bot.tree.get_commands() if hasattr(c, "description")}
+    niveau = {c.name for c in racines["level"].commands}
+    check(niveau == {"rank", "setxp", "addxp", "reset"}, "/level ne garde que l'utile", str(niveau))
+    check(not {"rep", "duel", "invites", "sticky", "schedule"} & set(racines), "les petites racines sont regroupées")
+    since = len(h.CALLS)
+    await asyncio.wait_for(h.run_prefix(bot, guild, "+leaderboard", author_id=h.ADMIN_ID,
+                                        author_roles=(h.ADMIN_ROLE_ID,)), 20)
+    await h.settle(idle=0.3, maximum=3)
+    check("niveaux" in str(h.visible_text(h.CALLS[since:])).lower(), "+leaderboard ouvre le classement complet",
+          str(h.visible_text(h.CALLS[since:]))[:200])
+
     since = len(h.CALLS)
     await asyncio.wait_for(h.run_prefix(bot, guild, "+market", author_id=h.ADMIN_ID,
                                         author_roles=(h.ADMIN_ROLE_ID,)), 20)

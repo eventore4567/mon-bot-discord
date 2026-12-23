@@ -102,8 +102,7 @@ GROUP_DESCRIPTIONS: dict[str, str] = {
     "events": "Community events and tournaments.",
     "notifications": "Social media alerts.",
     "counter": "The infinite counting game.",
-    "sticky": "Messages that stay at the bottom of a channel.",
-    "schedule": "Messages SentriX sends later.",
+    "messages": "Sticky messages and messages SentriX sends later.",
     "starboard": "Showcase the most popular messages.",
     "voice": "Temporary voice channels.",
     "ai": "Ask SentriX AI.",
@@ -317,15 +316,15 @@ CATALOG: tuple[SlashEntry, ...] = (
     _e("level leaderboard", "leaderboard-levels", "Show the level leaderboard."),
     _e("level setxp", "set-xp", "Set a member's XP."),
     _e("level addxp", "add-xp", "Give XP to a member."),
-    _e("level reset", "reset-levels", "Reset every level on the server."),
+    _e("level reset", "reset-levels", "Reset a member's level, or the whole server."),
     _e("level toggle", "level-system", "Enable or disable levels."),
     _e("level role-add", "set-level-role", "Reward a level with a role."),
     _e("level role-remove", "remove-level-role", "Remove a level reward."),
     _e("level check", "levelcheck", "Read-only diagnosis of a member's level."),
     _e("level fix", "levelrepair", "Fix a member's level after a certain inconsistency."),
 
-    _e("rep give", "rep", "Give a reputation point to a member."),
-    _e("rep view", "reputation", "Show a member's reputation."),
+    _e("profile rep", "rep", "Give a reputation point to a member."),
+    _e("profile reputation", "reputation", "Show a member's reputation."),
     _e("rep leaderboard", "repleaderboard", "Show the reputation leaderboard."),
     _e("rep history", "rephistory", "Show a member's reputation history."),
     _e("rep add", "repadd", "Add reputation points to a member."),
@@ -473,17 +472,17 @@ CATALOG: tuple[SlashEntry, ...] = (
 
     # Fonctions de cogs/sentrix_plus.py : elles existaient, mais seulement en +,
     # et masquées de l'aide par apply_surface faute de classement (08/10/2026).
-    _e("sticky set", "sticky-set", "Keep a message at the bottom of a channel."),
+    _e("messages sticky", "sticky-set", "Keep a message at the bottom of a channel."),
     _e("sticky add", "sticky add", "Créer un sticky texte, embed ou avec bannière dans plusieurs salons."),
     _e("sticky edit", "sticky edit", "Modifier les sticky de plusieurs salons."),
     _e("sticky list", "sticky list", "Afficher les sticky configurés sur le serveur."),
     _e("sticky remove", "sticky remove", "Supprimer un sticky du salon choisi."),
     _e("sticky frequency", "sticky-every", "Repost the sticky message every N messages."),
-    _e("sticky off", "sticky-off", "Remove the sticky message from a channel."),
+    _e("messages sticky-off", "sticky-off", "Remove the sticky message from a channel."),
 
-    _e("schedule send", "schedule-send", "Send a message later in a channel."),
-    _e("schedule list", "schedule-list", "List the scheduled messages."),
-    _e("schedule cancel", "schedule-cancel", "Cancel a scheduled message."),
+    _e("messages schedule", "schedule-send", "Send a message later in a channel."),
+    _e("messages schedule-list", "schedule-list", "List the scheduled messages."),
+    _e("messages schedule-cancel", "schedule-cancel", "Cancel a scheduled message."),
 
     _e("starboard setup", "starboard-setup", "Repost popular messages to a showcase channel."),
     _e("starboard off", "starboard-off", "Turn the starboard off."),
@@ -547,7 +546,7 @@ CATALOG: tuple[SlashEntry, ...] = (
     # 28/10/2026 — passage à 100 % « / » : le centre d'opérations « +manage ».
 
     # Invite tools are actions, not a dozen arbitrary top-level slash names.
-    _e("invites members", "invited-list", "Show members invited by a user."),
+    _e("info invited", "invited-list", "Show members invited by a user."),
     _e("invites codes", "invite-codes", "List invitation codes."),
     _e("invites stats", "invite-stats", "Show invite statistics."),
     _e("invites rank", "invite-rank", "Show a member's invite rank."),
@@ -624,7 +623,7 @@ CATALOG: tuple[SlashEntry, ...] = (
 
     _e("duel connect4", "connect4", "Play Connect 4 against a member."),
     _e("duel fight", "fight", "Turn-based fight against a member: attack, shield, special power."),
-    _e("duel rps", "duel", "Challenge a member to rock paper scissors."),
+    _e("play duel", "duel", "Challenge a member to rock paper scissors."),
     _e("duel number", "numberduel", "Closest secret number wins."),
     _e("duel quiz", "quizduel", "Fastest correct answer wins."),
     _e("duel reaction", "reactionduel", "First to click wins."),
@@ -753,24 +752,25 @@ _MENU_SIMPLIFIE_KEEP: dict[str, frozenset[str]] = {
     "permissions": frozenset(()),
     "snippet": frozenset(()),
     "voice": frozenset(()),
-    "economy": frozenset({"daily", "weekly", "work", "pay", "deposit", "withdraw", "inventory", "leaderboard", "give"}),
-    "level": frozenset({"rank", "leaderboard", "setxp", "addxp", "role-add", "role-remove", "check"}),
+    "economy": frozenset({"daily", "weekly", "work", "pay", "deposit", "withdraw", "inventory", "give"}),
+    "level": frozenset({"rank", "setxp", "addxp", "reset"}),
     "shop": frozenset({"view", "buy", "panel", "roles"}),
-    "rep": frozenset({"give", "view"}),
-    "profile": frozenset({"view", "bio"}),
-    "info": frozenset({"user", "avatar", "invites", "server", "members", "channel"}),
+    # 23/12/2026 : /rep, /duel, /invites, /sticky et /schedule rangées dans des groupes communs.
+    "rep": frozenset(()),
+    "profile": frozenset({"view", "bio", "rep", "reputation"}),
+    "info": frozenset({"user", "avatar", "invites", "invited", "server", "members", "channel"}),
     "role": frozenset({"give", "remove", "info", "mass", "menu"}),
     "verification": frozenset({"captcha", "status", "guide"}),
     "embeds": frozenset({"create", "list", "edit", "send", "delete"}),
     "giveaway": frozenset({"create", "end", "reroll", "panel"}),
     "notifications": frozenset({"add", "list", "remove"}),
-    "sticky": frozenset({"set", "off"}),
+    "sticky": frozenset(()),
     "suggestions": frozenset({"submit", "setup", "panel", "status"}),
     "ai": frozenset({"ask", "search", "image", "reset"}),
     "bot": frozenset({"info", "bug"}),
     # « center » : doublon de la liste du staff, jamais ouvert depuis août.
     "staff": frozenset({"dm", "watch", "report"}),
-    "invites": frozenset({"members", "bonus"}),
+    "invites": frozenset(()),
     "music": frozenset({"play", "pause", "resume", "skip", "stop", "queue", "playlist create", "playlist add", "playlist list", "playlist play", "shuffle", "loop", "seek", "volume", "autoplay", "now-playing", "join", "leave"}),
     # 10/11/2026, relevé d'usage du 05/08 au 10/11 (72 serveurs, 2 545 exécutions) :
     # quatorze jeux n'ont jamais été lancés une seule fois. Ils quittent le menu
@@ -780,10 +780,10 @@ _MENU_SIMPLIFIE_KEEP: dict[str, frozenset[str]] = {
     "play": frozenset({
         "blackjack", "bomb", "bossfight", "coinflip", "doors", "dragon", "emojiorder",
         "fishing", "guess", "hangman", "math", "mining", "rps", "slots", "target",
-        "trivia", "zombie",
+        "trivia", "zombie", "duel",
     }),
     # /duel : seul « rps » a servi. Les six autres duels n'ont jamais été joués.
-    "duel": frozenset({"rps"}),
+    "duel": frozenset(()),
 }
 
 def _masquee_par_menu_simplifie(entree: SlashEntry) -> bool:
@@ -981,7 +981,7 @@ OPTION_OVERRIDES: dict[tuple[str, str], str] = {
     ("translate", "language"): "Target language, e.g. en, es, de.",
     ("remind cancel", "id"): "Reminder ID, from /remind list.",
     ("logs trace", "reference"): "The reference shown on the response, e.g. SX-7K4QF2M.",
-    ("schedule cancel", "id"): "Message ID, from /schedule list.",
+    ("messages schedule-cancel", "id"): "Message ID, from /messages schedule-list.",
     ("starboard setup", "threshold"): "Reactions needed, from 2 to 25.",
     ("starboard setup", "channel"): "Where popular messages are reposted.",
     ("voice transfer", "member"): "The new owner of your voice channel.",

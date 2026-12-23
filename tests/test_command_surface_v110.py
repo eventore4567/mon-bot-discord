@@ -31,7 +31,8 @@ def test_info_and_level_keep_common_direct_names_but_music_stays_canonical() -> 
     assert surface.STANDARD_DIRECT_SLASH["avatar"] == "avatar"
     assert surface.STANDARD_DIRECT_SLASH["userinfo"] == "userinfo"
     assert surface.STANDARD_DIRECT_SLASH["serverinfo"] == "serverinfo"
-    assert surface.STANDARD_DIRECT_SLASH["leaderboard-levels"] == "leaderboard"
+    # 23/12/2026 : +leaderboard-levels supprimée, /leaderboard ouvre le classement complet.
+    assert surface.STANDARD_DIRECT_SLASH["classement"] == "leaderboard"
 
     # La musique n'est plus dispersée en /play, /pause, /queue, etc.
     # The canonical surface is /music ... in sentrix_canonical_command_surface.

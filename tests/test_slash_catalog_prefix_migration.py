@@ -74,7 +74,8 @@ def test_new_menu_is_compact_and_within_discord_limits():
     assert len(catalog.entries_by_root()) <= 100, "Discord plafonne à 100 racines"
     assert len({path.split()[0] for path in paths}) <= 100
     assert all(len(path.split()) <= 3 for path in paths)
-    for name in ("moderation", "security", "staff", "invites", "music"):
+    # 23/12/2026 : /invites n'avait plus qu'une feuille, devenue /info invited.
+    for name in ("moderation", "security", "staff", "info", "music"):
         assert any(path.startswith(name + " ") for path in paths)
     roots = catalog.entries_by_root()
     assert len(roots["moderation"]) <= 25

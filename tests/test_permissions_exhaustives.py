@@ -38,7 +38,8 @@ def test_aucune_permission_incoherente_sur_les_commandes_reelles():
     # verifier du tout.
     import re
     match = re.search(r"commandes auditees\s*:\s*(\d+)", sortie)
-    assert match is not None and int(match.group(1)) >= 500, sortie[-2000:]
+    # 500 → 450 le 23/12/2026 : 19 commandes redondantes supprimées (utils/unused_commands.py).
+    assert match is not None and int(match.group(1)) >= 450, sortie[-2000:]
     assert "aucune anomalie de permission" in sortie
     assert "aucune regle de configuration ne contourne la hierarchie" in sortie
     assert "aucune commande slash non publique visible de tous" in sortie

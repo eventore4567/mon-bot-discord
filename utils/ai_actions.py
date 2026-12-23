@@ -223,7 +223,7 @@ ACTIONS: dict[str, ActionSpec] = {
         description="ouvrir la boutique du serveur",
     ),
     "levels.leaderboard": ActionSpec(
-        "levels.leaderboard", "leaderboard-levels", (), (), None, "low",
+        "levels.leaderboard", "classement", (), (), None, "low",
         description="afficher le classement des niveaux",
     ),
     "server.info": ActionSpec(

@@ -551,7 +551,7 @@ def install(bot: commands.Bot) -> None:
     _install_log_renderer()
     _install_profile(bot)
     _install_bridge(bot, "serverinfo", "info serveur", "Afficher les informations détaillées du serveur.", compact=True)
-    _install_bridge(bot, "leaderboard", "leaderboard-levels", "Afficher le classement des niveaux.", compact=False)
+    _install_bridge(bot, "leaderboard", "classement", "Afficher les classements du serveur.", compact=False)
     bot._sentrix_premium_ui_v81 = True
     logger.info("%s installé", RUNTIME_MARKER)
 
