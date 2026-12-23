@@ -1616,6 +1616,14 @@ class Ai(commands.Cog, name="Ai"):
                     if vc.channel.id != channel.id:
                         await vc.move_to(channel)
                 else:
+                    voix = self.bot.get_cog("VoixIA")
+                    if voix is not None and (await voix.autorisee(guild))[0]:
+                        await reply(
+                            f"J’ai rejoint **{channel.name}**. Dites « SentriX » pour me parler."
+                            if await voix.venir(channel) else
+                            "Je n’ai pas pu rejoindre ce salon vocal. Vérifiez mes permissions vocales."
+                        )
+                        return True
                     vc = await channel.connect()
                 music = self.bot.get_cog("Music")
                 if music is not None and hasattr(music, "get_queue"):

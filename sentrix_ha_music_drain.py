@@ -15,6 +15,7 @@ import logging
 from typing import Any
 
 from utils.failover import SentriXFailoverCoordinator
+from utils.voix_reception import ClientVocal
 
 logger = logging.getLogger("bot.ha-music-drain")
 
@@ -64,7 +65,8 @@ def music_activity_blocks_handoff(bot: Any) -> bool:
 
     # Une présence vocale réelle suffit désormais à bloquer une cession planifiée.
     for vc in voice_clients:
-        if _voice_attached(vc):
+        # La voix de l'IA revient seule après une bascule : elle ne la retarde pas.
+        if not isinstance(vc, ClientVocal) and _voice_attached(vc):
             return True
 
     try:

@@ -161,6 +161,7 @@ EXTENSIONS = [
     "cogs.games_economy",
     "cogs.games_arcade",
     "cogs.music",
+    "cogs.voix_ia",  # l'IA en vocal, coupée par défaut (/setup → IA)
     "cogs.automatic_role_rules",  # Rôles automatiques opt-in, avant les commandes giveaways
     "cogs.events",
     # Rétablit la racine +giveaway que le catalogue annonce depuis toujours. Chargé
