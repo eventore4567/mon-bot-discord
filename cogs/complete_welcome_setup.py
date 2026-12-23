@@ -7,7 +7,7 @@ import discord
 from cogs import setup_v2_completion as engine
 from cogs import setup_v2_core as core
 from cogs.complete_setup_common import CompleteView, button, heading, with_actor
-from utils import sentrix_emojis as icons
+from utils import event_backgrounds, sentrix_emojis as icons
 
 
 class WelcomeMessageModal(discord.ui.Modal):
@@ -54,6 +54,34 @@ class WelcomeMessageModal(discord.ui.Modal):
                 {"title": self.heading.value.strip() or engine.WELCOME_DEFAULT_TITLE},
                 i.user.id,
             )
+        await self.owner.refresh(i)
+
+
+class FondPersonnaliseModal(discord.ui.Modal):
+    def __init__(self, owner):
+        super().__init__(title="Image de fond")
+        self.owner = owner
+        self.fichier = discord.ui.FileUpload(required=True, min_values=1, max_values=1)
+        self.add_item(discord.ui.Label(
+            text="Votre image", description="PNG, JPG, WEBP ou GIF, 8 Mo maximum. Idéal : 1200 × 525.",
+            component=self.fichier,
+        ))
+
+    @with_actor
+    async def on_submit(self, i):
+        if not await self.owner.interaction_check(i):
+            return
+        await i.response.defer()
+        fichier = self.fichier.values[0]
+        try:
+            if fichier.size > event_backgrounds.MAX_OCTETS:
+                raise ValueError("L'image doit peser moins de 8 Mo.")
+            await event_backgrounds.enregistrer(
+                self.owner.bot, self.owner.guild.id, self.owner.kind, await fichier.read(),
+            )
+        except (ValueError, discord.HTTPException) as exc:
+            texte = str(exc) if isinstance(exc, ValueError) else "Discord n'a pas rendu l'image. Réessayez."
+            return await i.followup.send(texte, ephemeral=True)
         await self.owner.refresh(i)
 
 
@@ -246,17 +274,22 @@ class WelcomeSetupView(CompleteView):
                 "preset:light": "Clair",
             }
             preset = discord.ui.Select(
-                placeholder="Fond de la carte SentriX",
+                # Pas d'option « par défaut » pour l'image : Discord n'envoie rien quand
+                # on rechoisit l'option cochée, et on ne pourrait plus la remplacer.
+                placeholder="Fond : votre image" if background == event_backgrounds.PERSONNALISE
+                else "Fond de la carte SentriX",
                 disabled=p[modekey] == "text",
                 options=[
                     discord.SelectOption(
                         label=labels[k], value=k, default=k == background
                     )
                     for k in EVENT_BACKGROUND_PRESETS
-                ],
+                ] + [discord.SelectOption(label="Votre image…", value=event_backgrounds.PERSONNALISE)],
             )
 
             async def image(i):
+                if preset.values[0] == event_backgrounds.PERSONNALISE:
+                    return await i.response.send_modal(FondPersonnaliseModal(self))
                 await i.response.defer()
                 await self.bot.db.set_guild_config(
                     self.guild.id, self.kind + "_image_url", preset.values[0]

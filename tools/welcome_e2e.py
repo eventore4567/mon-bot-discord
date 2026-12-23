@@ -122,8 +122,8 @@ async def main() -> int:
     sent = posts(since, h.CID)
     check(len(sent) == 1, "une arrivée = un seul message de bienvenue", f"{len(sent)} message(s)")
     text = body_of(sent[0]) if sent else ""
-    # Le vrai @ est posé UNE fois au-dessus du panneau ; dans le corps, {user} devient le nom.
-    check(text.count(f"<@{uid}>") == 1 and "U=arrivant" in text and "N=arrivant" in text and "S=Serveur test" in text,
+    # 21/12/2026 : sans encadré, le vrai @ est là où l'administrateur l'a écrit, une seule fois.
+    check(text.count(f"<@{uid}>") == 1 and f"U=<@{uid}>" in text and "N=arrivant" in text and "S=Serveur test" in text,
           "{user} {username} {server} remplacés, le @ une seule fois", text[:200])
     check(re.search(r"A=<t:\d+:D>", text) and re.search(r"J=<t:\d+:D>", text) and "{" not in text,
           "{created_at} et {joined_at} deviennent des dates Discord", text[:300])

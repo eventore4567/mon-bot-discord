@@ -57,8 +57,9 @@ def test_dockerfile_uses_static_ffmpeg_without_apt_disk_exhaustion():
     # ffmpeg ne repasse jamais par apt (>200 paquets, disque Railway saturé). Seule
     # exception, depuis le 04/11/2026 : libopus0, un seul petit paquet sans
     # recommandations, indispensable à la voix (discord.opus.OpusNotLoaded sans lui).
+    # 21/12/2026 : fonts-dejavu-core s'ajoute (3 Mo, sans dépendance), pour les cartes.
     instructions = "\n".join(l for l in dockerfile.splitlines() if not l.lstrip().startswith("#"))
     installs = re.findall(r"apt-get install[^\n]*", instructions)
-    assert installs == ["apt-get install -y --no-install-recommends libopus0 \\"], installs
+    assert installs == ["apt-get install -y --no-install-recommends libopus0 fonts-dejavu-core \\"], installs
     assert "ffmpeg" not in " ".join(installs)
     assert "rm -rf /var/lib/apt/lists/*" in dockerfile
