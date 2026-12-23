@@ -13,6 +13,7 @@ import struct
 import threading
 import time
 import wave
+from collections import Counter
 
 import davey
 import discord
@@ -75,6 +76,7 @@ class Ecoute:
         self._verrou = threading.Lock()
         self._refus = 0
         self._mode_signale = False
+        self.bilan: Counter[str] = Counter()  # où le son se perd, pour le journal
 
     async def evenement(self, _ws, message: dict) -> None:
         """Discord annonce qui parle derrière chaque flux (5) et qui part (13)."""
@@ -86,7 +88,8 @@ class Ecoute:
     def _noter(self, message: dict) -> None:
         donnees = message.get("d") or {}
         if message.get("op") == 5 and donnees.get("user_id") and donnees.get("ssrc"):
-            self.utilisateurs[int(donnees["ssrc"])] = int(donnees["user_id"])
+            with self._verrou:
+                self.utilisateurs[int(donnees["ssrc"])] = int(donnees["user_id"])
         elif message.get("op") == 13 and donnees.get("user_id"):
             parti = int(donnees["user_id"])
             with self._verrou:
@@ -94,7 +97,30 @@ class Ecoute:
                     del self.utilisateurs[ssrc]
                     self._flux.pop(ssrc, None)
 
+    def _reconnaitre(self, ssrc: int, trame: bytes, session) -> bytes | None:
+        """Discord n'annonce pas toujours qui parle à un bot arrivé après. Chaque membre chiffre
+        avec sa propre clé : celle qui ouvre la trame dit, sans doute possible, de qui elle vient."""
+        for membre in map(int, session.get_user_ids()):
+            if membre == session.user_id:
+                continue
+            try:
+                clair = session.decrypt(membre, davey.MediaType.audio, trame)
+            except Exception:  # noqa: BLE001 — pas la clé de ce membre
+                continue
+            if clair:
+                with self._verrou:
+                    self.utilisateurs[ssrc] = membre
+                return clair
+        return None
+
+    def entretenir(self) -> None:
+        """Un blanc envoyé quand SentriX se tait : sans rien émettre, le réseau finit par
+        fermer le chemin par lequel arrive la voix des autres."""
+        if not self.vc.is_playing():
+            self.vc.send_audio_packet(_SILENCE, encode=False)
+
     def recevoir(self, paquet: bytes) -> None:
+        self.bilan["paquets"] += 1
         if self.vc.mode != MODE:
             if not self._mode_signale:
                 self._mode_signale = True
@@ -104,20 +130,29 @@ class Ecoute:
         if recu is None:
             return
         ssrc, numero, trame = recu
-        membre = self.utilisateurs.get(ssrc)
-        if membre is None or trame == _SILENCE or not trame:
+        if trame == _SILENCE or not trame:
             return
+        self.bilan["audio"] += 1
+        membre = self.utilisateurs.get(ssrc)
         etat = self.vc._connection
         if trame.endswith(_DAVE):
             if etat.dave_session is None or not etat.dave_session.ready:
+                self.bilan["chiffrement pas prêt"] += 1
                 return
             try:
-                trame = etat.dave_session.decrypt(membre, davey.MediaType.audio, trame)
+                if membre is None:
+                    trame = self._reconnaitre(ssrc, trame, etat.dave_session)
+                else:
+                    trame = etat.dave_session.decrypt(membre, davey.MediaType.audio, trame)
             except BaseException as exc:  # noqa: BLE001 — davey (Rust) peut lever hors d'Exception ; on perd 20 ms
                 self._refus += 1
+                self.bilan["illisible"] += 1
                 if self._refus in (1, 500):
                     logger.warning("Voix illisible (%s trame(s)) : %s", self._refus, exc)
                 return
+        if not trame or ssrc not in self.utilisateurs:
+            self.bilan["auteur inconnu"] += 1
+            return
         with self._verrou:
             flux = self._flux.setdefault(ssrc, _Flux())
             # shortcut: un paquet arrivé en retard est perdu, pas remis en ordre ; à revoir
@@ -128,7 +163,9 @@ class Ecoute:
             try:
                 flux.pcm += flux.decodeur.decode(trame, fec=False)
             except opus.OpusError:
+                self.bilan["son abîmé"] += 1
                 return
+            self.bilan["décodé"] += 1
             flux.dernier = time.monotonic()
 
     def vider(self) -> None:
