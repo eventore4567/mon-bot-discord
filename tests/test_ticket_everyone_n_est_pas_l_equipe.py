@@ -41,7 +41,11 @@ def test_everyone_n_ouvre_aucun_droit_du_staff():
             assert not await ticket_claim_security._authorized_staff(
                 cog, SimpleNamespace(guild=guild, user=membre), ticket, "claim")
             await ticket_claim_security._set_staff_role_visibility(cog, salon, ticket, visible=True)
-        salon.set_permissions.assert_not_awaited()
+            salon.set_permissions.assert_not_awaited()
+            await ticket_claim_security._set_staff_role_visibility(cog, salon, ticket, visible=False)
+        salon.set_permissions.assert_awaited_once()  # un ancien ticket public se referme
+        assert salon.set_permissions.await_args.args[0] is TOUS
+        assert salon.set_permissions.await_args.kwargs["overwrite"].view_channel is False
 
     asyncio.run(scenario())
 
