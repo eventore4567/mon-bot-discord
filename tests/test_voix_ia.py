@@ -561,14 +561,18 @@ def test_un_role_non_autorise_pour_l_ia_ne_commande_pas_a_l_oral(scene):
     scene.cog.parler.assert_awaited_once()
 
 
-def test_une_ligne_ouverte_d_avance_en_panne_est_rappelee(scene, monkeypatch):
+@pytest.mark.parametrize("bloquee", [False, True])
+def test_une_ligne_ouverte_d_avance_en_panne_est_rappelee(scene, monkeypatch, bloquee):
     _fausse_voix(monkeypatch)
+    monkeypatch.setattr(voix_ia, "ATTENTE_LIGNE", 0.01)
 
     async def scenario():
         async def panne():
+            if bloquee:
+                await asyncio.sleep(3600)
             raise voix_ia.aiohttp.ClientConnectionError("coupée")
-        return await voix_ia.VoixIA.parler(
-            scene.cog, scene.vc, "consigne", "bonjour", asyncio.create_task(panne()))
+        return await asyncio.wait_for(voix_ia.VoixIA.parler(
+            scene.cog, scene.vc, "consigne", "bonjour", asyncio.create_task(panne())), 3)
     assert asyncio.run(scenario())
 
 

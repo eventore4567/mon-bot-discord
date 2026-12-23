@@ -100,6 +100,10 @@ def humains(salon) -> list:
     return [m for m in salon.members if not m.bot]
 
 
+#: Une ligne ouverte d'avance qui ne répond pas dans ce délai (s) est abandonnée et rappelée.
+ATTENTE_LIGNE = 5
+
+
 class _Ordre(discord.Message):
     """Une demande dite, sous la forme qu'attendent les commandes. Elle n'existe pas sur Discord :
     on ne peut ni lui répondre ni la supprimer."""
@@ -610,9 +614,9 @@ class VoixIA(commands.Cog, name="VoixIA"):
         source, dit, commence, debut = SourceFlux(), "", False, time.monotonic()
         try:
             try:
-                ws = await ligne if ligne is not None else None
+                ws = await asyncio.wait_for(ligne, ATTENTE_LIGNE) if ligne is not None else None
             except (aiohttp.ClientError, OSError, TimeoutError):
-                ws = None  # ouverte d'avance sans succès : on rappelle
+                ws = None  # ouverte d'avance sans succès, ou bloquée : on rappelle
             async with asyncio.timeout(45), ws or await self._appeler() as ws:
                 await ws.send_json({"type": "session.update", "session": {
                     "type": "realtime", "instructions": consigne,
