@@ -312,6 +312,63 @@ def test_desactiver_annule_une_phrase_deja_envoyee(scene):
     asyncio.run(scenario())
 
 
+def test_quitter_le_salon_n_efface_pas_l_insulte_deja_dite(scene):
+    async def scenario():
+        envoi, suite = asyncio.Event(), asyncio.Event()
+
+        async def transcrire(*_a):
+            envoi.set()
+            await suite.wait()
+            return "SentriX sale fdp"
+        scene.cog.transcrire = transcrire
+        await voix_ia.regler(scene.bot, 2, True, 9)
+        scene.vc.ecoute.phrases = MagicMock(side_effect=[[(777, b"wav", 1.0)]] + [[]] * 99)
+        await scene.cog.ajuster(scene.guild)
+        await asyncio.wait_for(envoi.wait(), 5)
+        travaux = list(scene.cog.sessions[2].travaux)
+        scene.salon.members = []
+        await scene.cog.ajuster(scene.guild)
+        assert not scene.cog.sessions
+        suite.set()
+        await asyncio.gather(*travaux)
+    asyncio.run(scenario())
+    scene.automod._maybe_escalate.assert_awaited_once()
+    scene.automod.log_action.assert_awaited_once()
+    scene.cog.parler.assert_not_awaited()
+
+
+def test_une_sanction_commencee_va_jusqu_au_journal(scene):
+    async def scenario():
+        commencee, suite = asyncio.Event(), asyncio.Event()
+
+        async def escalader(*_a):
+            commencee.set()
+            await suite.wait()
+            return "mute", 2
+        scene.automod._maybe_escalate = escalader
+        scene.salon.send.side_effect = discord.HTTPException(MagicMock(status=403), "non")
+        session = voix_ia.Session(scene.vc)
+        travail = asyncio.create_task(scene.cog.moderer(session, scene.membre, "sale fdp"))
+        await asyncio.wait_for(commencee.wait(), 5)
+        travail.cancel()
+        suite.set()
+        await asyncio.gather(travail, *scene.cog._sanctions, return_exceptions=True)
+    asyncio.run(scenario())
+    scene.automod.log_action.assert_awaited_once()
+
+
+def test_retirer_le_salon_ou_le_changer_pendant_la_connexion_est_pris_en_compte(scene):
+    vrai = scene.salon.connect.side_effect
+
+    async def connecter(**k):
+        await voix_ia.regler(scene.bot, 2, True, None)  # retiré pendant la connexion
+        return await vrai(**k)
+    scene.salon.connect.side_effect = connecter
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), lambda: scene.cog.ajuster(scene.guild))
+    scene.vc.disconnect.assert_awaited_once()
+    assert not scene.cog.sessions
+
+
 def test_un_serveur_ne_prend_que_la_moitie_du_budget():
     budget = voix_ia.Budget()
     assert budget.prendre("minutes", 1, 45, 90) and not budget.prendre("minutes", 1, 1, 90)

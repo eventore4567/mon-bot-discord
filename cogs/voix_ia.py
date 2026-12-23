@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -96,10 +97,12 @@ class Budget:
 
 
 class Session:
-    def __init__(self, vc: ClientVocal) -> None:
+    def __init__(self, vc: ClientVocal, salon_regle: int | None = None) -> None:
         self.vc = vc
-        self.salon_id = vc.channel.id  # celui dont les membres ont été prévenus
-        self.salon_regle: int | None = None  # celui de /setup au moment d'arriver
+        self.salon = vc.channel  # celui dont les membres ont été prévenus
+        self.salon_id = vc.channel.id
+        self.salon_regle = salon_regle  # celui de /setup au moment de la décision de venir
+        self.fermee = False
         self.travaux: set[asyncio.Task] = set()
         self.propos: deque[tuple[str, str]] = deque(maxlen=10)
         self.entendu = False
@@ -114,7 +117,7 @@ class _SalonOral:
     pas ce qui est écrit dans le tchat du vocal."""
 
     def __init__(self, session: Session) -> None:
-        self.id = session.vc.channel.id
+        self.id = session.salon_id
         self.parent_id = None
         self._avant = list(session.propos)[:-1]
 
@@ -131,6 +134,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
         self.actives: set[int] = set()
         self.renvoyee: set[int] = set()  # sortie du vocal par quelqu'un : attendre que le salon se vide
         self._verrous: dict[int, asyncio.Lock] = {}
+        self._sanctions: set[asyncio.Task] = set()
 
     async def cog_load(self) -> None:
         self.veiller.start()
@@ -188,29 +192,30 @@ class VoixIA(commands.Cog, name="VoixIA"):
             if vc is not None:
                 if self.musique_en_cours(guild):
                     if not active:  # la musique garde la connexion, mais plus personne n'est écouté
-                        await self.quitter(guild.id, deconnecter=False)
+                        await self.quitter(guild.id, deconnecter=False, coupee=True)
                     return
-                nouveau = salon is not None and session is not None and session.salon_regle != salon.id
+                nouveau = session is not None and session.salon_regle != salon_id
                 if active and vc.is_connected() and humains(vc.channel) and session is not None and not nouveau:
                     if session.salon_id == vc.channel.id and not session.tache.done():
                         return
                     salon = vc.channel  # déplacé : prévenir les membres du nouveau salon
-                await self.quitter(guild.id)
+                await self.quitter(guild.id, coupee=not active)
             elif session is not None:
                 self.renvoyee.add(guild.id)
-                await self.quitter(guild.id)
+                await self.quitter(guild.id, coupee=not active)
             if salon is None or not humains(salon):
                 self.renvoyee.discard(guild.id)
             elif guild.id not in self.renvoyee:
-                await self.rejoindre(salon)
+                await self.rejoindre(salon, salon_id)
 
     async def venir(self, salon) -> bool:
         """Demande écrite (« viens en vocal ») : vaut aussi après avoir été sorti du salon."""
         async with self._verrous.setdefault(salon.guild.id, asyncio.Lock()):
             self.renvoyee.discard(salon.guild.id)
-            return await self.rejoindre(salon) is not None
+            _active, salon_id = await reglages(self.bot, salon.guild.id)
+            return await self.rejoindre(salon, salon_id) is not None
 
-    async def rejoindre(self, salon) -> ClientVocal | None:
+    async def rejoindre(self, salon, salon_regle: int | None) -> ClientVocal | None:
         droits = salon.permissions_for(salon.guild.me)
         if not (droits.view_channel and droits.connect and droits.speak and assurer_opus()):
             return None
@@ -219,8 +224,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
         except (discord.DiscordException, asyncio.TimeoutError, RuntimeError):
             logger.warning("Vocal IA injoignable guild=%s", salon.guild.id, exc_info=True)
             return None
-        session = self.sessions[salon.guild.id] = Session(vc)
-        session.salon_regle = (await reglages(self.bot, salon.guild.id))[1]
+        session = self.sessions[salon.guild.id] = Session(vc, salon_regle)
         fr = await self._francais(salon.guild)
         # Prévenir AVANT d'écouter : les membres doivent savoir qu'ils sont transcrits.
         try:
@@ -242,15 +246,17 @@ class VoixIA(commands.Cog, name="VoixIA"):
         session.tache = asyncio.create_task(self._ecouter(salon.guild, session))
         return vc
 
-    async def quitter(self, guild_id: int, *, deconnecter: bool = True) -> None:
+    async def quitter(self, guild_id: int, *, deconnecter: bool = True, coupee: bool = False) -> None:
+        """``coupee`` : la voix vient d'être désactivée, plus rien ne doit aboutir. Sinon une
+        insulte déjà dite reste jugée : quitter le salon ne doit pas l'effacer."""
         session = self.sessions.pop(guild_id, None)
         if session is None:
             return
         if session.tache is not None:
             session.tache.cancel()
         session.vc._connection.remove_socket_listener(session.vc.ecoute.recevoir)
-        # Une phrase déjà envoyée ne doit plus ni sanctionner ni faire parler SentriX.
-        travaux = list(session.travaux)
+        session.fermee = True
+        travaux = list(session.travaux) if coupee else []
         for travail in travaux:
             travail.cancel()
         await asyncio.gather(*travaux, return_exceptions=True)
@@ -341,19 +347,29 @@ class VoixIA(commands.Cog, name="VoixIA"):
             or await automod._insulte_selon_contexte(propos) is not True
         ):
             return False
+        # Une fois décidée, la sanction va jusqu'à son journal, même si la session se ferme.
+        sanction = asyncio.create_task(self._sanctionner(automod, session, membre, texte))
+        self._sanctions.add(sanction)
+        sanction.add_done_callback(self._sanctions.discard)
+        await asyncio.shield(sanction)
+        return True
+
+    async def _sanctionner(self, automod, session: Session, membre, texte: str) -> None:
+        guild = membre.guild
         action, infractions = await automod._maybe_escalate(guild, membre, "Insulte en vocal")
         fr = await self._francais(guild)
         muet = action == "mute"
-        await session.vc.channel.send(
-            f"{membre.mention} "
-            + (("insulte en vocal : vous êtes rendu muet." if muet else "surveillez votre langage en vocal.")
-               if fr else ("insult in voice: you have been muted." if muet else "watch your language in voice.")),
-            allowed_mentions=discord.AllowedMentions(users=[membre]), delete_after=20,
-        )
+        with contextlib.suppress(discord.HTTPException):  # le journal compte plus que l'annonce
+            await session.salon.send(
+                f"{membre.mention} "
+                + (("insulte en vocal : vous êtes rendu muet." if muet else "surveillez votre langage en vocal.")
+                   if fr else ("insult in voice: you have been muted." if muet else "watch your language in voice.")),
+                allowed_mentions=discord.AllowedMentions(users=[membre]), delete_after=20,
+            )
         await automod.log_action(guild, embeds.log_entry(
             "Insulte en vocal", config.COLOR_ERROR, cible=membre, cible_label="Membre",
             extra={
-                "Salon": session.vc.channel.mention,
+                "Salon": session.salon.mention,
                 "Phrase entendue": discord.utils.escape_markdown(texte[:500]),
                 "Action": {"mute": "Membre rendu muet", "avertissement": "Avertissement",
                            "mute_failed": "Mute refusé par Discord"}.get(action, "Signalé, sans sanction"),
@@ -361,13 +377,12 @@ class VoixIA(commands.Cog, name="VoixIA"):
                 "Note": "Transcription automatique : vérifiez en cas de doute.",
             },
         ))
-        return True
 
     # ------------------------------------------------------------ parole
 
     async def repondre(self, session: Session, membre, texte: str) -> None:
         guild = membre.guild
-        if session.parole.locked() or session.vc.is_playing() or session.vc.is_paused():
+        if session.fermee or session.parole.locked() or session.vc.is_playing() or session.vc.is_paused():
             return
         async with session.parole:
             reglages_ia = await ai_service.get_settings(self.bot, guild.id)
