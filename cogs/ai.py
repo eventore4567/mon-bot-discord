@@ -67,6 +67,10 @@ from utils import sentrix_panels as panels
 
 logger = logging.getLogger("bot.ai")
 
+#: Vrai pendant une demande dite en vocal : une transcription peut se tromper, donc tout ce qui
+#: change le serveur demande un clic.
+DEMANDE_VOCALE: contextvars.ContextVar[bool] = contextvars.ContextVar("sentrix_demande_vocale", default=False)
+
 # Contexte d'image limité à l'exécution actuelle ; n'altère ni la signature
 # publique, ni les wrappers legacy de send_sentrix_reply.
 _PASSIVE_IMAGE_CONTEXT = contextvars.ContextVar("sentrix_passive_images", default=())
@@ -2315,7 +2319,9 @@ class Ai(commands.Cog, name="Ai"):
         #
         # Une source unique pour les deux chemins : classer une action `high`
         # suffit maintenant à lui donner sa confirmation, sans revenir ici.
-        if not confirmed and ai_actions.exige_confirmation(spec):
+        if not confirmed and (
+            ai_actions.exige_confirmation(spec) or (DEMANDE_VOCALE.get() and spec.risk != "low")
+        ):
             # 25/11/2026 : « ban pp » affichait « Confirmation requise
             # (target=pp) » AVANT de chercher le membre ; le clic échouait
             # ensuite. Le membre est cherché d'abord : trouvé, la carte le
@@ -2941,7 +2947,7 @@ class Ai(commands.Cog, name="Ai"):
             # d'une demande puis demander la permission pour le reste.
             sensitive = any(
                 ai_actions.exige_confirmation(action.spec) for action in plan
-            )
+            ) or DEMANDE_VOCALE.get()
             if not sensitive:
                 await self._execute_action_plan(message, plan, prefix)
                 return True
@@ -2992,7 +2998,7 @@ class Ai(commands.Cog, name="Ai"):
             prefix,
             has_attachment=bool(message.attachments),
         )
-        if command_line:
+        if command_line and not DEMANDE_VOCALE.get():
             return await self._invoke_command_line(message, command_line)
 
         # 5) Une conversation ordinaire part DIRECTEMENT vers la réponse IA.
@@ -3002,10 +3008,10 @@ class Ai(commands.Cog, name="Ai"):
 
         # 6) Couverture large : Luna choisit parmi les commandes réellement chargées.
         # Les permissions restent vérifiées par le même backend lors de bot.invoke().
-        command_line = await self._classify_existing_command(message, question, prefix)
+        command_line = command_line or await self._classify_existing_command(message, question, prefix)
         if not command_line:
             return False
-        if self._dynamic_command_needs_confirmation(command_line, prefix):
+        if DEMANDE_VOCALE.get() or self._dynamic_command_needs_confirmation(command_line, prefix):
             view = _NaturalActionConfirmView(
                 self,
                 message=message,
