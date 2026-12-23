@@ -153,6 +153,16 @@ def test_la_consigne_garde_la_securite_mais_refuse_court():
     assert "Ne décris pas l'emoji" in conv.CONSIGNE_CONVERSATION
 
 
+def test_la_consigne_donne_de_la_vie_et_des_emojis_sauf_sur_les_sujets_graves():
+    """23/12/2026 : « mets des emojis quand il parle, donne plus de vie à ses paroles »."""
+    consigne = conv.CONSIGNE_CONVERSATION
+    assert "Un emoji au maximum" not in consigne
+    assert "1 à 2 emojis dans la plupart de tes messages" in consigne
+    assert "montre une vraie réaction" in consigne
+    assert "AUCUN emoji" in consigne and "sanction" in consigne
+    assert conv.nettoyer_reponse("trop fort 🔥 gg à toi 👏", "j'ai gagné") == "trop fort 🔥 gg à toi 👏"
+
+
 def test_repondre_a_une_reponse_de_l_ia_sans_ping_la_relance():
     from pathlib import Path
 
