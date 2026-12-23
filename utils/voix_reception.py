@@ -208,6 +208,36 @@ def en_wav(pcm: bytes) -> bytes:
     return sortie.getvalue()
 
 
+class SessionDave:
+    """La session de chiffrement de davey, clés activées dès que le groupe change.
+
+    Depuis davey 0.2, il faut le demander (`prepare_transition`) ; discord.py 2.7.1 ne le fait
+    pas, et rien n'était chiffré ni déchiffré : SentriX restait sourd (vu le 23/12/2026).
+    shortcut: à retirer quand discord.py inclura https://github.com/Rapptz/discord.py/pull/10548.
+    """
+
+    _origine = davey.DaveSession
+
+    def __init__(self, *args) -> None:
+        self._session = self._origine(*args)
+
+    def __getattr__(self, nom: str):
+        return getattr(self._session, nom)
+
+    def process_commit(self, commit: bytes) -> bool:
+        accepte = self._session.process_commit(commit)
+        if accepte:
+            self._session.prepare_transition(0, self._session.protocol_version)  # 0 : tout de suite
+        return accepte
+
+    def process_welcome(self, welcome: bytes, *args) -> None:
+        self._session.process_welcome(welcome, *args)
+        self._session.prepare_transition(0, self._session.protocol_version)
+
+
+davey.DaveSession = SessionDave  # c'est par ce nom que discord.py crée ses sessions
+
+
 def _avec_oreille(client) -> VoiceConnectionState:
     client.ecoute = Ecoute(client)
     return VoiceConnectionState(client, hook=client.ecoute.evenement)

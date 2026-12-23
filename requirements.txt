@@ -1,4 +1,6 @@
 discord.py[voice]>=2.7.0
+# 0.2 a changé l'activation des clés ; bornée car une montée de version a rendu la voix muette.
+davey>=0.2.0,<0.3
 python-dotenv>=1.0.0
 aiosqlite>=0.20.0
 aiohttp>=3.9.0

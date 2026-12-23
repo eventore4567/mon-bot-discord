@@ -14,9 +14,15 @@ from unittest.mock import AsyncMock, MagicMock
 os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
 
 import aiohttp  # noqa: E402
+import davey  # noqa: E402
 import discord  # noqa: E402
 import nacl.secret  # noqa: E402
 import pytest  # noqa: E402
+from Cryptodome.Hash import SHA256  # noqa: E402
+from Cryptodome.PublicKey import ECC  # noqa: E402
+from Cryptodome.Signature import DSS  # noqa: E402
+from discord.gateway import DiscordVoiceWebSocket  # noqa: E402
+from discord.voice_state import VoiceConnectionState  # noqa: E402
 
 from cogs import ai, language_runtime, voix_ia  # noqa: E402
 from utils import ai_actions, ai_service, voix_reception as vr  # noqa: E402
@@ -146,6 +152,99 @@ def test_la_voix_est_jouee_pendant_qu_elle_arrive():
     while source.read():
         pass
     assert source.read() == b""
+
+
+# ------------------------------------------------------------------ vrai chiffrement (DAVE)
+
+SALON = 1234567890
+
+
+class ServeurVocal:
+    """La part de Discord : il signe l'arrivée des membres dans le groupe chiffré."""
+
+    def __init__(self):
+        self.cle = ECC.generate(curve="P-256")
+        point = self.cle.pointQ
+        publique = b"\x04" + int(point.x).to_bytes(32, "big") + int(point.y).to_bytes(32, "big")
+        self.identite = self.v(publique) + struct.pack(">H", 1) + self.v(struct.pack(">Q", 1))
+
+    @staticmethod
+    def v(octets):
+        n = len(octets)
+        return (bytes([n]) if n < 64 else struct.pack(">H", 0x4000 | n)) + octets
+
+    def ajout(self, cle_membre, epoque):
+        contenu = (self.v(struct.pack(">Q", SALON)) + struct.pack(">QBI", epoque, 2, 0) + self.v(b"")
+                   + struct.pack(">BH", 2, 1) + cle_membre)
+        a_signer = self.v(b"MLS 1.0 FramedContentTBS") + self.v(struct.pack(">HH", 1, 1) + contenu)
+        signature = DSS.new(self.cle, "fips-186-3", encoding="der").sign(SHA256.new(a_signer))
+        return struct.pack(">HH", 1, 1) + contenu + self.v(signature)
+
+
+def _connexion_reelle():
+    """L'état et le WebSocket vocal de discord.py, sans réseau."""
+    etat = VoiceConnectionState.__new__(VoiceConnectionState)
+    etat.voice_client = SimpleNamespace(channel=SimpleNamespace(id=SALON), user=SimpleNamespace(id=1))
+    etat.dave_session, etat.dave_protocol_version = None, 1
+    etat.dave_pending_transitions, etat.dave_downgraded = {}, False
+    ws = DiscordVoiceWebSocket.__new__(DiscordVoiceWebSocket)
+    ws._connection, ws.send_binary, ws.send_as_json = etat, AsyncMock(), AsyncMock()
+    etat.voice_client.ws = ws
+    return etat, ws
+
+
+def test_entend_vraiment_un_membre_a_travers_le_chiffrement_de_discord(monkeypatch):
+    """Essai réel du 23/12/2026 : 1003 trames reçues en 20 s, aucune lisible."""
+    append = davey.ProposalsOperationType.append
+    serveur = ServeurVocal()
+
+    async def scenario():
+        etat, ws = _connexion_reelle()
+        await etat.reinit_dave_session()
+        cle_bot = ws.send_binary.await_args.args[1]
+        await ws.received_binary_message(b"\0\1" + bytes([ws.MLS_EXTERNAL_SENDER]) + serveur.identite)
+
+        kam = davey.DaveSession(1, 777, SALON)
+        kam.get_serialized_key_package()
+        kam.set_external_sender(serveur.identite)
+        accueil = kam.process_proposals(append, serveur.v(serveur.ajout(cle_bot, 0)))
+        kam.process_commit(accueil.commit)
+        kam.prepare_transition(0, 1)  # le client Discord, lui, active ses clés
+        await ws.received_binary_message(
+            b"\0\2" + bytes([ws.MLS_WELCOME]) + struct.pack(">H", 5) + accueil.welcome)
+        await ws.received_message({"op": ws.DAVE_EXECUTE_TRANSITION, "d": {"transition_id": 5}})
+
+        # Un troisième membre arrive : les clés changent pour tout le monde.
+        lea = davey.DaveSession(1, 778, SALON)
+        cle_lea = lea.get_serialized_key_package()
+        lea.set_external_sender(serveur.identite)
+        propositions = serveur.v(serveur.ajout(cle_lea, 1))
+        etat.dave_session.process_proposals(append, propositions)
+        accueil = kam.process_proposals(append, propositions)
+        kam.process_commit(accueil.commit)
+        kam.prepare_transition(0, 1)
+        await ws.received_binary_message(
+            b"\0\3" + bytes([ws.MLS_ANNOUNCE_COMMIT_TRANSITION]) + struct.pack(">H", 6) + accueil.commit)
+        await ws.received_message({"op": ws.DAVE_EXECUTE_TRANSITION, "d": {"transition_id": 6}})
+        lea.process_welcome(accueil.welcome)
+        lea.prepare_transition(0, 1)
+        return etat, kam, lea
+    etat, kam, lea = asyncio.run(scenario())
+
+    decodees = []
+    monkeypatch.setattr(vr, "_Flux", lambda: SimpleNamespace(pcm=bytearray(), numero=None, dernier=0.0, decodeur=(
+        SimpleNamespace(decode=lambda trame, **_k: decodees.append(trame) or b"\0" * 3840))))
+    oreille = vr.Ecoute(SimpleNamespace(mode=vr.MODE, secret_key=list(CLE), _connection=etat))
+    oreille.recevoir(paquet(kam.encrypt_opus(b"\x78 parole de kam"), ssrc=50))
+    oreille.recevoir(paquet(lea.encrypt_opus(b"\x78 parole de lea"), ssrc=51))
+    assert decodees == [b"\x78 parole de kam", b"\x78 parole de lea"], dict(oreille.bilan)
+    assert oreille.utilisateurs == {50: 777, 51: 778}
+
+    # Et dans l'autre sens : les membres entendent SentriX (et la musique).
+    assert etat.can_encrypt
+    trame = etat.dave_session.encrypt_opus(b"\x78 parole de SentriX")
+    for membre in (kam, lea):
+        assert membre.decrypt(1, davey.MediaType.audio, trame) == b"\x78 parole de SentriX"
 
 
 # ------------------------------------------------------------------ le cog
