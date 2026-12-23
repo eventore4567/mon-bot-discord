@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS guild_config (
     welcome_message TEXT,
     welcome_image_url TEXT,
     goodbye_image_url TEXT,
+    level_image_url TEXT,
     goodbye_channel INTEGER,
     goodbye_message TEXT,
     rules_channel INTEGER,
@@ -1219,6 +1220,7 @@ MANAGER_CATEGORIES = {
 GUILD_CONFIG_NEW_COLUMNS = {
     "welcome_image_url": "TEXT",
     "goodbye_image_url": "TEXT",
+    "level_image_url": "TEXT",
     "log_messages": "INTEGER",
     "log_members": "INTEGER",
     "log_voice": "INTEGER",

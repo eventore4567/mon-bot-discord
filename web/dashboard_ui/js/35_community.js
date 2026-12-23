@@ -35,14 +35,20 @@ function bindMultiPickers(root, onChange) {
 }
 
 /* ============================== Niveaux ============================== */
+const LEVEL_DEFAULT = 'Bravo {member}, vous passez au niveau **{level}** 🎉';
 async function renderLevels() {
   let lv; try { lv = await levelsData(); } catch (e) { return errorView(e); }
   const s = settings(), m = metrics();
   const head = await moduleHead('levels', `XP gagné en discutant. ${plural(m.profiles, 'membre')} avec une progression.`);
   if (state.sub === 'levelup') {
-    const name = state.user?.username || 'membre';
-    content().innerHTML = `<div class="grid">${head}${card('Annonce de passage de niveau', 'Envoyée par SentriX quand un membre monte de niveau, avec sa carte de profil en image.', `<label class="switch-row"><span class="switch-copy"><b>Annoncer les passages de niveau</b><span>Désactivé : le membre progresse sans message.</span></span><input class="switch" id="lvAnnounce" type="checkbox" ${lv.level_announce_enabled ? 'checked' : ''}></label><div class="fields" style="margin-top:12px">${channelField('Salon des annonces', 'level_channel', s.level_channel, { full: true, placeholder: 'Répondre dans le salon du message', hint: 'Vide = SentriX répond là où le membre vient d’écrire.' })}</div>`, 'full')}${card('Aperçu', 'Le message tel que le bot l’envoie (le texte n’est pas modifiable : la carte est générée automatiquement).', discordMessage({ content: '{member}', embed: { title: 'Niveau atteint', description: `**${name}** passe au niveau **5**.`, color: '#6c5ce7', image: '', footer: '' } }) + `<div class="notice" style="margin-top:8px">Une image « carte de profil » (niveau, XP, rang) est jointe sous l’encadré.</div>`, 'full')}</div>`;
-    bindEditable(); bindModuleButtons(); bindChannelWarnings();
+    const sv = key => (key in state.dirty.settings ? state.dirty.settings[key] : s[key]);
+    content().innerHTML = `<div class="grid">${head}${card('', '', `<label class="switch-row"><span class="switch-copy"><b>Annoncer les passages de niveau</b><span>Désactivé : le membre progresse sans message.</span></span><input class="switch" id="lvAnnounce" type="checkbox" ${lv.level_announce_enabled ? 'checked' : ''}></label><div class="fields">${channelField('Salon des annonces', 'level_channel', sv('level_channel'), { full: true, embed: false, attach: true, placeholder: 'Répondre dans le salon du message', hint: 'Vide : SentriX répond là où le membre vient d’écrire.' })}<div class="field full"><div class="label-row"><label for="f-level_message">Message</label><span class="counter"></span>${variablesButton('f-level_message', [['{level}', 'Niveau atteint']])}</div><textarea id="f-level_message" data-setting="level_message" maxlength="1000" rows="3" placeholder="${esc(LEVEL_DEFAULT)}">${esc(sv('level_message') || '')}</textarea></div>${previewBlock('levelPreview')}</div>`, 'full')}${advanced(card('Carte', 'Choisissez un fond, ou envoyez votre image.', `<div class="fields">${backgroundField('level', sv('level_image_url'))}</div>`, 'full'))}</div>`;
+    bindEditable(); bindModuleButtons(); bindVariables(); bindChannelWarnings();
+    layoutComposer('levelPreview'); bindBackground('level');
+    bindPreview(content(), 'levelPreview', () => {
+      const text = ($('f-level_message').value.trim() || LEVEL_DEFAULT).replace(/\{(?:level|niveau)\}/g, '5');
+      return { content: /\{(?:member|membre|mention|user)\}/i.test(text) ? text : `{member}\n${text}`, image: cardUrl('level', { show_avatar: true }) };
+    });
     $('lvAnnounce').onchange = () => saveLevels({ level_announce_enabled: $('lvAnnounce').checked });
     return;
   }

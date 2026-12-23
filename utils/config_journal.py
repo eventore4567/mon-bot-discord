@@ -41,6 +41,7 @@ LABELS = {
     "suggest_channel": "Salon des suggestions", "announce_channel": "Salon des annonces",
     "giveaway_channel": "Salon des giveaways", "warn_ban_threshold": "Seuil de bannissement",
     "welcome_image_url": "Fond de bienvenue", "goodbye_image_url": "Fond de départ",
+    "level_image_url": "Fond de la carte de niveau",
     "language": "Langue", "security_level": "Niveau de sécurité",
     "log_server": "Logs — serveur", "log_messages": "Logs — messages", "log_members": "Logs — membres",
     "log_voice": "Logs — vocal", "log_roles": "Logs — rôles", "log_moderation": "Logs — modération",

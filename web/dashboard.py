@@ -130,7 +130,7 @@ TEXT_FIELDS = {
 }
 
 URL_FIELDS = set()
-EVENT_BACKGROUND_FIELDS = {"welcome_image_url", "goodbye_image_url"}
+EVENT_BACKGROUND_FIELDS = {"welcome_image_url", "goodbye_image_url", "level_image_url"}
 EVENT_BACKGROUND_PRESETS = {"preset:sentrix", "preset:dark", "preset:gray", "preset:light", "preset:custom"}
 SUPPORTED_SOCIAL_DOMAINS = (
     "youtube.com", "youtu.be", "tiktok.com", "twitch.tv", "instagram.com",
@@ -1212,6 +1212,7 @@ async def handle_welcome_card(request: web.Request):
         member_event_cards.build_member_event_card, member, kind=kind, background_bytes=fond,
         background_preset=preset, avatar_bytes=avatar,
         member_number=int(guild.member_count or 0) if compteur else None, language=langue,
+        level=5,
     )
     return web.Response(body=fichier.fp.read(), content_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 

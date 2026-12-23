@@ -191,8 +191,9 @@ def test_test_events_command_previews_all_three_without_mutating_member_data():
     assert "setup_v2_completion._send_goodbye(" in source
     assert "self._send_level_announcement(" in source
     assert "ping=True" in source
-    assert 'colour=discord.Colour(0x4E5058)' in source
-    assert "content=member.mention if ping else None" in source
+    # 23/12/2026 : l'annonce de niveau suit la bienvenue (texte puis carte), sans encadré gris.
+    assert 'kind="level"' in source
+    assert "accueil._texte_niveau(" in source
     assert "Aucune XP, aucun rôle et aucune donnée membre n’ont été modifiés." in source
     assert "Aucun salon n'est créé" in source
 

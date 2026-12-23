@@ -77,6 +77,7 @@ def register(app: web.Application, dashboard) -> None:
         return web.json_response({
             "ok": True,
             **{key: settings.get(key) for key in LEVEL_SETTING_KEYS},
+            "level_announce_enabled": bool(settings.get("level_announce_enabled") and settings.get("level_announce_opt_in")),
             "xp_excluded_role_ids": [str(r) for r in settings.get("xp_excluded_role_ids", [])],
             "xp_channel_disabled": disabled_channels,
             "roles": [{"level": int(r["level"]), "role_id": str(r["role_id"])} for r in rows],
@@ -96,6 +97,8 @@ def register(app: web.Application, dashboard) -> None:
         for key in ("level_announce_enabled", "level_keep_old_roles", "xp_disabled_on_commands"):
             if key in payload:
                 updates[key] = bool(payload[key])
+        if "level_announce_enabled" in updates:  # le moteur exige aussi cet accord explicite
+            updates["level_announce_opt_in"] = updates["level_announce_enabled"]
         if "xp_excluded_role_ids" in payload:
             updates["xp_excluded_role_ids"] = _role_ids(guild, payload["xp_excluded_role_ids"])
         if updates:

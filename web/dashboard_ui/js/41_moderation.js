@@ -428,6 +428,7 @@ function bindExperienceFilter() {
 }
 
 async function enhanceLevelsExperience() {
+  if (state.sub === 'levelup') return; // même page que l'accueil : le message et son aperçu d'abord
   let lv; try { lv = await levelsData(); } catch (_) { return; }
   const min = Number(lv.xp_min ?? 10), max = Number(lv.xp_max ?? 25), cd = Number(lv.xp_cooldown ?? 60);
   const avg = Math.round((min + max) / 2 * 10) / 10;

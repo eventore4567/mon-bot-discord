@@ -1,4 +1,4 @@
-"""Fond personnalisé des cartes Bienvenue et Départ, un par serveur et par carte.
+"""Fond personnalisé des cartes Bienvenue, Départ et Niveau, un par serveur et par carte.
 
 L'image vit en base : un lien de pièce jointe Discord expire au bout de quelques heures.
 """
@@ -13,7 +13,7 @@ from PIL import Image, ImageOps
 from utils.member_event_cards import _SIZE
 
 PERSONNALISE = "preset:custom"
-KINDS = ("welcome", "goodbye")
+KINDS = ("welcome", "goodbye", "level")
 MAX_OCTETS = 8 * 1024 * 1024
 _MAX_PIXELS = 25_000_000
 _FORMATS = ("PNG", "JPEG", "WEBP", "GIF")
