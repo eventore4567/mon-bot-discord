@@ -39,7 +39,7 @@ REPONSES_PAR_JOUR = int(os.getenv("SENTRIX_VOIX_REPONSES_PAR_JOUR", "100") or 0)
 
 # 23/12/2026 (Jayden) : « SentriX » au DÉBUT de la phrase (« hé SentriX » passe), pour qu'il
 # ne parle pas sans arrêt. Être cité au milieu d'une conversation n'est pas un appel.
-_APPEL = re.compile(r"^\W*(?:\w+\W+){0,2}[sc][ea]n?tri(?:x|xe|cs|cks|ks|que|ques)\b", re.IGNORECASE)
+_APPEL = re.compile(r"^\W*(?:\w+\W+){0,2}(?:[sc][eai]n?t?|100)[\s-]?tri(?:x|xe|cs|cks|ks|que|ques)\b", re.IGNORECASE)
 
 CONSIGNE = (
     "Tu es SentriX, dans un salon vocal Discord avec des amis. Parle comme eux : naturel, vivant, "
@@ -311,8 +311,24 @@ class VoixIA(commands.Cog, name="VoixIA"):
     # ------------------------------------------------------------ écoute
 
     async def _ecouter(self, guild, session: Session) -> None:
+        ecoute, tour = session.vc.ecoute, 0
+        with contextlib.suppress(Exception):  # le premier blanc doit être annoncé pour être relayé
+            if not session.vc.is_playing():
+                await session.vc.ws.speak()
+                for _ in range(5):
+                    ecoute.entretenir()
+                    await asyncio.sleep(0.02)
+                if not session.vc.is_playing():  # un titre a pu démarrer entre-temps
+                    await session.vc.ws.speak(discord.SpeakingState.none)
         while True:
             await asyncio.sleep(0.2)
+            tour += 1
+            if tour % 25 == 0:  # toutes les 5 s
+                with contextlib.suppress(Exception):  # connexion en cours de reprise
+                    ecoute.entretenir()
+            if tour in (100, 600) and not session.entendu:  # 20 s puis 2 min
+                logger.warning("Écoute vocale : aucune parole comprise guild=%s membres=%s bilan=%s",
+                               guild.id, len(humains(session.salon)), dict(ecoute.bilan))
             for membre_id, wav, duree in session.vc.ecoute.phrases():
                 membre = guild.get_member(membre_id)
                 if membre is None or membre.bot or session.vc.channel.id != session.salon_id:
