@@ -35,33 +35,62 @@ def _builder():
     return builder
 
 
-def test_panneau_setup_diviseur_large_et_toutes_options():
+def _texte(builder):
+    return panels.texte_complet(builder.setup_panel())
+
+
+def test_panneau_ne_montre_que_les_options_choisies():
+    """23/12/2026 (Jayden : « un grand panneau moche et nul »). Remplace le test des quatre
+    rubriques toujours affichées, avec « Aucun » et « 0 » partout."""
+    builder = _builder()
+    texte = _texte(builder)
+    for attendu in ("Nitro Classic", "1 gagnant", "<#456>", "niveau 5", "2 invitations",
+                    "Réservé à <@&66>", "<@&88> x3", "Prêt à publier"):
+        assert attendu in texte
+    vide = giveaway_v2.GiveawayBuilderView(builder.cog, builder.ctx)
+    texte = _texte(vide)
+    assert "Aucun" not in texte and " 0 " not in texte
+    assert len(texte.splitlines()) <= 7
+
+
+def test_le_salon_se_choisit_dans_le_panneau_en_trois_rangees():
     builder = _builder()
     panel = builder.setup_panel()
-    container = next(c for c in panel.children if isinstance(c, discord.ui.Container))
-    separators = [c for c in container.children if isinstance(c, discord.ui.Separator)]
-    assert len(separators) == 1, "un vrai séparateur horizontal entre les parties du setup"
-    text = panels.texte_complet(panel)
-    assert "Nitro Classic" in text
-    assert "Informations principales" in text
-    assert "Conditions de participation" in text
-    assert "Niveau XP" in text and "5 min." in text
-    assert "<@&88> x3" in text
-    assert "Rôles et chances" in text
-    assert "Annonce" in text
-    assert "4/4" in text
-    selects = [c for c in builder.children if isinstance(c, discord.ui.Select)]
-    assert len(selects) == 1 and len(selects[0].options) == 5
-    assert all(c.label in ("Aperçu", "Publier", "Annuler") for c in builder.children if isinstance(c, discord.ui.Button))
+    rangees = [r for r in panel.walk_children() if isinstance(r, discord.ui.ActionRow)]
+    assert len(rangees) == 3
+    assert isinstance(rangees[0].children[0], discord.ui.ChannelSelect)
+    assert [v.id for v in rangees[0].children[0].default_values] == [456]
+    assert [o.value for o in rangees[1].children[0].options] == ["roles", "conditions", "media"]
+    assert [b.label for b in rangees[2].children] == ["Lot et durée", "Aperçu", "Publier", "Annuler"]
+    # Un second rendu (après un réglage) garde la même disposition.
+    assert len([r for r in builder.setup_panel().walk_children() if isinstance(r, discord.ui.ActionRow)]) == 3
 
 
 def test_panneau_avertit_des_parametres_manquants():
     builder = _builder()
+    assert not (builder.setup_panel() and builder.publish.disabled)
     builder.state.prize = None
     builder.state.channel_id = None
-    text = panels.texte_complet(builder.setup_panel())
-    assert "À compléter" in text
-    assert "le lot" in text and "le salon" in text
+    texte = _texte(builder)
+    assert "Il manque : le lot, le salon." in texte
+    assert builder.publish.disabled and builder.preview.disabled
+
+
+def test_un_salon_supprime_bloque_la_publication():
+    builder = _builder()
+    builder.ctx.guild.get_channel = lambda _n: None
+    assert "n'existe plus" in _texte(builder)
+    assert builder.publish.disabled
+
+
+@pytest.mark.asyncio
+async def test_le_salon_regle_dans_setup_est_propose():
+    builder = _builder()
+    cog = builder.cog
+    cog.bot.db = SimpleNamespace(get_guild_config=AsyncMock(return_value={"giveaway_channel": 456}))
+    with patch.object(panels, "envoyer", AsyncMock()) as envoi:
+        await cog.open_builder(builder.ctx)
+    assert "<#456>" in panels.texte_complet(envoi.await_args.args[1])
 
 
 def test_published_giveaway_displays_link_on_same_panel():
