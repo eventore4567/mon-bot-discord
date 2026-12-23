@@ -163,6 +163,21 @@ def test_la_consigne_donne_de_la_vie_et_des_emojis_sauf_sur_les_sujets_graves():
     assert conv.nettoyer_reponse("trop fort 🔥 gg à toi 👏", "j'ai gagné") == "trop fort 🔥 gg à toi 👏"
 
 
+def test_sentrix_ne_reprend_pas_les_emojis_qu_il_vient_d_utiliser():
+    """Capture du 23/12/2026 : quatre réponses de suite finissaient par 😭."""
+    contexte = (
+        "SentriX (toi) (répond à Stan) : 20k pings, ça a dû faire crash 😭\n"
+        "TL (répond à SentriX (toi)) : ah dommage 🔥\n"
+        "SentriX (toi) : mieux vaut éviter le chaos 💀"
+    )
+    consigne = conv.consigne_avec_contexte(contexte)
+    interdits = next(l for l in consigne.splitlines() if l.startswith("EMOJIS INTERDITS"))
+    assert "😭" in interdits and "💀" in interdits
+    assert "🔥" not in interdits                     # celui d'un membre reste permis
+    assert "EMOJIS INTERDITS" not in conv.consigne_avec_contexte("TL : yo 🔥")
+    assert "NE RÉPÈTE PAS" in conv.CONSIGNE_CONVERSATION
+
+
 def test_repondre_a_une_reponse_de_l_ia_sans_ping_la_relance():
     from pathlib import Path
 
