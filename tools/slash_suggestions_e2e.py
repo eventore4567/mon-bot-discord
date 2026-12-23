@@ -84,8 +84,9 @@ async def main() -> int:
 
     shown = await suggest("ban", "raison", "")
     check(len(shown) >= 10 and ("Spam", "Spam") in shown, "/ban : raisons courantes proposées", str(shown[:4]))
-    shown = await suggest("timeout", "duree", "1")
-    check(("10 minutes", "10m") in shown and ("1 heure", "1h") in shown, "/timeout : durées lisibles proposées",
+    # 23/12/2026 (Jayden) : /timeout s'appelle maintenant /mute.
+    shown = await suggest("mute", "duree", "1")
+    check(("10 minutes", "10m") in shown and ("1 heure", "1h") in shown, "/mute : durées lisibles proposées",
           str(shown[:6]))
     shown = await suggest("moderation slowmode", "duree", "")
     check(("Désactiver le mode lent", "off") in shown and not any(v.endswith("j") for _n, v in shown),
