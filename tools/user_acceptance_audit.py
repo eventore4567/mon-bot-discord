@@ -49,7 +49,8 @@ MEMBER_JOURNEYS = {
     ),
     "jeux_classiques": ("rps", "guess-number", "trivia", "blackjack", "slots"),
     # adventure supprimé le 28/10/2026 ; dice, luckyroll et dailygames le 07/12/2026 (jamais joués).
-    "jeux_recuperes": ("coinflip", "connect4", "mining", "gameprofile", "gametop"),
+    # connect4 et gametop le 23/12/2026 : lancés depuis le panneau d'activités.
+    "jeux_recuperes": ("coinflip", "mining", "gameprofile"),
 }
 
 STAFF_JOURNEYS = {
@@ -74,6 +75,8 @@ RECOVERED_GAMES = {
     # 07/12/2026 : retirés (jamais joués depuis le 05/08/2026, décision de Jayden).
     "dice", "luckyroll", "memory", "reaction", "dungeon", "sequence", "rocket", "race",
     "gamehistory", "dailygames",
+    # 23/12/2026 : la commande part, le jeu reste dans le panneau d'activités.
+    "connect4", "numberduel", "reactionduel", "quizduel", "triviastart", "guessrace", "lastmessage", "gametop",
 }
 
 

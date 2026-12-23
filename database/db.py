@@ -1807,6 +1807,10 @@ class Database:
                 "ALTER TABLE ticket_panels_v2 ADD COLUMN banner_enabled INTEGER NOT NULL DEFAULT 1"
             )
 
+        # Titre du formulaire d'ouverture (23/12/2026). Vide : le nom du type, comme avant.
+        if "form_title" not in await self._table_columns("ticket_types"):
+            await self._conn.execute("ALTER TABLE ticket_types ADD COLUMN form_title TEXT NOT NULL DEFAULT ''")
+
         await self._migrate_logs()
 
     async def _table_columns(self, table: str) -> set[str]:

@@ -361,7 +361,7 @@ for _chemin in ("afk",):
         [(r, r) for r in RAISONS_ABSENCE], garder_saisie=True
     )
 
-for _chemin in ("rep give",):
+for _chemin in ("profile rep",):
     PAR_COMMANDE[(_chemin, "raison")] = _statique(
         [(r, r) for r in RAISONS_REPUTATION], garder_saisie=True
     )

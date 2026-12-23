@@ -55,13 +55,13 @@ async def main() -> int:
         return h.visible_text(h.CALLS[since:]).replace("\n", " ")
 
     # 1 — Sticky : posé, fréquence, republication, retiré.
-    # Sans format, /sticky set ouvre le choix du format (texte, embed, bannière) ;
+    # Sans format, /messages sticky ouvre le choix du format (texte, embed, bannière) ;
     # « text: » le fixe directement.
-    await slash("sticky", "set", ADMIN, channel=h.CID, message="text:Lisez le règlement")
+    await slash("messages", "sticky", ADMIN, channel=h.CID, message="text:Lisez le règlement")
     row = await db.fetchone("SELECT content, every_messages FROM sentrix_sticky WHERE channel_id=?", (h.CID,))
     plus = bot.get_cog("SentriXPlus")
     check(row is not None and plus._sticky_decode(row["content"]) == ("text", "Lisez le règlement"),
-          "/sticky set enregistre le message")
+          "/messages sticky enregistre le message")
     # La fréquence reste réglable en préfixe ; le menu « / » garde set et off.
     await prefix(f"+sticky-every <#{h.CID}> 3", ADMIN)
     row = await db.fetchone("SELECT every_messages FROM sentrix_sticky WHERE channel_id=?", (h.CID,))
@@ -80,21 +80,21 @@ async def main() -> int:
     reposted = any("Lisez le règlement" in str((js or {}).get("content")) for m, p, js in h.CALLS[since:]
                    if m == "POST" and p == f"/channels/{h.CID}/messages")
     check(reposted, "le sticky est republié après 3 messages")
-    await slash("sticky", "off", ADMIN, channel=h.CID)
+    await slash("messages", "sticky-off", ADMIN, channel=h.CID)
     check(await db.fetchone("SELECT 1 FROM sentrix_sticky WHERE channel_id=?", (h.CID,)) is None,
-          "/sticky off retire le sticky")
+          "/messages sticky-off retire le sticky")
 
     # 2 — Messages programmés : envoi, liste, annulation.
     await db.execute("DELETE FROM sentrix_scheduled_messages")
-    await slash("schedule", "send", ADMIN, delay="10m", channel=h.CID, message="Réunion ce soir")
+    await slash("messages", "schedule", ADMIN, delay="10m", channel=h.CID, message="Réunion ce soir")
     row = await db.fetchone("SELECT id, status FROM sentrix_scheduled_messages WHERE content=?", ("Réunion ce soir",))
-    check(row is not None and row["status"] == "pending", "/schedule send programme le message")
-    # /schedule list et /starboard off : masquées le 16/10, revenues le 28/10/2026.
-    shown = await slash("schedule", "list", ADMIN)
-    check(row is not None and f"#{row['id']}" in shown and "Réunion ce soir" in shown, "/schedule list le montre", shown[:160])
-    await slash("schedule", "cancel", ADMIN, id=row["id"] if row else 0)
+    check(row is not None and row["status"] == "pending", "/messages schedule programme le message")
+    # /messages schedule-list et /starboard off : masquées le 16/10, revenues le 28/10/2026.
+    shown = await slash("messages", "schedule-list", ADMIN)
+    check(row is not None and f"#{row['id']}" in shown and "Réunion ce soir" in shown, "/messages schedule-list le montre", shown[:160])
+    await slash("messages", "schedule-cancel", ADMIN, id=row["id"] if row else 0)
     left = await db.fetchone("SELECT status FROM sentrix_scheduled_messages WHERE id=?", (row["id"] if row else 0,))
-    check(left is None or left["status"] != "pending", "/schedule cancel l'annule", str(dict(left) if left else None))
+    check(left is None or left["status"] != "pending", "/messages schedule-cancel l'annule", str(dict(left) if left else None))
 
     # 3 — Starboard : hors du menu « / » simplifié (31/10/2026), toujours en « + ».
     check(bot.tree.get_command("starboard") is None, "/starboard n'encombre plus le menu « / »")
@@ -107,10 +107,10 @@ async def main() -> int:
           "+starboard-off le coupe")
 
     # 4 — Même décision qu'en préfixe : un membre est refusé, avec le même motif.
-    in_slash = await slash("schedule", "send", MEMBER, delay="10m", channel=h.CID, message="spam")
+    in_slash = await slash("messages", "schedule", MEMBER, delay="10m", channel=h.CID, message="spam")
     in_prefix = await prefix(f"+schedule-send 10m <#{h.CID}> spam", MEMBER)
     check("Gérer les messages" in in_slash and "Gérer les messages" in in_prefix,
-          "membre : /schedule send et +schedule-send refusés pour le même motif", f"{in_slash[:90]} | {in_prefix[:90]}")
+          "membre : /messages schedule et +schedule-send refusés pour le même motif", f"{in_slash[:90]} | {in_prefix[:90]}")
     in_prefix = await prefix(f"+starboard-setup <#{h.CID}> 2", MEMBER)
     check("Gérer le serveur" in in_prefix, "membre : +starboard-setup refusé (Gérer le serveur)", in_prefix[:120])
 

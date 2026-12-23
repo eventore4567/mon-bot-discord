@@ -50,7 +50,7 @@ def test_les_commandes_qui_sanctionnent_gardent_les_motifs(chemin):
 
 @pytest.mark.parametrize("chemin,attendu,interdit", [
     ("afk", "Repas", "Propos haineux"),
-    ("rep give", "Merci pour l'aide", "Compte suspect (raid)"),
+    ("profile rep", "Merci pour l'aide", "Compte suspect (raid)"),
     ("invites bonus", "Récompense d'événement", "Usurpation d'identité"),
     ("invites deduct", "Invitations frauduleuses", "Contournement de sanction"),
 ])
@@ -61,7 +61,7 @@ def test_les_commandes_qui_ne_sanctionnent_rien_ont_leur_propre_liste(chemin, at
     assert interdit not in suggestions, f"{chemin} propose encore un motif de sanction"
 
 
-@pytest.mark.parametrize("chemin", ["afk", "ban", "rep give", "invites bonus"])
+@pytest.mark.parametrize("chemin", ["afk", "ban", "profile rep", "invites bonus"])
 def test_on_peut_toujours_ecrire_sa_propre_raison(chemin):
     """La question de Jayden : « si y'a pas ce qu'on veut on peut mettre la raison ? »
 
