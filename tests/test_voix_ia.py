@@ -211,10 +211,56 @@ def test_part_quand_le_salon_est_vide_et_ne_revient_pas_si_on_le_sort(scene):
     assert scene.salon.connect.await_count == 3
 
 
-def test_laisse_la_place_a_la_musique(scene):
-    scene.guild.voice_client = MagicMock(spec=discord.VoiceClient)
-    jouer(scene, lambda: scene.cog.ajuster(scene.guild))
+# 23/12/2026 : la musique, épinglée jour et nuit sur les vrais serveurs, tenait la seule place
+# vocale et la voix de l'IA ne démarrait jamais ; ce test exigeait qu'elle lui cède la place.
+@pytest.fixture
+def musique_en_place(scene):
+    vc = MagicMock(spec=discord.VoiceClient)
+    vc.ecoute, vc._connection = MagicMock(phrases=lambda: []), MagicMock()
+    vc.guild, vc.channel = scene.guild, scene.salon
+    vc.is_connected.return_value = True
+    scene.guild.voice_client = vc
+    scene.musique.queues[2] = SimpleNamespace(tracks=[], current=None, keep_connected=True, voice_client=vc)
+    return vc
+
+
+def test_ecoute_par_la_connexion_de_la_musique_sans_jamais_la_couper(scene, musique_en_place):
+    async def couper():
+        assert scene.cog.sessions[2].vc is musique_en_place
+        scene.salon.send.assert_awaited_once()  # les membres sont prévenus là aussi
+        await scene.cog.ajuster(scene.guild)
+        scene.salon.send.assert_awaited_once()
+        await voix_ia.regler(scene.bot, 2, False, 9)
+        await scene.cog.ajuster(scene.guild)
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), couper)
     scene.salon.connect.assert_not_awaited()
+    musique_en_place._connection.add_socket_listener.assert_called_once()
+    musique_en_place._connection.remove_socket_listener.assert_called_once()
+    musique_en_place.disconnect.assert_not_called()
+    assert not scene.cog.sessions
+
+
+def test_n_ecoute_pas_un_salon_de_musique_qui_n_est_pas_choisi_sauf_demande(scene, musique_en_place):
+    scene.salon.id = 12
+
+    async def demander():
+        assert not scene.cog.sessions
+        assert await scene.cog.venir(scene.salon)
+        await scene.cog.ajuster(scene.guild)
+        assert scene.cog.sessions[2].salon_id == 12
+        scene.salon.connect.assert_not_awaited()  # la musique tient déjà la connexion
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), demander)
+    scene.salon.send.assert_awaited_once()
+
+
+def test_toute_connexion_vocale_note_qui_parle_sans_pouvoir_casser_la_musique():
+    client = SimpleNamespace(loop=asyncio.new_event_loop())
+    vc = discord.VoiceClient(SimpleNamespace(loop=client.loop, _connection=MagicMock()), MagicMock())
+    assert vc._connection.hook == vc.ecoute.evenement
+    client.loop.run_until_complete(vc._connection.hook(None, {"op": 5, "d": {"user_id": "7", "ssrc": 3}}))
+    client.loop.run_until_complete(vc._connection.hook(None, {"op": 5, "d": ["inattendu"]}))
+    assert vc.ecoute.utilisateurs == {3: 7}
+    client.loop.close()
 
 
 def test_desactiver_coupe_l_ecoute_sans_couper_la_musique(scene):
@@ -276,7 +322,12 @@ def test_la_musique_demarre_aussi_si_la_voix_echoue(scene):
 def test_changer_de_salon_dans_setup_deplace_sentrix(scene):
     ancien = scene.salon
     autre = SimpleNamespace(id=10, guild=scene.guild, members=[scene.membre], send=AsyncMock(),
-                            permissions_for=ancien.permissions_for, connect=ancien.connect)
+                            permissions_for=ancien.permissions_for)
+
+    async def connecter_autre(**_k):
+        scene.vc.channel, scene.guild.voice_client = autre, scene.vc
+        return scene.vc
+    autre.connect = connecter_autre
     scene.guild.get_channel = lambda i: {9: ancien, 10: autre}[i]
 
     async def changer():
@@ -286,8 +337,6 @@ def test_changer_de_salon_dans_setup_deplace_sentrix(scene):
         autre.send.assert_awaited_once()  # les membres du nouveau salon sont prévenus
 
     async def sans_changement():
-        scene.vc.channel = autre
-        scene.cog.sessions[2].salon_id = 10
         await scene.cog.ajuster(scene.guild)
         scene.vc.disconnect.assert_awaited_once()
     jouer(scene, lambda: scene.cog.ajuster(scene.guild), changer, sans_changement)
@@ -513,3 +562,13 @@ def test_setup_active_la_voix_puis_propose_le_salon(scene):
     _page, boite = _panneau(scene, anglais=True)
     assert any(isinstance(i, discord.ui.ChannelSelect) for i in boite.walk_children())
     assert next(i for i in boite.walk_children() if isinstance(i, discord.ui.Button)).label == "Disable"
+
+
+def test_setup_dit_quand_la_musique_retient_sentrix_ailleurs(scene, musique_en_place):
+    scene.bot.get_cog = {"VoixIA": scene.cog, "Music": scene.musique}.get
+    asyncio.run(voix_ia.regler(scene.bot, 2, True, 9))
+    textes = [getattr(i, "content", "") for i in _panneau(scene)[1].walk_children()]
+    assert not any("La musique garde" in t for t in textes)
+    asyncio.run(voix_ia.regler(scene.bot, 2, True, 10))
+    textes = [getattr(i, "content", "") for i in _panneau(scene)[1].walk_children()]
+    assert any("La musique garde SentriX dans <#9>" in t for t in textes)

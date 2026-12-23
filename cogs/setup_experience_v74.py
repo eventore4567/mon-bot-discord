@@ -2072,6 +2072,15 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
             salon.callback = choisir
             container.add_item(discord.ui.ActionRow(salon))
+            occupe = getattr(getattr(self.guild, "voice_client", None), "channel", None)
+            cog = self.bot.get_cog("VoixIA")
+            if cog is not None and occupe is not None and cog.musique_en_cours(self.guild) and occupe.id != salon_id:
+                container.add_item(discord.ui.TextDisplay(
+                    f"-# ⚠️ Music keeps SentriX in {occupe.mention}: pick that channel, or turn music off."
+                    if english else
+                    f"-# ⚠️ La musique garde SentriX dans {occupe.mention} : choisissez ce salon, "
+                    "ou désactivez la musique."
+                ))
 
     async def _build_suggestions(self) -> None:
         from cogs import suggestions

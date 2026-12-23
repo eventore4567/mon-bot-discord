@@ -185,15 +185,11 @@ class VoixIA(commands.Cog, name="VoixIA"):
         async with self._verrous.setdefault(guild.id, asyncio.Lock()):
             active, salon_id = await self.autorisee(guild)
             vc = guild.voice_client
-            if vc is not None and not isinstance(vc, ClientVocal):
-                return  # la musique occupe la seule place vocale du bot
-            salon = guild.get_channel(int(salon_id)) if active and salon_id else None
             session = self.sessions.get(guild.id)
+            if vc is not None and (not isinstance(vc, ClientVocal) or self.musique_en_cours(guild)):
+                return await self._avec_la_musique(vc, session, active, salon_id)
+            salon = guild.get_channel(int(salon_id)) if active and salon_id else None
             if vc is not None:
-                if self.musique_en_cours(guild):
-                    if not active:  # la musique garde la connexion, mais plus personne n'est écouté
-                        await self.quitter(guild.id, deconnecter=False, coupee=True)
-                    return
                 nouveau = session is not None and session.salon_regle != salon_id
                 if active and vc.is_connected() and humains(vc.channel) and session is not None and not nouveau:
                     if session.salon_id == vc.channel.id and not session.tache.done():
@@ -201,29 +197,61 @@ class VoixIA(commands.Cog, name="VoixIA"):
                     salon = vc.channel  # déplacé : prévenir les membres du nouveau salon
                 await self.quitter(guild.id, coupee=not active)
             elif session is not None:
-                self.renvoyee.add(guild.id)
+                if isinstance(session.vc, ClientVocal):
+                    self.renvoyee.add(guild.id)
                 await self.quitter(guild.id, coupee=not active)
             if salon is None or not humains(salon):
                 self.renvoyee.discard(guild.id)
             elif guild.id not in self.renvoyee:
                 await self.rejoindre(salon, salon_id)
 
+    async def _avec_la_musique(self, vc, session: Session | None, active: bool, salon_id: int | None) -> None:
+        """La musique tient la connexion : écouter à travers elle, sans la déplacer ni la couper."""
+        ici = vc.channel.id
+        voulu = active and hasattr(vc, "ecoute") and vc.is_connected() and humains(vc.channel) and (
+            ici == salon_id
+            or (session is not None and session.salon_id == ici and session.salon_regle == salon_id)
+        )
+        if session is not None:
+            if voulu and session.vc is vc and session.salon_id == ici and not session.tache.done():
+                return
+            await self.quitter(vc.guild.id, coupee=not active)
+        if voulu:
+            await self.ecouter(vc, salon_id)
+
     async def venir(self, salon) -> bool:
         """Demande écrite (« viens en vocal ») : vaut aussi après avoir été sorti du salon."""
         async with self._verrous.setdefault(salon.guild.id, asyncio.Lock()):
             self.renvoyee.discard(salon.guild.id)
             _active, salon_id = await reglages(self.bot, salon.guild.id)
-            return await self.rejoindre(salon, salon_id) is not None
+            vc, session = salon.guild.voice_client, self.sessions.get(salon.guild.id)
+            if vc is None:
+                return await self.rejoindre(salon, salon_id)
+            if vc.channel.id != salon.id or not hasattr(vc, "ecoute"):
+                return False
+            if session is not None:
+                if session.vc is vc and session.salon_id == salon.id and not session.tache.done():
+                    return True
+                await self.quitter(salon.guild.id)
+                if salon.guild.voice_client is None:
+                    return await self.rejoindre(salon, salon_id)
+            return await self.ecouter(vc, salon_id)
 
-    async def rejoindre(self, salon, salon_regle: int | None) -> ClientVocal | None:
+    async def rejoindre(self, salon, salon_regle: int | None) -> bool:
         droits = salon.permissions_for(salon.guild.me)
         if not (droits.view_channel and droits.connect and droits.speak and assurer_opus()):
-            return None
+            return False
         try:
             vc = await salon.connect(timeout=30, reconnect=True, cls=ClientVocal, self_deaf=False)
         except (discord.DiscordException, asyncio.TimeoutError, RuntimeError):
             logger.warning("Vocal IA injoignable guild=%s", salon.guild.id, exc_info=True)
-            return None
+            return False
+        return await self.ecouter(vc, salon_regle)
+
+    async def ecouter(self, vc, salon_regle: int | None) -> bool:
+        salon = vc.channel
+        if not assurer_opus():
+            return False
         session = self.sessions[salon.guild.id] = Session(vc, salon_regle)
         fr = await self._francais(salon.guild)
         # Prévenir AVANT d'écouter : les membres doivent savoir qu'ils sont transcrits.
@@ -241,12 +269,13 @@ class VoixIA(commands.Cog, name="VoixIA"):
         except discord.HTTPException:
             logger.warning("Avis d'écoute refusé, SentriX quitte le vocal guild=%s", salon.guild.id)
             await self.quitter(salon.guild.id)
-            return None
+            return False
+        vc.ecoute.vider()
         vc._connection.add_socket_listener(vc.ecoute.recevoir)
         session.tache = asyncio.create_task(self._ecouter(salon.guild, session))
-        return vc
+        return True
 
-    async def quitter(self, guild_id: int, *, deconnecter: bool = True, coupee: bool = False) -> None:
+    async def quitter(self, guild_id: int, *, coupee: bool = False) -> None:
         """``coupee`` : la voix vient d'être désactivée, plus rien ne doit aboutir. Sinon une
         insulte déjà dite reste jugée : quitter le salon ne doit pas l'effacer."""
         session = self.sessions.pop(guild_id, None)
@@ -261,7 +290,11 @@ class VoixIA(commands.Cog, name="VoixIA"):
             travail.cancel()
         await asyncio.gather(*travaux, return_exceptions=True)
         try:
-            if deconnecter:
+            en_place = session.salon.guild.voice_client
+            if (
+                isinstance(session.vc, ClientVocal) and en_place in (None, session.vc)
+                and not self.musique_en_cours(session.salon.guild)
+            ):  # sinon la connexion est à la musique
                 queue = getattr(self.bot.get_cog("Music"), "queues", {}).get(guild_id)
                 if queue and queue.voice_client is session.vc:
                     queue.voice_client = None  # sinon la musique croirait encore être connectée
