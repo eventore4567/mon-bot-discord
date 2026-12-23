@@ -177,7 +177,7 @@ class PanelTextModal(discord.ui.Modal, title="📝 Texte du panel"):
             "UPDATE ticket_panels_v2 SET name = ?, title = ?, description = ? WHERE id = ?",
             (self.name.value, self.title_input.value, self.description.value, self.panel_id),
         )
-        await sx_panels.envoyer(interaction.response, sx_panels.depuis_embed(embeds.success('Texte du panel mis à jour.')), ephemere=True)
+        await sx_panels.editer(interaction.response, await self.cog.ecran_panneau(interaction.guild, self.panel_id, interaction.user.id))
 
 
 class PanelMediaModal(discord.ui.Modal, title="🖼️ Image, miniature et couleur"):
@@ -208,7 +208,7 @@ class PanelMediaModal(discord.ui.Modal, title="🖼️ Image, miniature et coule
             "UPDATE ticket_panels_v2 SET color = ?, image_url = ?, thumbnail_url = ?, footer_text = ? WHERE id = ?",
             (color_value, self.image.value or None, self.thumbnail.value or None, self.footer.value or None, self.panel_id),
         )
-        await sx_panels.envoyer(interaction.response, sx_panels.depuis_embed(embeds.success('Apparence du panel mise à jour.')), ephemere=True)
+        await sx_panels.editer(interaction.response, await self.cog.ecran_panneau(interaction.guild, self.panel_id, interaction.user.id))
 
 
 class PanelMaxModal(discord.ui.Modal, title="🔢 Limite de tickets par membre"):
@@ -228,29 +228,127 @@ class PanelMaxModal(discord.ui.Modal, title="🔢 Limite de tickets par membre")
         await self.cog.bot.db.execute(
             "UPDATE ticket_panels_v2 SET max_per_member = ? WHERE id = ?", (maximum, self.panel_id)
         )
-        await sx_panels.envoyer(interaction.response, sx_panels.depuis_embed(embeds.success(f'Limite enregistrée : **{maximum}** ticket(s) simultané(s) maximum par membre.')), ephemere=True)
+        await sx_panels.editer(interaction.response, await self.cog.ecran_panneau(interaction.guild, self.panel_id, interaction.user.id))
 
 
-class PanelAddTypeModal(discord.ui.Modal, title="➕ Ajouter un type de ticket"):
-    """Permet d'ajouter un type directement depuis l'éditeur de panel (bouton), sans avoir
-    à taper `+tickettype add <panel> <nom>` dans une commande séparée."""
+def lire_types(texte: str) -> list[tuple[str, str | None]]:
+    """« 💰 Achat » par ligne → [("Achat", "💰")]. Doublons et lignes vides ignorés."""
+    trouves: dict[str, tuple[str, str | None]] = {}
+    for ligne in str(texte or "").splitlines():
+        ligne = ligne.strip().lstrip("-•* ").strip()
+        tete, _, reste = ligne.partition(" ")
+        perso = CUSTOM_COMPONENT_EMOJI_RE.fullmatch(tete) is not None
+        # « L’aide » contient une apostrophe que parse_component_emoji prend pour un émoji.
+        emoji = parse_component_emoji(tete) if perso or not any(c.isalpha() for c in tete) else None
+        nom = (reste if emoji else ligne).strip()[:80]
+        if nom:
+            trouves.setdefault(nom.casefold(), (nom, str(emoji) if emoji else None))
+    return list(trouves.values())
+
+
+def _menu_salon(salon, genre: discord.ChannelType, *, requis: bool = False) -> discord.ui.ChannelSelect:
+    return discord.ui.ChannelSelect(
+        channel_types=[genre], required=requis, min_values=1 if requis else 0, max_values=1,
+        default_values=[discord.SelectDefaultValue(id=salon.id, type=discord.SelectDefaultValueType.channel)] if salon else [],
+    )
+
+
+def _menu_role(role) -> discord.ui.RoleSelect:
+    return discord.ui.RoleSelect(
+        required=False, min_values=0, max_values=1,
+        default_values=[discord.SelectDefaultValue(id=role.id, type=discord.SelectDefaultValueType.role)] if role else [],
+    )
+
+
+def _choisi(menu) -> int | None:
+    return menu.values[0].id if menu.values else None
+
+
+class NouveauPanneauModal(discord.ui.Modal, title="Nouveau panneau de tickets"):
+    """Tout le panneau en un formulaire.
+
+    23/12/2026 (Jayden : « créer un panel avec plusieurs choses, envie de mourir comme c'est
+    dur »). Avant : un nom, puis pour CHAQUE type un formulaire et trois menus, avec un message
+    de confirmation à chaque clic.
+    """
+
+    def __init__(self, cog: "Tickets", role=None, categorie=None, logs=None, exemples: str = ""):
+        super().__init__()
+        self.cog = cog
+        self.types = discord.ui.TextInput(
+            style=discord.TextStyle.paragraph, max_length=1500,
+            default=exemples or None, placeholder="🎫 Support",
+        )
+        self.salon = _menu_salon(None, discord.ChannelType.text, requis=True)
+        self.role = _menu_role(role)
+        self.categorie = _menu_salon(categorie, discord.ChannelType.category)
+        self.logs = _menu_salon(logs, discord.ChannelType.text)
+        for texte, aide, champ in (
+            ("Types de tickets", "Un par ligne, 25 au plus. L'émoji est facultatif.", self.types),
+            ("Salon où publier le panneau", None, self.salon),
+            ("Rôle de l'équipe", "Il voit les tickets et il est prévenu. Vide : administrateurs seulement.", self.role),
+            ("Catégorie des tickets", "Vide : la catégorie du salon choisi.", self.categorie),
+            ("Salon des logs", "Facultatif.", self.logs),
+        ):
+            self.add_item(discord.ui.Label(text=texte, description=aide, component=champ))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not lire_types(self.types.value):
+            return await sx_panels.texte_court(interaction, "Écrivez au moins un type de ticket, par exemple « Support ».", ephemere=True)
+        # Jusqu'à 25 types à écrire : on répond à Discord avant ses trois secondes.
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        guild = interaction.guild
+        salon_id = _choisi(self.salon)
+        salon = guild.get_channel(salon_id)
+        noms = {str(p["name"]).casefold() for p in await self.cog.bot.db.fetchall(
+            "SELECT name FROM ticket_panels_v2 WHERE guild_id = ?", (guild.id,))}
+        nom = next(n for n in ("Tickets", *(f"Tickets {i}" for i in range(2, len(noms) + 3))) if n.casefold() not in noms)
+        panel_id = await self.cog.create_panel(guild.id, nom)
+        await self.cog.bot.db.execute("UPDATE ticket_panels_v2 SET channel_id = ? WHERE id = ?", (salon_id, panel_id))
+        refuses = await self.cog.ajouter_types(guild.id, panel_id, self.types.value)
+        await self.cog.reglages_communs(
+            panel_id, _choisi(self.role),
+            _choisi(self.categorie) or getattr(salon, "category_id", None), _choisi(self.logs),
+        )
+        await sx_panels.envoyer(
+            interaction.followup,
+            await self.cog.ecran_panneau(guild, panel_id, interaction.user.id, refuses),
+            ephemere=True,
+        )
+
+
+class ReglagesCommunsModal(discord.ui.Modal, title="Équipe, catégorie et logs"):
+    def __init__(self, cog: "Tickets", panel_id: int, role=None, categorie=None, logs=None):
+        super().__init__()
+        self.cog, self.panel_id = cog, panel_id
+        self.role = _menu_role(role)
+        self.categorie = _menu_salon(categorie, discord.ChannelType.category)
+        self.logs = _menu_salon(logs, discord.ChannelType.text)
+        for texte, champ in (("Rôle de l'équipe", self.role), ("Catégorie des tickets", self.categorie), ("Salon des logs", self.logs)):
+            self.add_item(discord.ui.Label(
+                text=texte, description="Pour tous les types du panneau. Vide : rien ne change.", component=champ))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self.cog.reglages_communs(self.panel_id, _choisi(self.role), _choisi(self.categorie), _choisi(self.logs))
+        await sx_panels.editer(interaction.response, await self.cog.ecran_panneau(interaction.guild, self.panel_id, interaction.user.id))
+
+
+class PanelAddTypeModal(discord.ui.Modal, title="Ajouter des types de tickets"):
+    """Ajoute un ou plusieurs types depuis l'éditeur du panneau, avec ses réglages communs."""
 
     def __init__(self, cog: "Tickets", panel_id: int, guild_id: int):
         super().__init__()
         self.cog = cog
         self.panel_id = panel_id
         self.guild_id = guild_id
-        self.name = discord.ui.TextInput(label="Nom du type (ex: Support, Recrutement)", max_length=80)
-        self.add_item(self.name)
+        self.types = discord.ui.TextInput(style=discord.TextStyle.paragraph, max_length=1500, placeholder="💰 Achat")
+        self.add_item(discord.ui.Label(
+            text="Types à ajouter", description="Un par ligne. L'émoji est facultatif.", component=self.types))
 
     async def on_submit(self, interaction: discord.Interaction):
-        name = self.name.value.strip()
-        if not name:
-            return await sx_panels.envoyer(interaction.response, sx_panels.depuis_embed(embeds.error('Le nom ne peut pas être vide.')), ephemere=True)
-        if await self.cog.get_type_by_name(self.guild_id, name):
-            return await sx_panels.envoyer(interaction.response, sx_panels.depuis_embed(embeds.error(f'Un type nommé « {name} » existe déjà sur ce serveur.')), ephemere=True)
-        type_id = await self.cog.add_type(self.guild_id, self.panel_id, name)
-        await sx_panels.envoyer(interaction.response, sx_panels.avec_composants(sx_panels.depuis_embed(embeds.success(f"Type **{name}** créé (#{type_id}). Configurez-le ci-dessous, puis revenez sur l'éditeur du panel pour l'envoyer.")), TypeEditView(self.cog, type_id, interaction.user.id)), ephemere=True)
+        await interaction.response.defer()
+        refuses = await self.cog.ajouter_types(self.guild_id, self.panel_id, self.types.value)
+        await sx_panels.editer(interaction, await self.cog.ecran_panneau(interaction.guild, self.panel_id, interaction.user.id, refuses))
 
 
 class TypeTextModal(discord.ui.Modal, title="📝 Type de ticket — Texte"):
@@ -838,80 +936,119 @@ class RatingView(discord.ui.View):
 
 
 class PanelEditView(discord.ui.View):
-    """Chaque aspect du panel (texte, couleur/image, salon, style, limite) s'édite via son
-    propre bouton — Discord limite un formulaire à 5 champs, impossible de tout regrouper."""
+    """L'éditeur d'un panneau : il se met à jour sur place, sans message à chaque réglage."""
 
-    def __init__(self, cog: "Tickets", panel_id: int, author_id: int):
-        super().__init__(timeout=300)
+    OPTIONS = (
+        ("communs", "Équipe, catégorie et logs", "🛡️"),
+        ("texte", "Titre et description", "📝"),
+        ("media", "Image et couleur", "🎨"),
+        ("limite", "Limite par membre", "🔢"),
+        ("style", "Menu déroulant ou boutons", "🔘"),
+        ("bande", "Bande de couleur en haut", "➖"),
+    )
+
+    def __init__(self, cog: "Tickets", panel_id: int, author_id: int, types=(), salon=None):
+        super().__init__(timeout=600)
         self.cog = cog
         self.panel_id = panel_id
         self.author_id = author_id
+        if salon is not None:
+            self.select_channel.default_values = [
+                discord.SelectDefaultValue(id=salon.id, type=discord.SelectDefaultValueType.channel)]
+        self.options.options = [discord.SelectOption(label=t, value=v, emoji=e) for v, t, e in self.OPTIONS]
+        if types:
+            self.choisir_type.options = [
+                discord.SelectOption(
+                    label=str(t["name"] or "Ticket")[:100], value=str(t["id"]),
+                    emoji=parse_component_emoji(emoji_de_categorie(t["name"], t["emoji"])),
+                ) for t in types[:25]
+            ]
+        else:
+            self.remove_item(self.choisir_type)
+        self.send_panel.disabled = self.preview.disabled = not types
+        self.send_panel.disabled = self.send_panel.disabled or salon is None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message("Seul l'auteur de la commande peut modifier ce panel.", ephemeral=True)
+            await interaction.response.send_message("Seul l'auteur de la commande peut modifier ce panneau.", ephemeral=True)
             return False
         return True
 
-    @discord.ui.button(label="Titre / Description", style=discord.ButtonStyle.secondary, emoji="📝", row=0)
-    async def edit_text(self, interaction: discord.Interaction, button: discord.ui.Button):
-        panel = await self.cog.get_panel(self.panel_id)
-        await interaction.response.send_modal(PanelTextModal(self.cog, panel))
+    async def rafraichir(self, interaction: discord.Interaction):
+        await sx_panels.editer(
+            interaction.response, await self.cog.ecran_panneau(interaction.guild, self.panel_id, self.author_id))
 
-    @discord.ui.button(label="Image / Couleur", style=discord.ButtonStyle.secondary, emoji="🎨", row=0)
-    async def edit_media(self, interaction: discord.Interaction, button: discord.ui.Button):
-        panel = await self.cog.get_panel(self.panel_id)
-        await interaction.response.send_modal(PanelMediaModal(self.cog, panel))
+    @discord.ui.select(cls=discord.ui.ChannelSelect, channel_types=[discord.ChannelType.text], placeholder="📌 Salon où publier le panneau", row=0)
+    async def select_channel(self, interaction: discord.Interaction, select: discord.ui.ChannelSelect):
+        await self.cog.bot.db.execute("UPDATE ticket_panels_v2 SET channel_id = ? WHERE id = ?", (select.values[0].id, self.panel_id))
+        await self.rafraichir(interaction)
 
-    @discord.ui.button(label="Limite / membre", style=discord.ButtonStyle.secondary, emoji="🔢", row=0)
-    async def edit_max(self, interaction: discord.Interaction, button: discord.ui.Button):
-        panel = await self.cog.get_panel(self.panel_id)
-        await interaction.response.send_modal(PanelMaxModal(self.cog, panel))
+    @discord.ui.select(placeholder="🎫 Régler un type en particulier", row=1)
+    async def choisir_type(self, interaction: discord.Interaction, select: discord.ui.Select):
+        t = await self.cog.get_type(int(select.values[0]))
+        if not t:
+            return await self.rafraichir(interaction)
+        await sx_panels.envoyer(interaction.response, sx_panels.avec_composants(
+            sx_panels.depuis_embed(embeds.neutral(f"🎫 {t['name']}", "Ces réglages ne changent que ce type.")),
+            TypeEditView(self.cog, t["id"], self.author_id)), ephemere=True)
 
-    @discord.ui.button(label="Style : menu ⇄ boutons", style=discord.ButtonStyle.secondary, emoji="🔘", row=1)
-    async def toggle_style(self, interaction: discord.Interaction, button: discord.ui.Button):
+    @discord.ui.select(placeholder="⚙️ Personnaliser (facultatif)", row=2)
+    async def options(self, interaction: discord.Interaction, select: discord.ui.Select):
+        choix = select.values[0]
         panel = await self.cog.get_panel(self.panel_id)
-        new_style = "button" if panel["style"] == "select" else "select"
-        await self.cog.bot.db.execute("UPDATE ticket_panels_v2 SET style = ? WHERE id = ?", (new_style, self.panel_id))
-        label = "boutons" if new_style == "button" else "menu déroulant"
-        await sx_panels.envoyer(interaction.response, sx_panels.depuis_embed(embeds.success(f'Le panel affichera désormais un **{label}**.')), ephemere=True)
+        if not panel:
+            return await sx_panels.texte_court(interaction, "Ce panneau n'existe plus.", ephemere=True)
+        if choix == "communs":
+            types = await self.cog.get_panel_types(self.panel_id)
+            return await interaction.response.send_modal(
+                ReglagesCommunsModal(self.cog, self.panel_id, *self.cog.ressources_communes(interaction.guild, types)))
+        if choix in {"texte", "media", "limite"}:
+            modal = {"texte": PanelTextModal, "media": PanelMediaModal, "limite": PanelMaxModal}[choix]
+            return await interaction.response.send_modal(modal(self.cog, panel))
+        if choix == "style":
+            await self.cog.bot.db.execute(
+                "UPDATE ticket_panels_v2 SET style = ? WHERE id = ?",
+                ("button" if panel["style"] == "select" else "select", self.panel_id))
+        else:
+            await self.cog.bot.db.execute(
+                "UPDATE ticket_panels_v2 SET banner_enabled = ? WHERE id = ?",
+                (0 if panel["banner_enabled"] else 1, self.panel_id))
+        await self.rafraichir(interaction)
 
-    @discord.ui.button(label="Bannière : ON / OFF", style=discord.ButtonStyle.secondary, row=1)
-    async def toggle_banner(self, interaction: discord.Interaction, button: discord.ui.Button):
-        panel = await self.cog.get_panel(self.panel_id)
-        enabled = 0 if panel["banner_enabled"] else 1
-        await self.cog.bot.db.execute(
-            "UPDATE ticket_panels_v2 SET banner_enabled=? WHERE id=? AND guild_id=?",
-            (enabled, self.panel_id, interaction.guild.id),
-        )
-        status = "activée" if enabled else "désactivée"
-        await sx_panels.envoyer(
-            interaction.response,
-            sx_panels.depuis_embed(embeds.success(
-                f"Bannière ultra-fine {status}. Utilisez Envoyer / mettre à jour pour appliquer."
-            )),
-            ephemere=True,
-        )
+    @discord.ui.button(label="Publier", style=discord.ButtonStyle.success, row=3)
+    async def send_panel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog.send_panel(interaction, self.panel_id)
+        # Réponse différée = publication tentée : l'éditeur affiche alors le nouvel état.
+        if interaction.response.type is discord.InteractionResponseType.deferred_message_update:
+            await sx_panels.editer(interaction, await self.cog.ecran_panneau(interaction.guild, self.panel_id, self.author_id))
 
-    @discord.ui.button(label="Aperçu", style=discord.ButtonStyle.primary, emoji="👁️", row=1)
+    @discord.ui.button(label="Aperçu", style=discord.ButtonStyle.secondary, row=3)
     async def preview(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog.send_panel_preview(interaction, self.panel_id)
 
-    @discord.ui.button(label="Ajouter un type de ticket", style=discord.ButtonStyle.secondary, emoji="🎫", row=1)
+    @discord.ui.button(label="Ajouter un type de ticket", style=discord.ButtonStyle.secondary, row=3)
     async def add_type_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        # Corrige : avant, un panel sans type devait obligatoirement être configuré via la
-        # commande séparée `+tickettype add <panel> <nom>` — impossible de le faire depuis
-        # l'éditeur du panel lui-même. On peut maintenant ajouter un type directement ici.
         await interaction.response.send_modal(PanelAddTypeModal(self.cog, self.panel_id, interaction.guild.id))
 
-    @discord.ui.select(cls=discord.ui.ChannelSelect, channel_types=[discord.ChannelType.text], placeholder="📌 Choisir le salon où envoyer le panel", row=2)
-    async def select_channel(self, interaction: discord.Interaction, select: discord.ui.ChannelSelect):
-        await self.cog.bot.db.execute("UPDATE ticket_panels_v2 SET channel_id = ? WHERE id = ?", (select.values[0].id, self.panel_id))
-        await sx_panels.envoyer(interaction.response, sx_panels.depuis_embed(embeds.success(f'Salon de destination défini sur {select.values[0].mention}.')), ephemere=True)
 
-    @discord.ui.button(label="📤 Envoyer / mettre à jour le panel", style=discord.ButtonStyle.success, row=3)
-    async def send_panel(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog.send_panel(interaction, self.panel_id)
+class ChoisirPanneauView(discord.ui.View):
+    """Ouvre l'éditeur d'un panneau existant depuis la liste."""
+
+    def __init__(self, cog: "Tickets", panneaux: list, author_id: int):
+        super().__init__(timeout=300)
+        self.cog, self.author_id = cog, author_id
+        self.choisir.options = [discord.SelectOption(label=str(p["name"])[:100], value=str(p["id"])) for p in panneaux[:25]]
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("Ce menu ne vous appartient pas.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.select(placeholder="Modifier un panneau")
+    async def choisir(self, interaction: discord.Interaction, select: discord.ui.Select):
+        ecran = await self.cog.ecran_panneau(interaction.guild, int(select.values[0]), self.author_id)
+        await sx_panels.envoyer(interaction.response, ecran, ephemere=True)
 
 
 class TypeEditView(discord.ui.View):
@@ -1072,7 +1209,7 @@ class TicketSetupHubView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message("Ce menu est privé — relancez `+ticketsetup` pour avoir le vôtre.", ephemeral=True)
+            await interaction.response.send_message("Ce menu est privé — ouvrez `/setup`, puis Tickets, pour avoir le vôtre.", ephemeral=True)
             return False
         return True
 
@@ -1119,27 +1256,9 @@ class TicketSetupHubView(discord.ui.View):
             interaction.response, sx_panels.avec_composants(sx_panels.depuis_embed(e), view), ephemere=True
         )
 
-    @discord.ui.button(label="Nouveau panel", style=discord.ButtonStyle.success, emoji="➕", row=1)
+    @discord.ui.button(label="Nouveau panneau", style=discord.ButtonStyle.success, emoji="➕", row=1)
     async def new_panel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        modal = discord.ui.Modal(title="➕ Nouveau panel")
-        name_input = discord.ui.TextInput(label="Nom du panel", max_length=80)
-        modal.add_item(name_input)
-
-        async def on_submit(inter: discord.Interaction):
-            panel_id = await self.cog.create_panel(inter.guild.id, name_input.value)
-            await sx_panels.envoyer(
-                inter.response,
-                sx_panels.avec_composants(
-                    sx_panels.depuis_embed(
-                        embeds.success(f'Panel **{name_input.value}** créé (#{panel_id}). Configurez-le ci-dessous.')
-                    ),
-                    PanelEditView(self.cog, panel_id, inter.user.id),
-                ),
-                ephemere=True,
-            )
-
-        modal.on_submit = on_submit
-        await interaction.response.send_modal(modal)
+        await self.cog.ouvrir_creation(interaction)
 
 
 # =============================================================================
@@ -1279,6 +1398,101 @@ class Tickets(commands.Cog):
             (panel_id, guild_id, name, f"ticket-{{pseudo}}", count["c"]),
         )
         return cur.lastrowid
+
+    async def ajouter_types(self, guild_id: int, panel_id: int, texte: str) -> list[str]:
+        """Crée les types écrits un par ligne ; rend les noms refusés (déjà pris, ou plus de 25)."""
+        existants = await self.get_panel_types(panel_id)
+        guild = self.bot.get_guild(int(guild_id))
+        communs = [x.id if x else None for x in self.ressources_communes(guild, existants)] if existants and guild else []
+        libres, refuses = 25 - len(existants), []
+        for nom, emoji in lire_types(texte):
+            if libres <= 0 or await self.get_type_by_name(guild_id, nom):
+                refuses.append(nom)
+                continue
+            type_id = await self.add_type(guild_id, panel_id, nom)
+            libres -= 1
+            if emoji:
+                await self.bot.db.execute("UPDATE ticket_types SET emoji = ? WHERE id = ?", (emoji, type_id))
+            if any(communs):
+                await self.bot.db.execute(
+                    "UPDATE ticket_types SET staff_role_id = ?, category_id = ?, log_channel_id = ? WHERE id = ?",
+                    (*communs, type_id))
+        return refuses
+
+    async def reglages_communs(self, panel_id: int, role_id=None, category_id=None, log_id=None) -> None:
+        """Applique équipe, catégorie et logs à tous les types ; ``None`` ne change rien."""
+        await self.bot.db.execute(
+            "UPDATE ticket_types SET staff_role_id = COALESCE(?, staff_role_id), "
+            "category_id = COALESCE(?, category_id), log_channel_id = COALESCE(?, log_channel_id) WHERE panel_id = ?",
+            (role_id, category_id, log_id, panel_id),
+        )
+
+    @staticmethod
+    def ressources_communes(guild: discord.Guild, types) -> tuple:
+        """(rôle, catégorie, logs) partagés par tous les types ; ``None`` s'ils diffèrent."""
+        rendu = []
+        for champ, trouver in (("staff_role_id", guild.get_role), ("category_id", guild.get_channel), ("log_channel_id", guild.get_channel)):
+            ids = {t[champ] for t in types}
+            unique = ids.pop() if len(ids) == 1 else None
+            rendu.append(trouver(int(unique)) if unique else None)
+        return tuple(rendu)
+
+    async def ouvrir_creation(self, interaction: discord.Interaction) -> None:
+        guild = interaction.guild
+        conf = await self.bot.db.get_guild_config(guild.id)
+        role = guild.get_role(int((conf["mod_role"] if conf else 0) or 0))
+        categorie = guild.get_channel(int((conf["ticket_category"] if conf else 0) or 0))
+        logs = guild.get_channel(int((conf["ticket_log_channel"] if conf else 0) or 0))
+        await interaction.response.send_modal(NouveauPanneauModal(
+            self, role,
+            categorie if isinstance(categorie, discord.CategoryChannel) else None,
+            logs if isinstance(logs, discord.TextChannel) else None,
+            # Un nom de type est unique par serveur : on ne propose pas ceux déjà pris.
+            "\n".join([
+                f"{emoji} {nom}" for emoji, nom in (("🎫", "Support"), ("💰", "Achat"), ("🤝", "Partenariat"))
+                if not await self.get_type_by_name(guild.id, nom)
+            ]),
+        ))
+
+    async def ecran_panneau(self, guild: discord.Guild, panel_id: int, author_id: int, refuses=()) -> "sx_panels.Panneau":
+        """L'éditeur : où en est le panneau, ses types, ses réglages."""
+        panel = await self.get_panel(panel_id)
+        if not panel or int(panel["guild_id"]) != guild.id:
+            return sx_panels.depuis_embed(embeds.error("Ce panneau n'existe plus."))
+        types = await self.get_panel_types(panel_id)
+        salon = guild.get_channel(int(panel["channel_id"] or 0))
+        if not types:
+            etat = "Ajoutez au moins un type de ticket."
+        elif salon is None:
+            etat = "Choisissez le salon où publier."
+        elif panel["message_id"]:
+            etat = f"Déjà publié dans {salon.mention}. « Publier » applique vos changements."
+        else:
+            etat = f"Prêt à publier dans {salon.mention}."
+        if refuses:
+            etat += "\nNon ajoutés (nom déjà pris, ou plus de 25 types) : " + ", ".join(refuses)[:250]
+
+        def reglage(champ: str, objet, vide: str) -> str:
+            if objet is not None:
+                return objet.mention
+            valeurs = {t[champ] for t in types}
+            return "différent selon le type" if len(valeurs) > 1 else ("supprimé, à rechoisir" if any(valeurs) else vide)
+
+        role, categorie, logs = self.ressources_communes(guild, types)
+        noms = "\n".join(f"{emoji_de_categorie(t['name'], t['emoji'])} {discord.utils.escape_markdown(str(t['name']))}" for t in types[:25])
+        panneau = sx_panels.Panneau(
+            titre=str(panel["title"] or panel["name"]), sous_titre=etat, kind="tickets",
+            sections=(
+                sx_panels.Section("Types de tickets", texte=noms or "Aucun pour le moment."),
+                sx_panels.Section("Réglages", (
+                    sx_panels.Ligne("Équipe", reglage("staff_role_id", role, "administrateurs seulement")),
+                    sx_panels.Ligne("Catégorie", reglage("category_id", categorie, "aucune")),
+                    sx_panels.Ligne("Logs", reglage("log_channel_id", logs, "aucun salon choisi")),
+                    sx_panels.Ligne("Affichage", "boutons" if panel["style"] == "button" else "menu déroulant"),
+                )),
+            ),
+        )
+        return sx_panels.avec_composants(panneau, PanelEditView(self, panel_id, author_id, types, salon))
 
     # ---------------------------------------------------------------- LOGS
 
@@ -1599,6 +1813,8 @@ class Tickets(commands.Cog):
             guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, manage_channels=True, manage_permissions=True),
         }
         staff_role = guild.get_role(ticket_type["staff_role_id"]) if ticket_type["staff_role_id"] else None
+        if staff_role == guild.default_role:
+            staff_role = None  # @everyone choisi comme équipe : le ticket serait public.
         if staff_role:
             overwrites[staff_role] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
 
@@ -2523,7 +2739,7 @@ class Tickets(commands.Cog):
                         sx_panels.Section(
                             "Pour le staff",
                             [
-                                sx_panels.Ligne("`+ticketsetup`", "Configuration guidée, la plus simple"),
+                                sx_panels.Ligne("`/setup`", "Onglet Fonctions, puis Tickets"),
                                 sx_panels.Ligne("Bouton Nouveau panel", "Créer puis configurer un panel sans commande cachée"),
                             ],
                         ),
@@ -2587,7 +2803,7 @@ class Tickets(commands.Cog):
         panels = await self.bot.db.fetchall("SELECT * FROM ticket_panels_v2 WHERE guild_id = ?", (guild.id,))
         e = embeds.neutral("📋 Panels de tickets")
         if not panels:
-            e.description = "Aucun panel créé. Relancez `+ticketsetup` puis utilisez le bouton **Nouveau panel**."
+            e.description = "Aucun panneau créé. Utilisez le bouton **Nouveau panneau**."
         else:
             for p in panels:
                 types_count = await self.bot.db.fetchone("SELECT COUNT(*) c FROM ticket_types WHERE panel_id = ?", (p["id"],))
@@ -2598,7 +2814,8 @@ class Tickets(commands.Cog):
                     value=f"{state} • {types_count['c']} type(s) • Salon : {channel.mention if channel else 'Non défini'}",
                     inline=False,
                 )
-        await self._reply(ctx_or_interaction, e)
+        auteur = getattr(ctx_or_interaction, "user", None) or ctx_or_interaction.author
+        await self._reply(ctx_or_interaction, e, ChoisirPanneauView(self, panels, auteur.id) if panels else None)
 
     async def _reply(self, target, embed, view=None):
         """Reponse des commandes de tickets.
@@ -2628,9 +2845,7 @@ class Tickets(commands.Cog):
         if await self.get_panel_by_name(ctx.guild.id, nom):
             return await sx_panels.envoyer(ctx, sx_panels.depuis_embed(embeds.error(f'Un panel nommé « {nom} » existe déjà.')))
         panel_id = await self.create_panel(ctx.guild.id, nom)
-        panel = await self.get_panel(panel_id)
-        e = embeds.success(f"Panel **{nom}** créé (#{panel_id}). Configurez-le ci-dessous.")
-        await sx_panels.envoyer(ctx, sx_panels.avec_composants(sx_panels.depuis_embed(e), PanelEditView(self, panel_id, ctx.author.id)))
+        await sx_panels.envoyer(ctx, await self.ecran_panneau(ctx.guild, panel_id, ctx.author.id))
 
     @ticketpanel.command(name="edit", description="Modifier un panel existant.")
     @app_commands.describe(nom="Le nom du panel à modifier")
@@ -2639,8 +2854,7 @@ class Tickets(commands.Cog):
         panel = await self.get_panel_by_name(ctx.guild.id, nom)
         if not panel:
             return await sx_panels.envoyer(ctx, sx_panels.depuis_embed(embeds.error(f'Aucun panel nommé « {nom} ».')))
-        e = embeds.neutral(f"⚙️ Modifier le panel « {panel['name']} »", "Choisissez ce que vous voulez modifier.")
-        await sx_panels.envoyer(ctx, sx_panels.avec_composants(sx_panels.depuis_embed(e), PanelEditView(self, panel['id'], ctx.author.id)))
+        await sx_panels.envoyer(ctx, await self.ecran_panneau(ctx.guild, panel["id"], ctx.author.id))
 
     @ticketpanel.command(name="delete", description="Supprimer un panel (et ses types de tickets).")
     @app_commands.describe(nom="Le nom du panel à supprimer")
@@ -2685,7 +2899,7 @@ class Tickets(commands.Cog):
             await self.send_panel(ctx.interaction, panel["id"])
         else:
             if not panel["channel_id"]:
-                return await sx_panels.envoyer(ctx, sx_panels.depuis_embed(embeds.error("Choisissez d’abord un salon depuis l’éditeur du panel dans `+ticketsetup`.")))
+                return await sx_panels.envoyer(ctx, sx_panels.depuis_embed(embeds.error("Choisissez d’abord un salon depuis l’éditeur du panneau, dans `/setup` puis Tickets.")))
             types = await self.get_panel_types(panel["id"])
             if not types:
                 return await sx_panels.envoyer(ctx, sx_panels.depuis_embed(embeds.error("Ce panel n'a aucun type de ticket.")))
@@ -2756,7 +2970,7 @@ class Tickets(commands.Cog):
             types = await self.bot.db.fetchall("SELECT * FROM ticket_types WHERE guild_id = ? ORDER BY panel_id, position", (guild.id,))
         e = embeds.neutral("🎫 Types de tickets")
         if not types:
-            e.description = "Aucun type de ticket créé. Dans `+ticketsetup`, ouvrez un panel puis utilisez **Ajouter un type de ticket**."
+            e.description = "Aucun type de ticket créé. Dans `/setup` puis Tickets, ouvrez un panneau puis utilisez **Ajouter un type de ticket**."
         else:
             for t in types:
                 staff = f"<@&{t['staff_role_id']}>" if t["staff_role_id"] else "Aucun"
@@ -2811,7 +3025,7 @@ class Tickets(commands.Cog):
     @commands.hybrid_group(name="ticketform", description="Gérer le formulaire d'un type de ticket.")
     @checks.is_owner_or_admin_for("tickets")
     async def ticketform(self, ctx: commands.Context):
-        await sx_panels.envoyer(ctx, sx_panels.depuis_embed(embeds.info('La gestion publique des formulaires se fait depuis `+ticketsetup` et l’éditeur du type de ticket.')))
+        await sx_panels.envoyer(ctx, sx_panels.depuis_embed(embeds.info('La gestion publique des formulaires se fait dans `/setup` puis Tickets, depuis l’éditeur du type de ticket.')))
 
     @ticketform.command(name="add", description="Ajouter une question au formulaire d'un type de ticket (max 5).")
     @app_commands.describe(type_ticket="Le nom du type de ticket")
@@ -2871,7 +3085,7 @@ class Tickets(commands.Cog):
         e.add_field(name="Transcript envoyé en DM au membre", value="Oui" if conf["ticket_transcript_dm"] else "Non", inline=True)
         e.add_field(name="Note de satisfaction demandée", value="Oui" if conf["ticket_rating_enabled"] else "Non", inline=True)
         e.add_field(name="Motif de fermeture demandé", value="Oui" if await ask_close_reason(self.bot, ctx.guild.id) else "Non", inline=True)
-        e.description = "Utilisez les boutons ci-dessous pour changer ces réglages, ou `+ticketsetup` pour gérer les panels et boutons staff."
+        e.description = "Utilisez les boutons ci-dessous pour changer ces réglages, ou `/setup` puis Tickets pour gérer les panels et boutons staff."
         view = discord.ui.View(timeout=180)
 
         toggle_dm = discord.ui.Button(label="Transcript DM on/off", style=discord.ButtonStyle.secondary)

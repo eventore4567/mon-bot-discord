@@ -153,7 +153,10 @@ def _install_ticket_uploads() -> bool:
                     self.panel_id,
                 ),
             )
-            await panels.envoyer(interaction.response, panels.depuis_embed(tickets_mod.embeds.success('Apparence mise à jour. Les images sont maintenant importées directement depuis Discord : aucune URL à copier.')), ephemere=True)
+            await panels.editer(
+                interaction.response,
+                await self.cog.ecran_panneau(interaction.guild, self.panel_id, interaction.user.id),
+            )
 
     tickets_mod.PanelMediaModal = PanelMediaUploadModal
     logger.info("Tickets : URL image/miniature remplacées par FileUpload Discord.")

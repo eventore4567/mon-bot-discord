@@ -2723,7 +2723,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         )
 
         full = discord.ui.Button(
-            label="Tout personnaliser",
+            label="Créer mon panneau" if not panneaux else "Tout personnaliser",
             style=discord.ButtonStyle.primary if not panneaux else discord.ButtonStyle.secondary,
             emoji="🛠️",
         )
@@ -2735,6 +2735,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             ticket_cog = self.bot.get_cog("Tickets")
             if ticket_cog is None:
                 return await panels.envoyer(interaction.response, panels.depuis_embed(embeds.error('Le module Tickets n’est pas chargé.')), ephemere=True)
+            if not (await v72._existing_ticket_rows(self.bot, self.guild.id))[0]:
+                # Premier panneau : droit au formulaire, sans passer par le menu complet.
+                return await ticket_cog.ouvrir_creation(interaction)
             ticket_runtime = v72._tickets_module()
             panel_embed = embeds.neutral(
                 "Configuration complète des tickets",
@@ -2766,6 +2769,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
                 discord.ui.TextDisplay(
                     "**Module Tickets**\n-# "
                     + ("Activé : les panneaux publiés fonctionnent" if ready
+                       else "Activé. Vérifiez le salon, l’équipe, la catégorie et les logs du panneau" if panneaux
                        else "Activé, mais aucun panneau prêt : créez-en un ci-dessus")
                 ),
                 accessory=toggle,
