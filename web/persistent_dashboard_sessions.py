@@ -41,6 +41,7 @@ _REDIS_APP_KEY = "sentrix_dashboard_session_redis"
 _SYNC_APP_KEY = "sentrix_dashboard_session_sync"
 _INSTANCE = (os.getenv("BOT_INSTANCE_KEY") or "sentrix").strip().casefold() or "sentrix"
 _SESSION_PREFIX = f"sentrix:{_INSTANCE}:dashboard:session:"
+_REVOKED_PREFIX = f"sentrix:{_INSTANCE}:dashboard:revoked:"
 _STATE_PREFIX = f"sentrix:{_INSTANCE}:dashboard:oauth-state:"
 _PROXY_HEADER = "X-SentriX-HA-Proxy"
 _PROXY_TIMEOUT_SECONDS = 15
@@ -246,9 +247,23 @@ async def _delete_session(app: web.Application, session_id: str) -> None:
     if client is None:
         return
     try:
+        # Marque d'abord : l'autre instance peut encore avoir la session en mémoire.
+        await client.set(_REVOKED_PREFIX + session_id, "1", ex=SESSION_MAX_SECONDS)
         await client.delete(_session_key(session_id))
     except Exception:
         logger.warning("Suppression session dashboard Redis impossible.", exc_info=True)
+
+
+async def _revoquee(app: web.Application, session_id: str) -> bool:
+    """Vrai si la personne s'est déconnectée, même depuis l'autre instance."""
+    client = _redis(app)
+    if client is None:
+        return False
+    try:
+        return bool(await client.exists(_REVOKED_PREFIX + session_id))
+    except Exception:
+        logger.warning("Lecture des déconnexions Redis impossible.", exc_info=True)
+        return False
 
 
 async def _store_oauth_state(app: web.Application, state: str, expires_at: float) -> None:
@@ -381,6 +396,9 @@ def install(dashboard) -> None:
     async def ha_session_hydrator(request: web.Request, handler):
         session_id = request.cookies.get(dashboard.SESSION_COOKIE)
         sessions = request.app["sessions"]
+        if session_id and await _revoquee(request.app, session_id):
+            sessions.pop(session_id, None)
+            session_id = None
 
         # Un nouveau leader HA peut avoir un dictionnaire mémoire vide alors que le
         # navigateur possède toujours un cookie valide. Redis reconstruit la session

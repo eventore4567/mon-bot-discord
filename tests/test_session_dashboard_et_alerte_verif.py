@@ -16,7 +16,7 @@ import web.dashboard as dashboard
 from web import persistent_dashboard_sessions as ha
 
 
-async def _appeler(memoire, redis, monkeypatch):
+async def _appeler(memoire, redis, monkeypatch, client=None):
     """Une requête /api/me à travers le vrai middleware de session, avec un Redis simulé."""
     monkeypatch.setattr(ha, "_INSTALLED", False)
     faux = SimpleNamespace(
@@ -30,6 +30,9 @@ async def _appeler(memoire, redis, monkeypatch):
     monkeypatch.setattr(ha, "_load_session", AsyncMock(return_value=redis))
     monkeypatch.setattr(ha, "_store_session", AsyncMock())
     app["bot"] = SimpleNamespace(is_owner=AsyncMock(return_value=False), is_ready=lambda: True)
+    app[ha._REDIS_APP_KEY], app[ha._SYNC_APP_KEY] = client, {}
+    if client is not None:  # déconnexion faite depuis l'autre instance
+        await ha._delete_session(app, "sid")
     app["sessions"] = {"sid": memoire} if memoire else {}
 
     async def page(request):
@@ -60,6 +63,28 @@ def test_session_expiree_ou_trop_ancienne_reste_refusee(monkeypatch):
     assert asyncio.run(_appeler(_session(-5), None, monkeypatch))[0] == 401
     vieille = _session(60, created_at=time.time() - 8 * 24 * 3600)
     assert asyncio.run(_appeler(vieille, None, monkeypatch))[0] == 401
+
+
+class _Redis(ha.Redis):
+    def __init__(self):  # noqa: D107 — en mémoire, sans connexion
+        self.cles = {}
+
+    async def set(self, cle, valeur, ex=None):
+        self.cles[cle] = valeur
+
+    async def delete(self, cle):
+        self.cles.pop(cle, None)
+
+    async def exists(self, cle):
+        return int(cle in self.cles)
+
+    def __del__(self):
+        pass
+
+
+def test_deconnexion_sur_une_instance_coupe_aussi_la_copie_de_l_autre(monkeypatch):
+    statut, session = asyncio.run(_appeler(_session(3600), _session(3600), monkeypatch, _Redis()))
+    assert statut == 401 and session is None
 
 
 class _Salon(discord.TextChannel):
