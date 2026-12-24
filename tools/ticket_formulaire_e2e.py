@@ -142,6 +142,30 @@ async def main() -> int:
     check(await labels(aide) in [[q["label"] for q in liste] for liste in listes],
           "deux enregistrements simultanés : une seule liste reste", str(await labels(aide)))
 
+    # 24/12/2026 : « Appliquer à tous les types » aussi pour le rôle, les logs, le message et la mention.
+    async def types():
+        return {r["id"]: dict(r) for r in await bot.db.fetchall("SELECT * FROM ticket_types WHERE guild_id=?", (h.GID,))}
+
+    autre_panneau = await tickets.create_panel(h.GID, "Autre")
+    ailleurs = await tickets.add_type(h.GID, autre_panneau, "Ailleurs")
+    avant = await types()
+    reglage = {"action": "ticket_type_save", "type_id": achat, "panel_id": panel_id, "name": "Achat", "emoji": "💰",
+               "staff_role_id": str(h.MEMBER_ROLE_ID), "log_channel_id": str(h.LOGCID), "open_message": "Bonjour",
+               "mention_staff": False, "use_form": bool(avant[achat]["use_form"]), "button_style": "vert"}
+    await enregistrer(**reglage)
+    check((await types())[aide] == avant[aide], "Enregistrer ne touche que le type modifié")
+    await enregistrer(**reglage, apply_all=True)
+    apres = await types()
+    partages = ("staff_role_id", "log_channel_id", "open_message", "mention_staff")
+    check(all(apres[aide][c] == apres[achat][c] for c in partages) and apres[aide]["open_message"] == "Bonjour",
+          "Appliquer à tous : rôle, logs, message et mention copiés")
+    check({k: v for k, v in apres[aide].items() if k not in partages} == {k: v for k, v in avant[aide].items() if k not in partages}
+          and apres[ailleurs] == avant[ailleurs],
+          "le nom, l'emoji, la couleur et les types d'un autre panneau ne changent pas")
+    for cible in (achat, aide):  # la suite ouvre de vrais tickets avec les réglages d'origine
+        await bot.db.execute("UPDATE ticket_types SET staff_role_id=?, log_channel_id=?, open_message=?, mention_staff=? WHERE id=?",
+                             (*(avant[cible][c] for c in partages), cible))
+
     await enregistrer(type_id=achat, apply_all=True, enabled=True, title="Votre offre", questions=QUESTIONS[:2])
     check(await labels(achat) == await labels(aide) == ["Pseudo Roblox", "Caution proposée"], "« Appliquer à tous les types »")
     await enregistrer(type_id=aide, enabled=False, questions=QUESTIONS[:2])
