@@ -250,16 +250,9 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
         discord.AuditLogAction.ban,
     }
 
-    # 21/11/2026 : actions qu'on ne met JAMAIS en cache, même sous la clé exacte
-    # (serveur, action, cible). Un salon n'est supprimé qu'une fois ; en
-    # revanche les rôles d'un même membre changent légitimement plusieurs fois
-    # de suite — un autorôle, puis une attribution à la main. Avec un cache de
-    # 18 s, la deuxième modification héritait de l'auteur de la première : une
-    # attribution malveillante juste après un autorôle passait pour l'œuvre du
-    # bot, donc exemptée, et à l'inverse un rôle donné par le bot pouvait se
-    # faire retirer au nom d'un auteur non exempté.
-    actions_sans_cache = {discord.AuditLogAction.member_role_update}
-
+    # Seules les actions autorisées et associées à une cible précise
+    # bénéficient du cache et des lectures partagées. Une action sans
+    # cible demande l'entrée la plus récente, même entre deux appels.
     async def robust_get_audit_actor(
         _self,
         guild: discord.Guild,
@@ -271,8 +264,8 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
         lookup_key = (guild.id, action_key, normalized_target)
         now = time.monotonic()
 
-        jamais_en_cache = action in actions_sans_cache
-        cached = None if jamais_en_cache else cache.get(lookup_key)
+        cache_utilisable = target_id is not None and action in cacheable_actions
+        cached = cache.get(lookup_key) if cache_utilisable else None
         if cached and cached[0] > now:
             return cached[1]
         if cached:
@@ -295,7 +288,7 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
             debut_essai = time.monotonic()
             async with locks[cle_verrou]:
                 now = time.monotonic()
-                cached = None if jamais_en_cache else cache.get(lookup_key)
+                cached = cache.get(lookup_key) if cache_utilisable else None
                 if cached and cached[0] > now:
                     return cached[1]
                 if bloque_jusqu_a.get(guild.id, 0.0) > now:
@@ -303,10 +296,11 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
                 lue_recemment = derniere_lecture.get(cle_verrou, -1e9)
                 # Dernier essai : on ne se fie qu'à une lecture faite PENDANT cet essai.
                 seuil = debut_essai if essai == len(retries) - 1 else now - AUDIT_LECTURE_PARTAGEE_S
-                if action in cacheable_actions and lue_recemment >= seuil:
+                if cache_utilisable and lue_recemment >= seuil:
                     continue  # lue à l'instant par un autre appelant : le cache dit tout
                 try:
                     chosen = None
+                    cibles_vues: set[int] = set()
                     async for entry in guild.audit_logs(limit=AUDIT_SCAN_LIMIT, action=action):
                         age = (discord.utils.utcnow() - entry.created_at).total_seconds()
                         if age > AUDIT_LOOKBACK_SECONDS:
@@ -316,7 +310,13 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
                             continue
                         entry_target_id = _target_id(entry)
 
-                        if action in cacheable_actions and entry_target_id is not None:
+                        if (
+                            action in cacheable_actions
+                            and entry_target_id is not None
+                            and entry_target_id not in cibles_vues
+                        ):
+                            # Discord renvoie les entrées de la plus récente à la plus ancienne.
+                            cibles_vues.add(entry_target_id)
                             cache[(guild.id, action_key, entry_target_id)] = (
                                 time.monotonic() + AUDIT_CACHE_TTL,
                                 entry_actor,
@@ -341,7 +341,7 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
 
                     derniere_lecture[cle_verrou] = time.monotonic()
                     if chosen is not None:
-                        if not jamais_en_cache:
+                        if cache_utilisable:
                             cache[lookup_key] = (time.monotonic() + AUDIT_CACHE_TTL, chosen)
                         return chosen
                 except discord.HTTPException as exc:
