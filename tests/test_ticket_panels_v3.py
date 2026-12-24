@@ -91,6 +91,43 @@ def test_new_ticket_open_panel_contains_banner_answers_and_two_main_actions():
     assert panel.fichiers()[0].filename == cards.BANNER_FILENAME
 
 
+def test_opening_card_never_repeats_the_type_nor_the_answers():
+    """24/12/2026 : « top moche » — type écrit deux fois, réponses recopiées en résumé."""
+    panel = cards.opening_card(
+        ticket_number=3, ticket_type="Index Diamant", opener=user(),
+        description="## 💎 Index Diamant\n**Caution :** 1 Dragon Color\nMerci de patienter.",
+        answers=[("Ton pseudo ?", "Kam_77\ndeuxième ligne"),
+                 ("🧠 Résumé automatique", "Index Diamant — Ton pseudo ?: Kam_77")],
+    )
+    body = contents(panel)
+    assert body.count("Index Diamant") == 1
+    assert body.count("77") == 1 and "Résumé automatique" not in body
+    assert "**Ton pseudo ?**\n> Kam" in body and "\n> deuxième ligne" in body
+    assert "**Caution :** 1 Dragon Color\nMerci de patienter." in body
+    assert "**Demande**" not in body and "**Formulaire**" not in body
+
+
+@pytest.mark.parametrize("message", ["Index", "Index Diamant : lisez ceci", "Bonjour <@1>"])
+def test_opening_message_that_is_not_the_type_is_kept_whole(message):
+    panel = cards.opening_card(ticket_number=3, ticket_type="Index Diamant", opener=user(), description=message)
+    assert message in contents(panel)
+
+
+@pytest.mark.asyncio
+async def test_ticket_creation_adds_no_automatic_summary():
+    from cogs import community_v3
+
+    recu = AsyncMock()
+    tickets = SimpleNamespace(create_ticket=recu)
+    bot = SimpleNamespace(get_cog=lambda _nom: tickets)
+    community_v3._install_ticket_intelligence(bot)
+    interaction = SimpleNamespace(guild=None, user=None)
+    await tickets.create_ticket(interaction, {"id": 1, "name": "Aide"}, [("Q", "une réponse")])
+    assert recu.await_args.args[2] == [("Q", "une réponse")]
+    await tickets.create_ticket(interaction, {"id": 1, "name": "Aide"}, [("Q", "mon compte a été hack")])
+    assert [cle for cle, _ in recu.await_args.args[2]] == ["Q", "⚡ Priorité détectée"]
+
+
 def test_ticket_creation_receipt_is_navigable_and_never_says_inconnu():
     receipt = cards.ticket_created_confirmation(
         ticket_number=9,

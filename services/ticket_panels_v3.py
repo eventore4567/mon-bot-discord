@@ -94,10 +94,10 @@ class TicketCardV3(discord.ui.LayoutView):
             container.add_item(discord.ui.TextDisplay(intro))
 
         for name, body in list(sections)[:4]:
-            clean = _safe(body, 2900 if name == "Formulaire" else 1500)
+            clean = _safe(body, 1500 if name else 2900)
             container.add_item(discord.ui.Separator())
             container.add_item(discord.ui.TextDisplay(
-                f"**{_safe(name, 100)}**\n{clean}"
+                f"**{_safe(name, 100)}**\n{clean}" if name else clean
             ))
 
         if transcript_filename:
@@ -168,33 +168,48 @@ def ticket_created_confirmation(
 def opening_card(*, ticket_number: int, ticket_type: str, opener: discord.abc.User,
                  description: str, staff_role: discord.Role | None = None,
                  answers: Iterable[tuple[str, str]] = ()) -> TicketCardV3:
-    # Minimalisme (Jayden, 28/10/2026 : « les embeds tickets sont immenses ») :
-    # une ligne d'informations, les réponses du formulaire, rien d'autre.
+    # Minimalisme (Jayden, 28/10/2026 : « les embeds tickets sont immenses »).
+    # 24/12/2026 : « top moche » — le type était écrit deux fois, les réponses aussi
+    # (« Résumé automatique »). Une ligne d'informations sous le titre, le message du
+    # serveur, puis chaque question avec sa réponse en citation.
     ligne = (
-        f"{opener.mention} · <t:{int(discord.utils.utcnow().timestamp())}:R>"
+        f"-# {opener.mention} · <t:{int(discord.utils.utcnow().timestamp())}:R>"
         + (f" · {staff_role.mention}" if staff_role else "")
     )
-    sections = [("Demande", ligne)]
     reponses = [(discord.utils.escape_markdown(_safe(key, 70)), _safe(value, 1000))
-                for key, value in answers if str(value or "").strip()]
-    questions = [
-        f"**{cle}**\n{discord.utils.escape_mentions(discord.utils.escape_markdown(valeur))}"
+                for key, value in answers
+                # Encore enregistré avec les tickets ouverts avant le 24/12/2026.
+                if str(value or "").strip() and not str(key).endswith("Résumé automatique")]
+    texte = "\n".join(
+        f"**{cle}**\n> "
+        + discord.utils.escape_mentions(discord.utils.escape_markdown(valeur)).replace("\n", "\n> ")
         for cle, valeur in reponses
-    ]
-    if questions:
+    )
+    if len(texte) > 2900:
         # 2900 : avec le reste de la carte, on reste sous les 4000 caractères de Discord.
-        texte = "\n".join(questions)
-        if len(texte) > 2900:
-            # Trop de caractères échappés : en bloc de code, rien n'est à échapper. Chaque
-            # réponse a sa part, aucune ne disparaît.
-            part = (2900 - sum(len(cle) + 14 for cle, _ in reponses)) // len(reponses)
-            texte = "\n".join("**" + cle + "**\n```\n" + _safe(valeur.replace("```", "'''"), part) + "\n```" for cle, valeur in reponses)
-        sections.append(("Formulaire", texte))
+        # Trop de caractères échappés : en bloc de code, rien n'est à échapper. Chaque
+        # réponse a sa part, aucune ne disparaît.
+        part = (2900 - sum(len(cle) + 14 for cle, _ in reponses)) // len(reponses)
+        texte = "\n".join("**" + cle + "**\n```\n" + _safe(valeur.replace("```", "'''"), part) + "\n```" for cle, valeur in reponses)
+    message = _sans_type_repete(description, ticket_type)
+    place = min(1500, 3500 - len(texte))
     return TicketCardV3(
         title=_icon("ticket", f"Ticket #{int(ticket_number)} · {_safe(ticket_type, 70)}"),
-        description=_safe(description, 300),
-        sections=sections, avatar_url=str(opener.display_avatar.url),
+        description=ligne,
+        sections=[("", bloc) for bloc in (message and _safe(message, place), texte) if bloc],
+        avatar_url=str(opener.display_avatar.url),
     )
+
+
+def _sans_type_repete(message: str, ticket_type: str) -> str:
+    """Retire une première ligne qui ne fait que répéter le type, déjà dans le titre."""
+    premiere, _, reste = str(message or "").strip().partition("\n")
+
+    def lettres(texte: str) -> str:
+        return "".join(c for c in texte.casefold() if c.isalnum())
+
+    nom = lettres(str(ticket_type))
+    return reste.strip() if nom and lettres(premiere) == nom else str(message or "").strip()
 
 
 def closed_card(*, ticket_id: int, opener_id: int, closer: discord.abc.User,

@@ -264,7 +264,7 @@ def style_view(view: Any) -> Any:
     # nettoyage retirait l'emoji sans distinction. Mesuré au payload : label
     # '\u200b', emoji None. Le jeu était injouable.
     from utils.game_context import commande_de_jeu
-    from utils.sentrix_emojis import est_sentrix
+    from utils.sentrix_emojis import EmojiChoisi, est_sentrix
 
     jeu = commande_de_jeu()
 
@@ -320,7 +320,7 @@ def style_view(view: Any) -> Any:
                 if option.description:
                     option.description = _normal_text(option.description, limit=100) or None
                 try:
-                    if not jeu:
+                    if not jeu and not isinstance(option.emoji, EmojiChoisi):
                         option.emoji = None
                 except Exception:
                     logger.warning("Étape non critique ignorée dans style_view", exc_info=True)

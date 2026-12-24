@@ -176,16 +176,17 @@ async def _ticket_panel_send(bot, guild: discord.Guild, panel_id: int):
 
     built = await cog.build_public_panel(panel, ticket_types)
     old_message_id = panel["message_id"]
+    message = await panels.envoyer(channel, built)
+    await bot.db.execute(
+        "UPDATE ticket_panels_v2 SET message_id = ?, channel_id = ? WHERE id = ?", (message.id, channel.id, panel_id),
+    )
+    # L'ancien panneau part en dernier : si Discord refuse le nouveau, il reste en place.
     if old_message_id:
         try:
             old = await channel.fetch_message(int(old_message_id))
             await old.delete()
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             pass
-    message = await panels.envoyer(channel, built)
-    await bot.db.execute(
-        "UPDATE ticket_panels_v2 SET message_id = ?, channel_id = ? WHERE id = ?", (message.id, channel.id, panel_id),
-    )
     return message.id, "mis à jour" if old_message_id else "publié"
 
 

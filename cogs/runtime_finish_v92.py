@@ -188,7 +188,7 @@ class TypeManagerView(discord.ui.View):
                 label=str(t["name"])[:100],
                 value=str(t["id"]),
                 description=f"Panel #{t['panel_id']}"[:100],
-                emoji=_tickets().parse_component_emoji(t["emoji"]),
+                emoji=_tickets().emoji_du_type(t, cog.bot),
             )
             for t in types[:25]
         ]

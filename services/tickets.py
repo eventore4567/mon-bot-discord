@@ -733,7 +733,7 @@ class BoutonRouvrirTicket(discord.ui.DynamicItem[discord.ui.Button],
                 ticket_panels_v3.reopened_card(
                     ticket_id=self.ticket_id, by=interaction.user,
                 ),
-                TicketControlView(settings),
+                TicketControlView(settings, interaction.client),
             )
             await _panels.envoyer(interaction.response, panel)
         except Exception:

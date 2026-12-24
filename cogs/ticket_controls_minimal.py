@@ -121,7 +121,7 @@ async def _migrate_open_ticket_messages(bot) -> None:
                             staff_role=staff,
                             answers=[(x["question_label"], x["answer"]) for x in answers],
                         ),
-                        tickets_mod.TicketControlView(settings),
+                        tickets_mod.TicketControlView(settings, bot),
                     )
                     await channel.send(
                         view=card,
@@ -136,7 +136,7 @@ async def _migrate_open_ticket_messages(bot) -> None:
                 else:
                     # Les messages historiques sans membre trouvé restent
                     # opérationnels : ne jamais les effacer sans remplacement.
-                    await control_message.edit(view=tickets_mod.TicketControlView(settings))
+                    await control_message.edit(view=tickets_mod.TicketControlView(settings, bot))
                 updated += 1
                 await asyncio.sleep(0.08)
             except (discord.Forbidden, discord.NotFound):

@@ -28,7 +28,8 @@ def _renderer():
             Panneau=lambda **kw: kw,
             avec_composants=lambda panel, view: (panel, view),
         ),
-        "TicketPanelView": lambda panel, types, lang: (panel, types, lang),
+        # 24/12/2026 : reçoit aussi le bot, pour vérifier les emojis choisis.
+        "TicketPanelView": lambda panel, types, lang, _bot: (panel, types, lang),
     }
     exec(compile(ast.fix_missing_locations(ast.Module(body=[render], type_ignores=[])),
                  str(SOURCE), "exec"), scope)
