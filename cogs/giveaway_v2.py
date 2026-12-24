@@ -140,6 +140,14 @@ class BuilderState:
     custom_condition: str | None = None
 
 
+CHANCES_INVALIDES = "Les chances vont de 1 à 100. Les autres réglages sont bien gardés."
+
+
+def _chances(texte: str) -> int | None:
+    """« 3 » → 3 ; None si ce n'est pas un nombre de 1 à 100."""
+    return int(texte) if texte.isdecimal() and 1 <= int(texte) <= 100 else None
+
+
 class BaseModal(discord.ui.Modal, title="Giveaway — informations obligatoires"):
     prize = discord.ui.TextInput(label="Lot / récompense", placeholder="Nitro, rôle VIP, item...", max_length=180)
     duration = discord.ui.TextInput(label="Durée", placeholder="30m, 2h, 3j...", max_length=32)
@@ -149,24 +157,25 @@ class BaseModal(discord.ui.Modal, title="Giveaway — informations obligatoires"
     def __init__(self, owner: "GiveawayBuilderView"):
         super().__init__()
         self.owner = owner
-        if owner.state.prize:
-            self.prize.default = owner.state.prize
-        if owner.state.duration_text:
-            self.duration.default = owner.state.duration_text
-        self.winners.default = str(owner.state.winners)
-        if owner.state.description:
-            self.description.default = owner.state.description
+        state = owner.state
+        saisie = owner.saisie or (state.prize, state.duration_text, str(state.winners), state.description)
+        for champ, valeur in zip((self.prize, self.duration, self.winners, self.description), saisie):
+            champ.default = valeur or None
 
     async def on_submit(self, interaction: discord.Interaction):
+        # Une erreur ne fait pas tout retaper : le formulaire rouvre avec ce qui a été écrit.
+        self.owner.saisie = tuple(str(x.value or "") for x in (self.prize, self.duration, self.winners, self.description))
+        rouvrir = " Rouvrez **Lot et durée** : votre saisie est gardée."
         seconds = helpers.parse_duration(str(self.duration.value))
         try:
             winners = int(str(self.winners.value).strip())
         except ValueError:
-            return await interaction.response.send_message("Le nombre de gagnants doit être un entier.", ephemeral=True)
+            return await interaction.response.send_message("Le nombre de gagnants doit être un entier." + rouvrir, ephemeral=True)
         if not seconds:
-            return await interaction.response.send_message("Durée invalide. Exemples : `30m`, `2h`, `3j`.", ephemeral=True)
+            return await interaction.response.send_message("Durée invalide. Exemples : `30m`, `2h`, `3j`." + rouvrir, ephemeral=True)
         if not 1 <= winners <= 50:
-            return await interaction.response.send_message("Choisissez entre 1 et 50 gagnants.", ephemeral=True)
+            return await interaction.response.send_message("Choisissez entre 1 et 50 gagnants." + rouvrir, ephemeral=True)
+        self.owner.saisie = None
         self.owner.state.prize = str(self.prize.value).strip()
         self.owner.state.duration_text = str(self.duration.value).strip()
         self.owner.state.duration_seconds = seconds
@@ -272,235 +281,79 @@ class MediaModal(discord.ui.Modal, title="Giveaway — média"):
         await self.owner.refresh(interaction)
 
 
-class BonusModal(discord.ui.Modal, title="Giveaway — multiplicateur du rôle"):
-    def __init__(
-        self,
-        selector_view: "BonusMultiplierView",
-        role_setup: "RoleSetupView",
-        role_id: int,
-    ):
+class RolesModal(discord.ui.Modal, title="Giveaway — rôles et chances"):
+    """Tous les rôles en un seul formulaire.
+
+    23/12/2026 (l'organisateur : « envie de mourir comme c'est dur ») : remplace un second
+    panneau de quatre menus, puis un menu et un formulaire par rôle bonus.
+    """
+
+    def __init__(self, owner: "GiveawayBuilderView"):
         super().__init__()
-        self.selector_view = selector_view
-        self.role_setup = role_setup
-        self.role_id = int(role_id)
-        current = role_setup.owner.state.bonus_multipliers.get(
-            self.role_id,
-            role_setup.owner.state.bonus_multiplier,
-        )
-        role = role_setup.owner.ctx.guild.get_role(self.role_id)
-        self.multiplier = discord.ui.TextInput(
-            placeholder="2",
-            default=str(current),
-            max_length=3,
-        )
-        self.add_item(
-            discord.ui.Label(
-                text=f"Multiplicateur — {(role.name if role else 'rôle')[:70]}",
-                description="Chaque rôle bonus peut avoir son propre multiplicateur.",
-                component=self.multiplier,
+        self.owner = owner
+        state = owner.state
+
+        def menu(ids, maximum: int) -> discord.ui.RoleSelect:
+            # Un rôle supprimé entre-temps ferait refuser tout le formulaire par Discord.
+            actuels = [discord.Object(id=x) for x in ids if owner.ctx.guild.get_role(int(x))]
+            return discord.ui.RoleSelect(
+                required=False, min_values=0, max_values=maximum, default_values=actuels[:maximum],
             )
+
+        self.required = menu(state.required_roles, 10)
+        self.excluded = menu(state.excluded_roles, 10)
+        self.bonus = menu(state.bonus_roles, 5)
+        self.ping = menu([state.ping_role_id] if state.ping_role_id else [], 1)
+        valeurs = {owner.multiplicateur(x) for x in state.bonus_roles} or {state.bonus_multiplier}
+        self.chances = discord.ui.TextInput(
+            required=False, max_length=3, placeholder="2",
+            default=str(valeurs.pop()) if len(valeurs) == 1 else None,
         )
+        for texte, aide, champ in (
+            ("Rôles obligatoires", "Il faut tous les avoir pour participer.", self.required),
+            ("Rôles interdits", "Ces membres ne peuvent pas participer.", self.excluded),
+            ("Rôles avec plus de chances", "5 rôles au plus.", self.bonus),
+            ("Chances multipliées par", "Vide : chaque rôle garde sa valeur. Par rôle : menu Options.", self.chances),
+            ("Rôle à mentionner au lancement", None, self.ping),
+        ):
+            self.add_item(discord.ui.Label(text=texte, description=aide, component=champ))
 
     async def on_submit(self, interaction: discord.Interaction):
-        try:
-            value = int(str(self.multiplier.value).strip())
-        except ValueError:
-            return await interaction.response.send_message("Le multiplicateur doit être un entier.", ephemeral=True)
-        if not 1 <= value <= 100:
-            return await interaction.response.send_message("Choisissez un multiplicateur entre x1 et x100.", ephemeral=True)
-
-        state = self.role_setup.owner.state
-        state.bonus_multipliers[self.role_id] = value
-        await interaction.response.edit_message(
-            embed=self.selector_view.summary_embed(),
-            view=self.selector_view,
-        )
-        await self.role_setup.owner.sync_main_message()
-
-
-class BonusMultiplierSelect(discord.ui.Select):
-    def __init__(self, owner: "BonusMultiplierView"):
-        self.owner = owner
-        options = []
-        state = owner.role_setup.owner.state
-        guild = owner.role_setup.owner.ctx.guild
-        for role_id in state.bonus_roles[:25]:
-            role = guild.get_role(role_id)
-            current = state.bonus_multipliers.get(role_id, state.bonus_multiplier)
-            options.append(
-                discord.SelectOption(
-                    label=(role.name if role else f"Rôle {role_id}")[:100],
-                    value=str(role_id),
-                    description=f"Multiplicateur actuel : x{current}",
-                )
-            )
-        super().__init__(
-            placeholder="Choisir le rôle bonus à régler",
-            min_values=1,
-            max_values=1,
-            options=options,
-        )
-
-    async def callback(self, interaction: discord.Interaction):
-        role_id = int(self.values[0])
-        await interaction.response.send_modal(
-            BonusModal(self.owner, self.owner.role_setup, role_id)
-        )
-
-
-class BonusMultiplierView(discord.ui.View):
-    def __init__(self, role_setup: "RoleSetupView"):
-        super().__init__(timeout=180)
-        self.role_setup = role_setup
-        self.add_item(BonusMultiplierSelect(self))
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.role_setup.owner.state.author_id:
-            await interaction.response.send_message("Ce menu ne vous appartient pas.", ephemeral=True)
-            return False
-        return True
-
-    def summary_embed(self) -> discord.Embed:
-        state = self.role_setup.owner.state
-        guild = self.role_setup.owner.ctx.guild
-        lines = []
-        for role_id in state.bonus_roles:
-            role = guild.get_role(role_id)
-            mention = role.mention if role else f"`{role_id}`"
-            value = state.bonus_multipliers.get(role_id, state.bonus_multiplier)
-            lines.append(f"{mention} — **x{value}**")
-        return discord.Embed(
-            title="Giveaway — multiplicateurs par rôle",
-            description=(
-                "\n".join(lines)
-                if lines
-                else "Aucun rôle bonus sélectionné."
-            ),
-            colour=discord.Colour.blurple(),
-        )
-
-
-class RequiredRoleSelect(discord.ui.RoleSelect):
-    def __init__(self, owner: "RoleSetupView"):
-        self.owner = owner
-        super().__init__(placeholder="Rôles obligatoires (facultatif)", min_values=0, max_values=10, row=0)
-
-    async def callback(self, interaction: discord.Interaction):
-        selected = [role.id for role in self.values]
-        overlap = set(selected) & set(self.owner.owner.state.excluded_roles)
-        if overlap:
-            return await interaction.response.send_message(
-                "Un rôle ne peut pas être obligatoire et interdit en même temps.",
-                ephemeral=True,
-            )
-        self.owner.owner.state.required_roles = selected
-        await self.owner.refresh(interaction)
-
-
-class ExcludedRoleSelect(discord.ui.RoleSelect):
-    def __init__(self, owner: "RoleSetupView"):
-        self.owner = owner
-        super().__init__(placeholder="Rôles interdits (facultatif)", min_values=0, max_values=10, row=1)
-
-    async def callback(self, interaction: discord.Interaction):
-        selected = [role.id for role in self.values]
-        overlap = set(selected) & set(self.owner.owner.state.required_roles)
-        if overlap:
-            return await interaction.response.send_message(
-                "Un rôle ne peut pas être obligatoire et interdit en même temps.",
-                ephemeral=True,
-            )
-        self.owner.owner.state.excluded_roles = selected
-        await self.owner.refresh(interaction)
-
-
-class BonusRoleSelect(discord.ui.RoleSelect):
-    def __init__(self, owner: "RoleSetupView"):
-        self.owner = owner
-        super().__init__(placeholder="Rôles avec chances bonus (facultatif)", min_values=0, max_values=10, row=2)
-
-    async def callback(self, interaction: discord.Interaction):
-        selected = [role.id for role in self.values]
-        state = self.owner.owner.state
-        state.bonus_roles = selected
+        state = self.owner.state
+        state.required_roles = [role.id for role in self.required.values]
+        state.excluded_roles = [role.id for role in self.excluded.values]
+        state.bonus_roles = [role.id for role in self.bonus.values]
+        state.ping_role_id = self.ping.values[0].id if self.ping.values else None
+        # Une valeur illisible ne perd pas les rôles choisis : ils sont gardés, on le dit après.
+        saisie = str(self.chances.value or "").strip().lower().lstrip("x")
+        valeur = _chances(saisie)
         state.bonus_multipliers = {
-            role_id: state.bonus_multipliers.get(role_id, state.bonus_multiplier)
-            for role_id in selected
+            x: valeur or self.owner.multiplicateur(x) for x in state.bonus_roles
         }
         await self.owner.refresh(interaction)
+        if saisie and valeur is None:
+            await interaction.followup.send(CHANCES_INVALIDES, ephemeral=True)
 
 
-class PingRoleSelect(discord.ui.RoleSelect):
-    def __init__(self, owner: "RoleSetupView"):
-        self.owner = owner
-        super().__init__(placeholder="Rôle à ping au lancement (facultatif)", min_values=0, max_values=1, row=3)
+class ChancesModal(discord.ui.Modal, title="Giveaway — chances par rôle"):
+    """Une ligne par rôle, toutes sur le même écran."""
 
-    async def callback(self, interaction: discord.Interaction):
-        self.owner.owner.state.ping_role_id = self.values[0].id if self.values else None
-        await self.owner.refresh(interaction)
-
-
-class RoleSetupView(discord.ui.View):
     def __init__(self, owner: "GiveawayBuilderView"):
-        super().__init__(timeout=180)
+        super().__init__()
         self.owner = owner
-        self.add_item(RequiredRoleSelect(self))
-        self.add_item(ExcludedRoleSelect(self))
-        self.add_item(BonusRoleSelect(self))
-        self.add_item(PingRoleSelect(self))
+        self.champs: dict[int, discord.ui.TextInput] = {}
+        for role_id in owner.state.bonus_roles[:5]:
+            role = owner.ctx.guild.get_role(role_id)
+            champ = discord.ui.TextInput(max_length=3, default=str(owner.multiplicateur(role_id)))
+            self.champs[role_id] = champ
+            self.add_item(discord.ui.Label(text=(role.name if role else f"Rôle {role_id}")[:45], component=champ))
 
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.owner.state.author_id:
-            await interaction.response.send_message("Ce menu ne vous appartient pas.", ephemeral=True)
-            return False
-        return True
-
-    def summary_embed(self) -> discord.Embed:
-        state = self.owner.state
-        guild = self.owner.ctx.guild
-
-        def mentions(ids):
-            return ", ".join(
-                (guild.get_role(role_id).mention if guild.get_role(role_id) else f"`{role_id}`")
-                for role_id in ids
-            ) or "Aucun"
-
-        bonus_lines = []
-        for role_id in state.bonus_roles:
-            role = guild.get_role(role_id)
-            mention = role.mention if role else f"`{role_id}`"
-            value = state.bonus_multipliers.get(role_id, state.bonus_multiplier)
-            bonus_lines.append(f"{mention} — **x{value}**")
-
-        ping = guild.get_role(state.ping_role_id) if state.ping_role_id else None
-        embed = discord.Embed(
-            title="Giveaway — rôles et bonus",
-            description="Sélectionnez les rôles directement ci-dessous. Les changements mettent à jour ce panneau sans créer de message supplémentaire.",
-            colour=discord.Colour.blurple(),
-        )
-        embed.add_field(name="Obligatoires", value=mentions(state.required_roles), inline=False)
-        embed.add_field(name="Interdits", value=mentions(state.excluded_roles), inline=False)
-        embed.add_field(name="Bonus", value="\n".join(bonus_lines) if bonus_lines else "Aucun", inline=False)
-        embed.add_field(name="Ping au lancement", value=ping.mention if ping else "Aucun", inline=False)
-        return embed
-
-    async def refresh(self, interaction: discord.Interaction):
-        await interaction.response.edit_message(embed=self.summary_embed(), view=self)
-        await self.owner.sync_main_message()
-
-    @discord.ui.button(label="Multiplicateurs par rôle", style=discord.ButtonStyle.secondary, row=4)
-    async def multiplier(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        if not self.owner.state.bonus_roles:
-            return await interaction.response.send_message(
-                "Sélectionnez d’abord au moins un rôle bonus.",
-                ephemeral=True,
-            )
-        view = BonusMultiplierView(self)
-        await panels.envoyer(
-            interaction.response,
-            panels.avec_composants(panels.depuis_embed(view.summary_embed()), view),
-            ephemere=True,
-        )
+    async def on_submit(self, interaction: discord.Interaction):
+        valeurs = {x: _chances(str(champ.value).strip().lower().lstrip("x")) for x, champ in self.champs.items()}
+        self.owner.state.bonus_multipliers.update({x: v for x, v in valeurs.items() if v})
+        await self.owner.refresh(interaction)
+        if None in valeurs.values():
+            await interaction.followup.send(CHANCES_INVALIDES, ephemeral=True)
 
 
 class DestinationSelect(discord.ui.ChannelSelect):
@@ -517,6 +370,13 @@ class DestinationSelect(discord.ui.ChannelSelect):
 
 
 class GiveawayBuilderView(discord.ui.View):
+    OPTIONS = (
+        discord.SelectOption(label="Rôles, mention et chances", value="roles", emoji="🎭"),
+        discord.SelectOption(label="Conditions de participation", value="conditions", emoji="📋"),
+        discord.SelectOption(label="Image ou GIF", value="media", emoji="🖼️"),
+    )
+    CHANCES_PAR_ROLE = discord.SelectOption(label="Chances différentes par rôle", value="chances", emoji="🍀")
+
     def __init__(self, cog: "GiveawayV2", ctx: commands.Context):
         super().__init__(timeout=600)
         self.cog = cog
@@ -526,26 +386,35 @@ class GiveawayBuilderView(discord.ui.View):
         self.message: discord.Message | None = None
         self._publishing = False
         self._published_url: str | None = None
+        self.saisie: tuple[str, ...] | None = None
+        self.modele: BuilderState | None = None
         # 23/12/2026, Jayden : « un grand panneau moche et nul ». Le salon se choisit dans
         # le panneau, tout le facultatif tient dans un menu.
         self.salon = DestinationSelect(self)
-        facultatif = {"roles": self.roles, "conditions": self.conditions, "media": self.media}
-        menu = discord.ui.Select(
+        facultatif = {
+            "roles": RolesModal, "chances": ChancesModal,
+            "conditions": ConditionsModal, "media": MediaModal,
+        }
+        self.options = menu = discord.ui.Select(
             placeholder="⚙️ Options (facultatif)",
-            options=[
-                discord.SelectOption(label="Rôles, ping et bonus", value="roles", emoji="🎭"),
-                discord.SelectOption(label="Conditions de participation", value="conditions", emoji="📋"),
-                discord.SelectOption(label="Image ou GIF", value="media", emoji="🖼️"),
-            ],
+            options=list(self.OPTIONS),
         )
 
         async def choisir(interaction: discord.Interaction):
-            await facultatif[menu.values[0]].callback(interaction)
+            await interaction.response.send_modal(facultatif[menu.values[0]](self))
 
         menu.callback = choisir
+        self.disposer()
+
+    def disposer(self) -> None:
+        """« Comme le dernier » n'apparaît que tant que rien n'est commencé."""
         self.clear_items()
-        for item in (self.salon, menu, self.base, self.preview, self.publish, self.cancel):
+        reprise = (self.reprendre,) if self.modele and not self.state.prize else ()
+        for item in (self.salon, self.options, self.base, *reprise, self.preview, self.publish, self.cancel):
             self.add_item(item)
+
+    def multiplicateur(self, role_id: int) -> int:
+        return self.state.bonus_multipliers.get(role_id, self.state.bonus_multiplier)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.state.author_id:
@@ -593,7 +462,7 @@ class GiveawayBuilderView(discord.ui.View):
             options.append("🚫 Interdit à " + ", ".join(f"<@&{x}>" for x in state.excluded_roles))
         if state.bonus_roles:
             options.append("🍀 Chances : " + ", ".join(
-                f"<@&{x}> x{state.bonus_multipliers.get(x, state.bonus_multiplier)}" for x in state.bonus_roles
+                f"<@&{x}> x{self.multiplicateur(x)}" for x in state.bonus_roles
             ))
         if state.ping_role_id:
             options.append(f"🔔 <@&{state.ping_role_id}>")
@@ -604,11 +473,17 @@ class GiveawayBuilderView(discord.ui.View):
     def manquants(self) -> list[str]:
         missing = self.cog.missing_base(self.state)
         if self.state.channel_id and self.ctx.guild.get_channel(self.state.channel_id) is None:
-            missing.append("le salon choisi n'existe plus")
+            missing.append("un salon valide (celui choisi n'existe plus)")
+        if set(self.state.required_roles) & set(self.state.excluded_roles):
+            missing.append("un choix clair des rôles (le même est obligatoire et interdit)")
         return missing
 
     def setup_panel(self) -> panels.Panneau:
         missing = self.manquants()
+        self.disposer()
+        self.options.options = [
+            *self.OPTIONS, *([self.CHANCES_PAR_ROLE] if len(self.state.bonus_roles) > 1 else []),
+        ]
         self.publish.disabled = self.preview.disabled = bool(missing) or bool(self._published_url)
         self.base.style = discord.ButtonStyle.secondary if self.state.prize else discord.ButtonStyle.primary
         self.salon.default_values = [
@@ -642,22 +517,10 @@ class GiveawayBuilderView(discord.ui.View):
     async def base(self, interaction: discord.Interaction, _button: discord.ui.Button):
         await interaction.response.send_modal(BaseModal(self))
 
-    @discord.ui.button(label="Rôles, ping et bonus")
-    async def roles(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        view = RoleSetupView(self)
-        await interaction.response.send_message(
-            embed=view.summary_embed(),
-            view=view,
-            ephemeral=True,
-        )
-
-    @discord.ui.button(label="Conditions")
-    async def conditions(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        await interaction.response.send_modal(ConditionsModal(self))
-
-    @discord.ui.button(label="Image")
-    async def media(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        await interaction.response.send_modal(MediaModal(self))
+    @discord.ui.button(label="Comme le dernier", emoji="🔁", style=discord.ButtonStyle.secondary)
+    async def reprendre(self, interaction: discord.Interaction, _button: discord.ui.Button):
+        self.state = self.modele
+        await self.refresh(interaction)
 
     @discord.ui.button(label="Aperçu", style=discord.ButtonStyle.secondary)
     async def preview(self, interaction: discord.Interaction, _button: discord.ui.Button):
@@ -776,7 +639,7 @@ class GiveawayResultView(discord.ui.LayoutView):
             result_text = f"Aucun participant éligible pour **{row['prize']}**."
 
         container = discord.ui.Container()
-        container.add_item(discord.ui.TextDisplay("## Félicitations ! 🎉"))
+        container.add_item(discord.ui.TextDisplay("## Félicitations ! 🎉" if winners else "## Tirage terminé"))
         container.add_item(discord.ui.TextDisplay(result_text))
         container.add_item(
             discord.ui.TextDisplay(f"**Organisé par** · <@{int(row['created_by'])}>")
@@ -898,8 +761,23 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
         # Le « Salon des giveaways » de /setup est proposé d'office ; il reste modifiable.
         conf = await self.bot.db.get_guild_config(ctx.guild.id)
         salon = int((conf["giveaway_channel"] if conf else 0) or 0)
+        if ctx.guild.get_channel(salon) is None:
+            salon = getattr(getattr(ctx, "channel", None), "id", 0)  # à défaut, là où la commande est tapée
         if ctx.guild.get_channel(salon) is not None:
             view.state.channel_id = salon
+        await self.ensure_schema()
+        dernier = await self.bot.db.fetchone(
+            "SELECT * FROM giveaways_v2 WHERE guild_id=? ORDER BY id DESC LIMIT 1", (ctx.guild.id,))
+        if dernier:
+            view.modele = self._state_from_row(dernier)
+            view.modele.author_id = ctx.author.id
+            view.modele.duration_text = helpers.format_duration(view.modele.duration_seconds)
+            view.modele.image_url = None  # le lien d'une image Discord expire
+            # Un rôle supprimé depuis serait exigé de tous : plus personne ne pourrait participer.
+            for champ in ("required_roles", "excluded_roles", "bonus_roles"):
+                setattr(view.modele, champ, [x for x in getattr(view.modele, champ) if ctx.guild.get_role(x)])
+            if view.modele.ping_role_id and ctx.guild.get_role(int(view.modele.ping_role_id)) is None:
+                view.modele.ping_role_id = None
         panneau = view.setup_panel()
         msg = await panels.envoyer(ctx, panneau)
         view.message = msg
@@ -948,9 +826,10 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
         ]
 
         info_lines = [
-            panels.Ligne("Fin", f"<t:{end_at}:R> · <t:{end_at}:F>"),
+            panels.Ligne("Fin", f"<t:{end_at}:R> · <t:{end_at}:f>"),
             panels.Ligne("Gagnants", str(state.winners)),
-            panels.Ligne("Participants", str(count)),
+            # Le bouton « Participer • 12 » porte déjà le nombre.
+            *([] if interactive and status == "actif" else [panels.Ligne("Participants", str(count))]),
             panels.Ligne("Organisé par", getattr(author, "mention", str(author))),
         ]
         if status == "termine":
@@ -960,26 +839,21 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
             info_lines.append(panels.Ligne("Statut", "Annulé"))
 
         sections = [
-            panels.Section("Informations", info_lines),
-            panels.Section(
-                "Conditions",
-                texte="\n".join(conditions) if conditions else "Aucune condition supplémentaire.",
-            ),
+            panels.Section("", info_lines),
         ]
+        if conditions:
+            sections.append(panels.Section("Conditions", texte="\n".join(conditions)))
         if bonus_lines:
             sections.append(panels.Section("Chances bonus", texte="\n".join(bonus_lines)))
 
         description = str(state.description or "").strip()
-        if status == "actif":
-            helper = "Cliquez sur **Participer** pour entrer ou vous retirer du tirage."
-            description = f"{description}\n{helper}".strip()
-        elif status == "termine":
+        if status == "termine":
             description = f"{description}\nLe tirage est terminé.".strip()
-        else:
+        elif status == "annule":
             description = f"{description}\nCe giveaway a été annulé.".strip()
 
         panel = panels.Panneau(
-            titre=f"Giveaway — {state.prize}",
+            titre=f"🎁 {state.prize}",
             sous_titre=description or None,
             kind="info" if status == "actif" else ("success" if status == "termine" else "warning"),
             sections=sections,
@@ -988,7 +862,8 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
                 if state.image_bytes and state.image_filename
                 else state.image_url
             ),
-            pied="Giveaway",
+            # 23/12/2026 : la bande presque transparente laissait un vide en haut de la carte.
+            banniere=False,
         )
         if interactive and status == "actif":
             panel = panels.avec_composants(panel, AdvancedGiveawayView(count))
@@ -1200,6 +1075,9 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
                 text += " La condition personnalisée affichée par l’organisateur reste à respecter."
         count_row = await self.bot.db.fetchone("SELECT COUNT(*) AS n FROM giveaway_entries_v2 WHERE giveaway_id=?", (row["id"],))
         count = int(count_row["n"] if count_row else 0)
+        # Répondre d'abord : quand beaucoup de membres cliquent, Discord ralentit les
+        # modifications du panneau et la réponse arrivait après les 3 s permises.
+        await interaction.response.send_message(text, ephemeral=True)
         try:
             if interaction.message.embeds:
                 # Giveaway créé avant la migration Components V2 : on conserve
@@ -1218,7 +1096,6 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
                 )
         except discord.HTTPException:
             pass
-        await interaction.response.send_message(text, ephemeral=True)
 
     async def _eligible_pool(self, row, guild: discord.Guild) -> list[tuple[int, int]]:
         entries = await self.bot.db.fetchall("SELECT user_id FROM giveaway_entries_v2 WHERE giveaway_id=?", (row["id"],))
@@ -1418,8 +1295,8 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
             try:
                 await self.finish(row)
             except Exception:
-                # Le prochain passage retentera : on ne marque pas terminé avant le tirage.
-                continue
+                # Avant le tirage, le prochain passage retentera ; après, seule l'annonce manque.
+                logger.exception("Clôture du giveaway %s impossible guild=%s", row["id"], row["guild_id"])
 
     @check_ends.before_loop
     async def before_check_ends(self):

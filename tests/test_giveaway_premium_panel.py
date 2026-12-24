@@ -55,9 +55,11 @@ def test_giveaway_bonus_multiplier_is_per_role():
 
 
 def test_role_setup_updates_existing_panel_instead_of_spamming_success_cards():
-    source = inspect.getsource(giveaway_v2.RoleSetupView.refresh)
-    assert "edit_message" in source
-    assert "sync_main_message" in source
+    # 24/12/2026 : le second panneau des rôles (RoleSetupView) est devenu un formulaire.
+    # Même exigence : la validation met à jour le panneau existant, sans nouveau message.
+    source = inspect.getsource(giveaway_v2.RolesModal.on_submit)
+    assert "self.owner.refresh(interaction)" in source
+    assert "response.send_message" not in source
 
 
 def test_success_text_with_interdit_is_not_classified_as_error():

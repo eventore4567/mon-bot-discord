@@ -87,7 +87,10 @@ def test_un_salon_supprime_bloque_la_publication():
 async def test_le_salon_regle_dans_setup_est_propose():
     builder = _builder()
     cog = builder.cog
-    cog.bot.db = SimpleNamespace(get_guild_config=AsyncMock(return_value={"giveaway_channel": 456}))
+    # 24/12/2026 : ouvrir le panneau lit aussi le dernier giveaway (« Comme le dernier »).
+    cog._schema_ready = True
+    cog.bot.db = SimpleNamespace(get_guild_config=AsyncMock(return_value={"giveaway_channel": 456}),
+                                 fetchone=AsyncMock(return_value=None))
     with patch.object(panels, "envoyer", AsyncMock()) as envoi:
         await cog.open_builder(builder.ctx)
     assert "<#456>" in panels.texte_complet(envoi.await_args.args[1])
@@ -186,3 +189,76 @@ async def test_publication_error_removes_orphan_and_never_pings_role():
             await cog.publish(guild, state, SimpleNamespace(id=123, mention="<@123>"))
     message.delete.assert_awaited_once()
     channel.send.assert_not_awaited()
+
+
+def test_les_durees_longues_ne_sont_plus_lues_en_secondes():
+    """24/12/2026 : « 2 semaines » valait 2 secondes, le giveaway finissait aussitôt."""
+    from utils import helpers
+    for texte, attendu in (("2 semaines", 1209600), ("1 semaine", 604800), ("2sem", 1209600), ("1 mois", 2592000),
+                           ("30 secondes", 30), ("30m", 1800), ("5 minutes", 300), ("1h30m", 5400), ("3 jours", 259200)):
+        assert helpers.parse_duration(texte) == attendu, texte
+
+
+@pytest.mark.asyncio
+async def test_participer_repond_avant_de_modifier_le_panneau():
+    """Sinon, sous l'affluence, Discord affiche « Échec de l'interaction »."""
+    ordre = []
+    cog = giveaway_v2.GiveawayV2.__new__(giveaway_v2.GiveawayV2)
+    cog._schema_ready = True
+    row = {"id": 1, "end_at": 9999999999, "custom_condition": None}
+    cog.bot = SimpleNamespace(db=SimpleNamespace(fetchone=AsyncMock(side_effect=[row, None, {"n": 1}]), execute=AsyncMock()))
+    cog._eligibility = AsyncMock(return_value=(True, None, 1))
+    cog.public_panel_from_row = AsyncMock()
+    membre = discord.Object(id=5)
+    inter = SimpleNamespace(
+        message=SimpleNamespace(id=9, embeds=[]), guild=None, user=membre,
+        response=SimpleNamespace(send_message=AsyncMock(side_effect=lambda *a, **k: ordre.append("réponse"))))
+    with patch.object(discord, "Member", discord.Object), \
+            patch.object(panels, "editer", AsyncMock(side_effect=lambda *a, **k: ordre.append("panneau"))):
+        await cog.toggle_entry(inter)
+    assert ordre == ["réponse", "panneau"]
+
+
+@pytest.mark.asyncio
+async def test_comme_le_dernier_reprend_tout_sauf_les_roles_supprimes():
+    builder = _builder()
+    cog, ctx = builder.cog, builder.ctx
+    ctx.guild.get_role = lambda n: SimpleNamespace(id=n) if n != 66 else None
+    dernier = dict(created_by=1, guild_id=42, prize="Nitro", created_at=0, end_at=1209600, winners_count=2, channel_id=456,
+                   required_roles_json="[66, 67]", excluded_roles_json="[]", bonus_roles_json='{"88": 3}', ping_role_id=66,
+                   min_invites=0, min_account_age_days=0, min_server_age_days=0, min_level=0, custom_condition=None,
+                   image_url="https://x/y.png", description=None)
+    cog._schema_ready = True
+    cog.bot.db = SimpleNamespace(get_guild_config=AsyncMock(return_value=None), fetchone=AsyncMock(return_value=dernier))
+    with patch.object(panels, "envoyer", AsyncMock()), \
+            patch.object(giveaway_v2.GiveawayBuilderView, "refresh", AsyncMock()):
+        vue = await _ouvrir(cog, ctx)
+        assert vue.reprendre in vue.children
+        await vue.reprendre.callback(SimpleNamespace())
+    etat = vue.state
+    assert (etat.prize, etat.winners, etat.author_id, etat.duration_text) == ("Nitro", 2, 123, "14 jours")
+    assert etat.required_roles == [67] and etat.ping_role_id is None and etat.image_url is None
+    assert etat.bonus_multipliers == {88: 3}
+    vue.setup_panel()
+    assert vue.reprendre not in vue.children and not vue.publish.disabled
+
+
+async def _ouvrir(cog, ctx):
+    vues = []
+    origine = giveaway_v2.GiveawayBuilderView.__init__
+
+    def init(self, *a):
+        origine(self, *a)
+        vues.append(self)
+
+    with patch.object(giveaway_v2.GiveawayBuilderView, "__init__", init):
+        await cog.open_builder(ctx)
+    return vues[0]
+
+
+@pytest.mark.asyncio
+async def test_pas_de_felicitations_sans_gagnant():
+    row = {"id": 1, "guild_id": 42, "channel_id": 456, "message_id": 9, "prize": "VIP", "created_by": 1}
+    texte = lambda gagnants: panels.texte_complet(giveaway_v2.GiveawayResultView(None, row, gagnants))  # noqa: E731
+    assert "Félicitations" not in texte([]) and "Tirage terminé" in texte([])
+    assert "Félicitations" in texte([5])
