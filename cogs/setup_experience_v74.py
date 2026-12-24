@@ -1485,7 +1485,8 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             return canal.mention if canal else ""
 
         try:
-            conf = await self.bot.db.get_guild_config(self.guild.id)
+            conf = (await self.bot.db.get_guild_config(self.guild.id)
+                    if page in {"levels", "prefixes"} else None)
 
             def valeur(cle):
                 try:
