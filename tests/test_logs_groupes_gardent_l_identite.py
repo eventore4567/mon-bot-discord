@@ -33,3 +33,20 @@ def test_un_evenement_rejoue_garde_nom_et_auteur(monkeypatch):
     ]
     asyncio.run(v17._flush_group(bot, original, cle))
     assert recus == [{"identity_name": "logs-salons", "identity_id": 42}]
+
+
+def test_salons_supprimes_ensemble_noms_a_la_suite_par_responsable():
+    """24/12/2026 : une ligne par salon, sans responsable, était illisible."""
+    def salon(nom, responsable=None, champ="Salon"):
+        embed = discord.Embed(title="x")
+        embed.add_field(name=champ, value=f"`{nom}`")
+        if responsable:
+            embed.add_field(name="Responsable", value=responsable)
+        return embed
+
+    assert v17._lignes_salons([salon("a", "<@1>"), salon("Staff", "<@1>", "Catégorie")]) == [
+        "**Par :** <@1>\n`a` · catégorie `Staff`"]
+    # Sans responsable connu, un salon n'est pas attribué au précédent.
+    assert v17._lignes_salons([salon("a", "<@1>"), salon("b")]) == [
+        "**Par :** <@1>\n`a`", "**Par :** inconnu\n`b`"]
+    assert v17._event_key(discord.Embed(title="Catégorie supprimée")) == "channel_delete"

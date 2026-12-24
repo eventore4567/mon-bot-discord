@@ -37,6 +37,8 @@ EVENT_TITLES = {
     "Activité vocale": "voice_activity",
     "Salon créé": "channel_create",
     "Salon supprimé": "channel_delete",
+    "Catégorie créée": "channel_create",
+    "Catégorie supprimée": "channel_delete",
     "Salon modifié": "channel_update",
     "Rôle créé": "role_create",
     "Rôle supprimé": "role_delete",
@@ -69,10 +71,10 @@ AUDIT_ACTIONS = {
     "member_unban": discord.AuditLogAction.unban,
 }
 GROUP_TITLES = {
-    "channel_create": "Création de salons",
-    "channel_delete": "Suppression de salons",
-    "member_ban": "Bannissements",
-    "member_unban": "Débannissements",
+    "channel_create": "salons créés",
+    "channel_delete": "salons supprimés",
+    "member_ban": "membres bannis",
+    "member_unban": "membres débannis",
 }
 
 
@@ -152,16 +154,45 @@ def _line_from_embed(embed: discord.Embed, target_id: int | None, actor) -> str:
     return f"• {desc}{actor_text}"
 
 
+def _lignes_salons(embeds_salons) -> list[str]:
+    """Les noms à la suite, par responsable (24/12/2026 : « trop de trucs, c'est moche »).
+
+    Avant : « Salon · x — Emplacement · textuel x » répété pour chaque salon, sans responsable.
+    """
+    par_responsable: dict[str, list[str]] = {}
+    for embed in embeds_salons:
+        champs = {str(f.name): str(f.value) for f in embed.fields}
+        nom = champs.get("Salon") or f"catégorie {champs.get('Catégorie') or '?'}"
+        # Salon créé : sa mention est cliquable. Salon supprimé : seul le nom reste lisible.
+        mention = re.match(r"(?:\S+ )?(<#\d+>)", champs.get("Emplacement", ""))
+        par_responsable.setdefault(champs.get("Responsable", ""), []).append(mention.group(1) if mention else nom)
+    if len(par_responsable) > 1 and "" in par_responsable:
+        par_responsable["inconnu"] = par_responsable.pop("")
+    lignes = []
+    for responsable, noms in par_responsable.items():
+        # La carte coupe un texte à 1 500 caractères : des paquets courts, aucun nom perdu.
+        for debut in range(0, len(noms), 10):
+            lignes.append((f"**Par :** {responsable}\n" if responsable and not debut else "") + " · ".join(noms[debut:debut + 10]))
+    return lignes
+
+
 async def _flush_group(bot, original, key: tuple[int, str, str]) -> None:
     await asyncio.sleep(LOG_BATCH_DELAY)
     runtime = state(bot)
     buffers = runtime.setdefault("v17_log_buffers", {})
+    if key[1] == "channel_delete":
+        # Supprimés à la main, l'un après l'autre : on attend une pause, 30 s au plus.
+        vus, fin = 0, time.monotonic() + 30
+        while len(buffers.get(key, ())) > vus and time.monotonic() < fin:
+            vus = len(buffers[key])
+            await asyncio.sleep(LOG_BATCH_DELAY * 2)
     items = buffers.pop(key, [])
     if not items:
         return
     guild = items[0][0]
     log_type = key[2]
-    if len(items) < LOG_BATCH_THRESHOLD:
+    salons = key[1] in {"channel_create", "channel_delete"}
+    if len(items) < (2 if salons else LOG_BATCH_THRESHOLD):
         # 05/11/2026 : l'identité (nom du salon, auteur) passée à send_log était
         # perdue ici — le log sortait « Le salon Un salon a été supprimé », sans
         # nom ni auteur. Elle est rejouée avec chaque événement.
@@ -170,19 +201,22 @@ async def _flush_group(bot, original, key: tuple[int, str, str]) -> None:
         return
 
     event_key = key[1]
-    ids = {_target_id(embed) for _guild, embed, _file, _identity in items}
-    ids.discard(None)
-    actors = await _audit_actor_map(guild, event_key, {int(value) for value in ids})
-    lines = []
-    for _guild, embed, _file, _identity in items:
-        target_id = _target_id(embed)
-        lines.append(_line_from_embed(embed, target_id, actors.get(target_id) if target_id else None))
+    if salons:
+        lines = _lignes_salons([embed for _guild, embed, _file, _identity in items])
+    else:
+        ids = {_target_id(embed) for _guild, embed, _file, _identity in items}
+        ids.discard(None)
+        actors = await _audit_actor_map(guild, event_key, {int(value) for value in ids})
+        lines = []
+        for _guild, embed, _file, _identity in items:
+            target_id = _target_id(embed)
+            lines.append(_line_from_embed(embed, target_id, actors.get(target_id) if target_id else None))
 
     chunks: list[str] = []
     current = ""
     for line in lines:
         candidate = f"{current}\n{line}".strip()
-        if len(candidate) > 3500 and current:
+        if len(candidate) > 1400 and current:
             chunks.append(current)
             current = line
         else:
@@ -193,7 +227,7 @@ async def _flush_group(bot, original, key: tuple[int, str, str]) -> None:
     for index, chunk in enumerate(chunks, start=1):
         suffix = f" • {index}/{len(chunks)}" if len(chunks) > 1 else ""
         grouped = discord.Embed(
-            title=f"{GROUP_TITLES.get(event_key, 'Événements')} ({len(items)}){suffix}",
+            title=f"{len(items)} {GROUP_TITLES.get(event_key, 'événements')}{suffix}",
             description=chunk,
             colour=items[0][1].colour,
             timestamp=discord.utils.utcnow(),
