@@ -355,7 +355,15 @@ async def handle_v62_post(request: web.Request) -> web.Response:
                 (panel_id, guild.id, name, description, emoji, button_label, button_style, staff_role_id, category_id, name_format, open_message, maximum, autoclose, log_channel_id, mention_staff, use_form, position),
             )
             type_id = int(cur.lastrowid)
-        return web.json_response({"ok": True, "message": "Type de ticket enregistré.", "type_id": str(type_id)})
+        message = "Type de ticket enregistré."
+        if payload.get("apply_all"):
+            # Seulement ce qui se partage : nom, emoji, description et couleur restent propres à chaque type.
+            await db.execute(
+                "UPDATE ticket_types SET staff_role_id=?,category_id=?,log_channel_id=?,open_message=?,mention_staff=? WHERE panel_id=? AND guild_id=?",
+                (staff_role_id, category_id, log_channel_id, open_message, mention_staff, panel_id, guild.id),
+            )
+            message = "Réglages appliqués à tous les types du panneau."
+        return web.json_response({"ok": True, "message": message, "type_id": str(type_id)})
 
     if action == "ticket_type_delete":
         type_id = _int_or_none(payload.get("type_id"))
