@@ -312,6 +312,13 @@ def _display_entity_from_guild(
     return None, None
 
 
+def _carte_groupee(event_type: str, titre: str | None) -> bool:
+    """« 6 salons supprimés » : son titre dit le nombre, et elle n'a pas UNE identité."""
+    return event_type in {"channel_create", "channel_delete", "member_ban", "member_unban"} and bool(
+        re.match(r"\d+ \w", titre or "")
+    )
+
+
 def derive_identity(
     embed: discord.Embed,
     *,
@@ -323,6 +330,9 @@ def derive_identity(
 ) -> tuple[str | None, int | None, str | None]:
     category, _emoji, _kind = resolve(log_type, embed.title or "", embed.description or "")
     event_type = canonical_event_type(log_type, embed.title or "", embed.description or "")
+
+    if _carte_groupee(event_type, embed.title):
+        return None, None, None
 
     # Soundboard targets a sound, not a Discord member/role/channel.
     if event_type.startswith("soundboard_"):
@@ -1475,6 +1485,8 @@ def _trace_code(event_type: str) -> str:
 def _trace_title(event_type: str, fallback: str = "") -> str:
     event = canonical_event_type(event_type, fallback, "")
     if event in _TRACE_TITLES:
+        if _carte_groupee(event, fallback):
+            return fallback[:120]
         return _TRACE_TITLES[event]
     clean = safe_text(fallback or "").strip()
     if clean and clean.casefold() not in {"journal sentrix", "sentrix"}:

@@ -35,6 +35,7 @@ privé de ses rôles dangereux et expulsé, et le propriétaire du serveur est a
 """
 
 import asyncio
+import collections
 import inspect
 import logging
 import re
@@ -853,14 +854,21 @@ def carte_securite_mp(titre: str, champs: dict, *, serveur: str = "", echec: boo
     return vue
 
 
-def carte_alerte_admin(guild, admin):
+def _sans_accent_grave(nom: str) -> str:
+    """Un nom contenant « ` » casserait l'affichage de la carte."""
+    return str(nom).replace("`", "'")
+
+
+def carte_alerte_admin(guild, admin, elements=()):
     """MP au propriétaire : un admin a enchaîné des actions destructrices.
 
     05/11/2026 : « la carte est moche » — même panneau que le reste de SentriX
     (bandeau fin en tête, sections), au lieu d'un bloc de texte brut.
+    24/12/2026 : « trop de trucs » — trois paragraphes devenus un, avec les noms touchés.
     """
+    quoi = ", ".join(elements) or "plusieurs éléments du serveur"
     return panels.Panneau(
-        titre="Un administrateur a fait des actions dangereuses",
+        titre="Suppressions en rafale par un admin",
         sous_titre=f"Sur {getattr(guild, 'name', 'votre serveur')}",
         kind="warning",
         # En MP, la bannière arrive en pièce jointe SOUS la carte : pas de bannière.
@@ -869,17 +877,10 @@ def carte_alerte_admin(guild, admin):
             panels.Section(
                 "Ce qui s'est passé",
                 texte=(
-                    f"{admin.mention} (`{admin.id}`) a supprimé ou modifié plusieurs "
-                    "éléments du serveur en très peu de temps."
+                    f"{admin.mention} a supprimé ou modifié en quelques secondes : {quoi}.\n"
+                    "-# Les admins ne sont pas sanctionnés. Pour changer : "
+                    "`/setup` → **Sécurité** → **Sanctionner aussi les admins**"
                 ),
-            ),
-            panels.Section(
-                "Pourquoi il n'est pas sanctionné",
-                texte="Par défaut, SentriX ne sanctionne pas les administrateurs.",
-            ),
-            panels.Section(
-                "Pour qu'il le soit",
-                texte="`/setup` → **Sécurité** → **Sanctionner aussi les admins**",
             ),
         ),
     )
@@ -7102,7 +7103,7 @@ class AutoMod(commands.Cog, name="Automod"):
                     reessai.cancel()
                 self.__dict__.get("_identite_avant_rafale", {}).pop(after.id, None)
                 self.__dict__.get("_identite_redemandee", set()).discard(after.id)
-            await self._noter_action_destructrice_admin(after, actor)
+            await self._noter_action_destructrice_admin(after, actor, "l'identité du serveur")
             return
         # Identité d'AVANT la première modification de cet auteur, remise dès
         # qu'il est sanctionné (punish_nuker), quelle que soit l'action qui a
@@ -7327,7 +7328,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 return False
         return True
 
-    async def _noter_action_destructrice_admin(self, guild: discord.Guild, actor) -> None:
+    async def _noter_action_destructrice_admin(self, guild: discord.Guild, actor, element: str = "") -> None:
         """Un admin exempté fait une action destructrice : compter, et prévenir le
         propriétaire dès que ces actions forment une rafale."""
         if actor is None or actor.id == guild.owner_id:
@@ -7337,11 +7338,20 @@ class AutoMod(commands.Cog, name="Automod"):
         suivi = self.__dict__.setdefault(
             "_rafales_admins", FenetreGlissante(fenetre=NUKE_ACTION_WINDOW, purge_toutes=100)
         )
+        # Les derniers éléments touchés : ce sont ceux de la rafale qui déclenche l'alerte.
+        elements = self.__dict__.setdefault("_elements_admins", {}).setdefault(
+            (guild.id, actor.id), collections.deque(maxlen=NUKE_ACTION_THRESHOLD)
+        )
+        if element:
+            elements.append(element)
         if suivi.ajouter((guild.id, actor.id)) >= NUKE_ACTION_THRESHOLD:
             suivi.reinitialiser((guild.id, actor.id))
-            await self._prevenir_proprietaire_admin_non_sanctionne(guild, _as_member(actor, guild))
+            self._elements_admins.pop((guild.id, actor.id), None)
+            await self._prevenir_proprietaire_admin_non_sanctionne(guild, _as_member(actor, guild), tuple(elements))
 
-    async def _prevenir_proprietaire_admin_non_sanctionne(self, guild: discord.Guild, admin: discord.Member) -> None:
+    async def _prevenir_proprietaire_admin_non_sanctionne(
+        self, guild: discord.Guild, admin: discord.Member, elements: tuple[str, ...] = ()
+    ) -> None:
         deja = self.__dict__.setdefault("_alertes_admins_envoyees", {})
         maintenant = time.monotonic()
         if maintenant - deja.get(guild.id, -1e9) < ALERTE_ADMIN_INTERVALLE:
@@ -7353,7 +7363,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 owner = await guild.fetch_member(guild.owner_id)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 return
-        vue = carte_alerte_admin(guild, admin)
+        vue = carte_alerte_admin(guild, admin, elements)
         try:
             await panels.envoyer(owner, vue)
         except (discord.Forbidden, discord.HTTPException):
@@ -7637,14 +7647,12 @@ class AutoMod(commands.Cog, name="Automod"):
                     else "Auteur encore sur le serveur"
                 ),
                 "Compte": f"<@{actor_id}> · `{actor_id}`",
-                "Règle": regle,
                 "Motif": reason,
                 "Action": f"Auteur {action_taken}",
                 **({} if retire else {
                     "À faire": "Placez le rôle de SentriX tout en haut de la liste des rôles, "
                                "puis bannissez ce compte : SentriX restaurera alors le serveur.",
                 }),
-                "Date": f"<t:{maintenant}:F> · <t:{maintenant}:R>",
             },
             serveur=getattr(guild, "name", ""),
             echec=echec,
@@ -7869,7 +7877,7 @@ class AutoMod(commands.Cog, name="Automod"):
             return
         actor = await self.get_audit_actor(channel.guild, discord.AuditLogAction.channel_delete, channel.id)
         if await self.is_antinuke_exempt(channel.guild, actor):
-            await self._noter_action_destructrice_admin(channel.guild, actor)
+            await self._noter_action_destructrice_admin(channel.guild, actor, f"salon `{_sans_accent_grave(channel.name)}`")
             return
         if await self.record_nuke_action(channel.guild, actor.id):
             await self.punish_nuker(channel.guild, actor.id, "Suppression massive de salons")
@@ -7881,7 +7889,7 @@ class AutoMod(commands.Cog, name="Automod"):
             return
         actor = await self.get_audit_actor(role.guild, discord.AuditLogAction.role_delete, role.id)
         if await self.is_antinuke_exempt(role.guild, actor):
-            await self._noter_action_destructrice_admin(role.guild, actor)
+            await self._noter_action_destructrice_admin(role.guild, actor, f"rôle `{_sans_accent_grave(role.name)}`")
             return
         if await self.record_nuke_action(role.guild, actor.id):
             await self.punish_nuker(role.guild, actor.id, "Suppression massive de rôles")
