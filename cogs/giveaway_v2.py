@@ -1032,7 +1032,13 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
             level_row = await self.bot.db.get_level(member.guild.id, member.id)
             level = int(level_row["level"] or 0) if level_row else 0
             if level < int(row["min_level"]):
-                return False, f"Il faut être niveau **{row['min_level']}** minimum (actuel : {level}).", 1
+                reste = int(row["min_level"]) - level
+                return (
+                    False,
+                    f"Il faut être niveau **{row['min_level']}** pour participer. Vous êtes niveau **{level}** : "
+                    f"encore **{reste}** niveau{'x' if reste > 1 else ''}.",
+                    1,
+                )
         age = (discord.utils.utcnow() - member.created_at).days
         if age < int(row["min_account_age_days"] or 0):
             return False, f"Votre compte doit avoir au moins **{row['min_account_age_days']} jour(s)**.", 1
@@ -1051,12 +1057,12 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
             "SELECT * FROM giveaways_v2 WHERE message_id=? AND status='actif'", (interaction.message.id,)
         )
         if row is None:
-            return await interaction.response.send_message("Ce giveaway n’est plus actif.", ephemeral=True)
+            return await panels.texte_court(interaction, "Ce giveaway n’est plus actif.", ephemere=True)
         if int(row["end_at"]) <= int(time.time()):
-            return await interaction.response.send_message("Le giveaway est en cours de clôture.", ephemeral=True)
+            return await panels.texte_court(interaction, "Le giveaway est en cours de clôture.", ephemere=True)
         member = interaction.user
         if not isinstance(member, discord.Member):
-            return await interaction.response.send_message("Cette participation doit être faite depuis le serveur.", ephemeral=True)
+            return await panels.texte_court(interaction, "Cette participation doit être faite depuis le serveur.", ephemere=True)
         existing = await self.bot.db.fetchone(
             "SELECT 1 FROM giveaway_entries_v2 WHERE giveaway_id=? AND user_id=?", (row["id"], member.id)
         )
@@ -1066,7 +1072,11 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
         else:
             ok, reason, weight = await self._eligibility(row, member)
             if not ok:
-                return await interaction.response.send_message(reason or "Vous ne remplissez pas les conditions.", ephemeral=True)
+                return await panels.texte_court(
+                    interaction,
+                    f"**Participation refusée**\n{reason or 'Vous ne remplissez pas les conditions.'}",
+                    ephemere=True,
+                )
             await self.bot.db.execute("INSERT OR IGNORE INTO giveaway_entries_v2 (giveaway_id,user_id) VALUES (?,?)", (row["id"], member.id))
             text = "Participation enregistrée."
             if weight > 1:
@@ -1077,7 +1087,7 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
         count = int(count_row["n"] if count_row else 0)
         # Répondre d'abord : quand beaucoup de membres cliquent, Discord ralentit les
         # modifications du panneau et la réponse arrivait après les 3 s permises.
-        await interaction.response.send_message(text, ephemeral=True)
+        await panels.texte_court(interaction, text, ephemere=True)
         try:
             if interaction.message.embeds:
                 # Giveaway créé avant la migration Components V2 : on conserve

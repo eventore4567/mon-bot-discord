@@ -138,6 +138,15 @@ async def main() -> int:
     check("rôle obligatoire" in r, "rôle obligatoire manquant : refusé", r[:160])
     r = await entrer(NIVEAU_BAS, (h.MEMBER_ROLE_ID,))
     check("niveau" in r.lower() and "5" in r, "niveau XP trop bas : refusé (vérification automatique réelle)", r[:160])
+    # 24/12/2026 : « c'est moche » — le cadre générique « Information / SentriX » a disparu.
+    check("Participation refusée" in r and "encore **3** niveaux" in r and "Information" not in r,
+          "refus : carte courte qui dit combien de niveaux manquent", r[:300])
+    since = len(h.CALLS)
+    await inter(bot, NIVEAU_BAS, (), message_id=mid, custom_id="x").response.send_message("Phrase simple.", ephemeral=True)
+    simple = [e for c in h.CALLS[since:] if isinstance(c[2], dict) for e in ((c[2].get("data") or {}).get("embeds") or [])]
+    check(len(simple) == 1 and simple[0].get("description") == "Phrase simple."
+          and not simple[0].get("title") and not simple[0].get("footer"),
+          "toute réponse simple d'un bouton : le texte seul, sans titre ni signature", str(simple)[:300])
     n = await bot.db.fetchone("SELECT COUNT(*) AS n FROM giveaway_entries_v2 WHERE giveaway_id=?", (row["id"],))
     check(int(n["n"]) == 2, f"deux participations valides seulement ({n['n']})")
 

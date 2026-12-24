@@ -145,3 +145,14 @@ def test_reroll_can_target_latest_finished_v2_without_message_id():
     assert "message_id: int | None = None" in source
     assert "status='termine'" in source
     assert "ORDER BY end_at DESC, id DESC LIMIT 1" in source
+
+
+def test_phrase_simple_sans_titre_information_ni_signature():
+    # 24/12/2026 : capture « Information … SentriX » autour d'une seule phrase.
+    (_, charge), = final_interaction_policy._payload_pages(("Il reste deux places.",), {})
+    carte = charge["embed"]
+    assert carte.description == "Il reste deux places."
+    assert carte.title is None and not carte.footer.text
+    # Un titre qui apprend quelque chose reste.
+    (_, charge), = final_interaction_policy._payload_pages(("Salon introuvable.",), {})
+    assert charge["embed"].title
