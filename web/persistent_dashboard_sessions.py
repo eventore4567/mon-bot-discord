@@ -33,7 +33,9 @@ from .http_surfaces import sign_proxy_headers
 logger = logging.getLogger("bot.dashboard.browser-session")
 
 _INSTALLED = False
-SESSION_TTL_SECONDS = 2 * 60 * 60
+# 24/12/2026 : 12 h SANS activité (avant : 2 h après la connexion, même en plein travail).
+SESSION_TTL_SECONDS = 12 * 60 * 60
+SESSION_MAX_SECONDS = 7 * 24 * 60 * 60
 SYNC_INTERVAL_SECONDS = 20
 _REDIS_APP_KEY = "sentrix_dashboard_session_redis"
 _SYNC_APP_KEY = "sentrix_dashboard_session_sync"
@@ -286,6 +288,17 @@ async def _delete_oauth_state(app: web.Application, state: str) -> None:
         logger.warning("Étape non critique ignorée dans _delete_oauth_state", exc_info=True)
 
 
+def _active(session: dict[str, Any] | None) -> bool:
+    return bool(session) and float(session.get("expires_at", 0) or 0) > time.time()
+
+
+def _prolonger(session: dict[str, Any]) -> None:
+    """Chaque requête repousse l'expiration, sans dépasser 7 jours après la connexion."""
+    now = time.time()
+    debut = session.setdefault("created_at", now)
+    session["expires_at"] = min(now + SESSION_TTL_SECONDS, debut + SESSION_MAX_SECONDS)
+
+
 def _make_browser_session_cookie(
     response: web.StreamResponse,
     request: web.Request,
@@ -346,7 +359,7 @@ def install(dashboard) -> None:
                 session_id = morsel.value
                 session = request.app["sessions"].get(session_id)
                 if session:
-                    session["expires_at"] = time.time() + SESSION_TTL_SECONDS
+                    _prolonger(session)
                     _make_browser_session_cookie(
                         redirect, request, dashboard, session_id
                     )
@@ -372,11 +385,15 @@ def install(dashboard) -> None:
         # Un nouveau leader HA peut avoir un dictionnaire mémoire vide alors que le
         # navigateur possède toujours un cookie valide. Redis reconstruit la session
         # avant les middlewares de permissions et les handlers API.
-        if session_id and session_id not in sessions:
+        # Une copie mémoire expirée ne compte pas : le pair a pu prolonger la session.
+        if session_id and not _active(sessions.get(session_id)):
             restored = await _load_session(request.app, session_id)
             if restored is not None:
                 sessions[session_id] = restored
                 logger.info("Session dashboard restaurée depuis Redis après bascule HA.")
+
+        if session_id and _active(sessions.get(session_id)):
+            _prolonger(sessions[session_id])
 
         try:
             response = await handler(request)
@@ -445,5 +462,5 @@ def install(dashboard) -> None:
     dashboard.build_app = build_app
 
     logger.info(
-        "Sessions dashboard : cookie navigateur + réplication Redis HA (TTL 2 h) + proxy API vers leader actif."
+        "Sessions dashboard : cookie navigateur + réplication Redis HA (12 h sans activité) + proxy API vers leader actif."
     )

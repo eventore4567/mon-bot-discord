@@ -25,7 +25,7 @@ from typing import Any
 import discord
 from discord.ext import commands
 
-from utils import helpers
+from utils import alerte_verification, helpers
 from . import automatic_verification_v4 as v4
 from . import setup_control_center as setup_ui
 from utils import sentrix_panels as panels
@@ -530,6 +530,11 @@ class AutomaticVerificationV5(v4.AutomaticVerification, name=_COG_NAME):
             await self._save_result(member, score, threshold, "review", factors)
             await self._event(member.guild.id, member.id, "low_score")
             await self._log_result(member, score, threshold, "review", factors)
+            await alerte_verification.prevenir_admins(
+                self.bot, member, score, threshold,
+                log_channel_id=settings.get("log_channel_id"),
+                verifie_id=conf["verified_role_id"], non_verifie_id=conf["unverified_role_id"],
+            )
             return score, False
 
         # V120 : le moteur adaptatif reste un signal de sécurité, mais il ne donne plus

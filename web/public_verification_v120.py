@@ -23,7 +23,7 @@ import discord
 from aiohttp import web
 
 import config
-from utils import rules_flow
+from utils import alerte_verification, rules_flow
 from utils.security_member_bypass import can_bypass_message_filters
 
 logger = logging.getLogger("bot.web-verification-v120")
@@ -794,6 +794,11 @@ async def _complete_verification(
                 await event(guild.id, member.id, "web_review")
             except Exception:
                 pass
+        await alerte_verification.prevenir_admins(
+            bot, member, security_score, security_threshold,
+            log_channel_id=(await cog.settings(guild.id)).get("log_channel_id"),
+            verifie_id=verified.id, non_verifie_id=unverified.id,
+        )
         return None, _json_error(
             f"L'analyse de sécurité demande une revue staff ({security_score:.1f}/{security_threshold:.0f}). "
             "Ton accès reste protégé et aucun bannissement n'est appliqué.",

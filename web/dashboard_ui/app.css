@@ -885,7 +885,7 @@ body.dashboard-locked #content{min-height:0}
 }
 .startup-hint.visible{opacity:1}
 .health-notice{
-  position:fixed;left:50%;top:calc(var(--top-safe) + 12px);z-index:78;
+  position:fixed;left:50%;top:calc(var(--top-safe) + 12px);z-index:95;
   transform:translateX(-50%);display:flex;align-items:center;gap:9px;
   max-width:min(680px,calc(100vw - 28px));padding:9px 10px 9px 12px;
   border:1px solid color-mix(in srgb,var(--amber) 42%,var(--line));
