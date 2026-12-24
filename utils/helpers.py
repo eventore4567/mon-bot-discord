@@ -120,7 +120,8 @@ async def send_log(
     )
 
 
-DURATION_RE = re.compile(r"(\d+)\s*(s|sec|m|min|h|heure|heures|j|jour|jours|d|w|sem|semaine)", re.IGNORECASE)
+# Les unités longues d'abord : sinon « 2 semaines » se lit « 2 s » et « 1 mois » « 1 m ».
+DURATION_RE = re.compile(r"(\d+)\s*(semaine|sem|mois|s|sec|m|min|h|heure|heures|j|jour|jours|d|w)", re.IGNORECASE)
 UNIT_SECONDS = {
     "s": 1,
     "sec": 1,
@@ -136,6 +137,7 @@ UNIT_SECONDS = {
     "w": 604800,
     "sem": 604800,
     "semaine": 604800,
+    "mois": 2592000,
 }
 
 

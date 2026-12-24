@@ -81,10 +81,18 @@ async def main() -> int:
     await cond.on_submit(admin())
     check(vue.state.min_level == 5, "niveau XP minimum enregistré (5)")
     vue.state.channel_id = h.CID
-    vue.state.required_roles = [h.MEMBER_ROLE_ID]
-    vue.state.excluded_roles = [h.PING_ROLE_ID]
-    vue.state.bonus_roles = [h.MEMBER_ROLE_ID]
-    vue.state.bonus_multipliers = {h.MEMBER_ROLE_ID: 3}
+    # Les rôles passent par une vraie soumission du formulaire (menus de rôles inclus).
+    await soumettre_roles(bot, gv, vue, [h.MEMBER_ROLE_ID], [h.MEMBER_ROLE_ID], [], "3")
+    check("Il manque" in panneau_texte(vue) and vue.publish.disabled,
+          "rôle obligatoire et interdit à la fois : publication bloquée")
+    await soumettre_roles(bot, gv, vue, [h.MEMBER_ROLE_ID], [h.PING_ROLE_ID], [h.MEMBER_ROLE_ID], "3")
+    check((vue.state.required_roles, vue.state.excluded_roles, vue.state.bonus_multipliers)
+          == ([h.MEMBER_ROLE_ID], [h.PING_ROLE_ID], {h.MEMBER_ROLE_ID: 3}),
+          "formulaire des rôles : obligatoire, interdit et chances x3 enregistrés")
+    since = len(h.CALLS)
+    await soumettre_roles(bot, gv, vue, [h.MEMBER_ROLE_ID], [h.PING_ROLE_ID], [h.MEMBER_ROLE_ID], "beaucoup")
+    check(vue.state.bonus_multipliers == {h.MEMBER_ROLE_ID: 3} and "de 1 à 100" in reponses(h.CALLS[since:]),
+          "chances illisibles : signalé, les rôles restent réglés")
     resume = "\n".join(it.content for it in _textes(vue.setup_panel()))
     check("Nitro" in resume and "5" in resume, "le résumé reflète les réglages", resume[:200])
 
@@ -151,6 +159,26 @@ async def main() -> int:
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} étapes réussies.")
     sys.stdout.flush()
     return 1 if failed else 0
+
+
+def panneau_texte(vue) -> str:
+    return "\n".join(it.content for it in _textes(vue.setup_panel()))
+
+
+async def soumettre_roles(bot, gv, vue, obligatoires, interdits, bonus, chances) -> None:
+    modal = gv.RolesModal(vue)
+    modal.to_dict()
+    guild = bot.get_guild(h.GID)
+    from discord.app_commands.namespace import ResolveKey
+    resolus = {ResolveKey(id=str(x), type=discord.AppCommandOptionType.role.value): guild.get_role(x)
+               for x in {*obligatoires, *interdits, *bonus}}
+    champs = [(modal.required, obligatoires), (modal.excluded, interdits), (modal.bonus, bonus), (modal.ping, [])]
+    composants = [{"type": 18, "id": i, "component": {"type": 6, "custom_id": c.custom_id, "values": [str(x) for x in ids]}}
+                  for i, (c, ids) in enumerate(champs, 1)]
+    composants.append({"type": 18, "id": 9, "component": {"type": 4, "custom_id": modal.chances.custom_id, "value": chances}})
+    inter_modal = inter(bot, h.ADMIN_ID, (h.ADMIN_ROLE_ID,))
+    modal._refresh(inter_modal, composants, resolus)
+    await modal.on_submit(inter_modal)
 
 
 def _textes(vue):

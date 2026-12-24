@@ -282,7 +282,7 @@ class Section:
         # Traduction dans l'habillage SEULEMENT : un titre de section est
         # écrit par SentriX, donc on peut y poser nos icônes. Le corps, lui,
         # peut citer le message d'un membre — on n'y touche pas.
-        entete = f"### {numero}{_icones(_texte(self.titre, 80))}"
+        entete = f"### {numero}{_icones(_texte(self.titre, 80))}" if self.titre else ""
         corps: list[str] = []
 
         if self.texte:
@@ -291,7 +291,7 @@ class Section:
         if self.lignes:
             corps.append(_aligne(self.lignes) if self.aligne else _libelle_valeur(self.lignes))
 
-        return "\n".join([entete, *[c for c in corps if c]])
+        return "\n".join(c for c in (entete, *corps) if c)
 
 
 def _libelle_valeur(lignes: Iterable[Ligne]) -> str:
