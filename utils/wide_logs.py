@@ -1959,7 +1959,7 @@ def fiche_blocs(
         restes.pop(0)
     phrase = "\n".join(restes).strip()
     # « Toxic a rejoint le serveur. » redit le titre de la carte.
-    if re.fullmatch(r"[^\n]{0,80}\ba (?:rejoint|quitté) le serveur\.?", phrase):
+    if event_type in {"member_join", "member_leave", "member_remove"} and re.fullmatch(r"[^\n]{0,80}\ba (?:rejoint|quitté) le serveur\.?", phrase):
         phrase = ""
     blocs.insert(0, "\n".join(entete))
     if phrase and phrase not in "\n".join(blocs):
