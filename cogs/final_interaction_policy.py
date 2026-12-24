@@ -568,6 +568,11 @@ def _payload_pages(
         for card in _cards_from_text(readable)
     ]
     cards = [card for card in cards if isinstance(card, discord.Embed)]
+    if len(cards) == 1 and cards[0].title == "Information" and cards[0].description:
+        # 24/12/2026 : « c'est moche ». Une phrase simple se suffit : ni titre
+        # générique, ni signature qui n'apprennent rien.
+        cards[0].title = None
+        cards[0].remove_footer()
     if not cards:
         return [(base_args, base_kwargs)]
 

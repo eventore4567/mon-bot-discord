@@ -33,12 +33,15 @@ from .http_surfaces import sign_proxy_headers
 logger = logging.getLogger("bot.dashboard.browser-session")
 
 _INSTALLED = False
-SESSION_TTL_SECONDS = 2 * 60 * 60
+# 24/12/2026 : 12 h SANS activité (avant : 2 h après la connexion, même en plein travail).
+SESSION_TTL_SECONDS = 12 * 60 * 60
+SESSION_MAX_SECONDS = 7 * 24 * 60 * 60
 SYNC_INTERVAL_SECONDS = 20
 _REDIS_APP_KEY = "sentrix_dashboard_session_redis"
 _SYNC_APP_KEY = "sentrix_dashboard_session_sync"
 _INSTANCE = (os.getenv("BOT_INSTANCE_KEY") or "sentrix").strip().casefold() or "sentrix"
 _SESSION_PREFIX = f"sentrix:{_INSTANCE}:dashboard:session:"
+_REVOKED_PREFIX = f"sentrix:{_INSTANCE}:dashboard:revoked:"
 _STATE_PREFIX = f"sentrix:{_INSTANCE}:dashboard:oauth-state:"
 _PROXY_HEADER = "X-SentriX-HA-Proxy"
 _PROXY_TIMEOUT_SECONDS = 15
@@ -244,9 +247,23 @@ async def _delete_session(app: web.Application, session_id: str) -> None:
     if client is None:
         return
     try:
+        # Marque d'abord : l'autre instance peut encore avoir la session en mémoire.
+        await client.set(_REVOKED_PREFIX + session_id, "1", ex=SESSION_MAX_SECONDS)
         await client.delete(_session_key(session_id))
     except Exception:
         logger.warning("Suppression session dashboard Redis impossible.", exc_info=True)
+
+
+async def _revoquee(app: web.Application, session_id: str) -> bool:
+    """Vrai si la personne s'est déconnectée, même depuis l'autre instance."""
+    client = _redis(app)
+    if client is None:
+        return False
+    try:
+        return bool(await client.exists(_REVOKED_PREFIX + session_id))
+    except Exception:
+        logger.warning("Lecture des déconnexions Redis impossible.", exc_info=True)
+        return False
 
 
 async def _store_oauth_state(app: web.Application, state: str, expires_at: float) -> None:
@@ -284,6 +301,17 @@ async def _delete_oauth_state(app: web.Application, state: str) -> None:
         await client.delete(_state_key(state))
     except Exception:
         logger.warning("Étape non critique ignorée dans _delete_oauth_state", exc_info=True)
+
+
+def _active(session: dict[str, Any] | None) -> bool:
+    return bool(session) and float(session.get("expires_at", 0) or 0) > time.time()
+
+
+def _prolonger(session: dict[str, Any]) -> None:
+    """Chaque requête repousse l'expiration, sans dépasser 7 jours après la connexion."""
+    now = time.time()
+    debut = session.setdefault("created_at", now)
+    session["expires_at"] = min(now + SESSION_TTL_SECONDS, debut + SESSION_MAX_SECONDS)
 
 
 def _make_browser_session_cookie(
@@ -346,7 +374,7 @@ def install(dashboard) -> None:
                 session_id = morsel.value
                 session = request.app["sessions"].get(session_id)
                 if session:
-                    session["expires_at"] = time.time() + SESSION_TTL_SECONDS
+                    _prolonger(session)
                     _make_browser_session_cookie(
                         redirect, request, dashboard, session_id
                     )
@@ -360,7 +388,8 @@ def install(dashboard) -> None:
     async def handle_logout(request: web.Request):
         session_id = request.cookies.get(dashboard.SESSION_COOKIE, "")
         response = await original_logout(request)
-        if session_id:
+        # Une déconnexion refusée (jeton CSRF absent ou faux) ne coupe rien.
+        if session_id and response.status < 400:
             await _delete_session(request.app, session_id)
         return response
 
@@ -368,15 +397,22 @@ def install(dashboard) -> None:
     async def ha_session_hydrator(request: web.Request, handler):
         session_id = request.cookies.get(dashboard.SESSION_COOKIE)
         sessions = request.app["sessions"]
+        if session_id and await _revoquee(request.app, session_id):
+            sessions.pop(session_id, None)
+            session_id = None
 
         # Un nouveau leader HA peut avoir un dictionnaire mémoire vide alors que le
         # navigateur possède toujours un cookie valide. Redis reconstruit la session
         # avant les middlewares de permissions et les handlers API.
-        if session_id and session_id not in sessions:
+        # Une copie mémoire expirée ne compte pas : le pair a pu prolonger la session.
+        if session_id and not _active(sessions.get(session_id)):
             restored = await _load_session(request.app, session_id)
             if restored is not None:
                 sessions[session_id] = restored
                 logger.info("Session dashboard restaurée depuis Redis après bascule HA.")
+
+        if session_id and _active(sessions.get(session_id)):
+            _prolonger(sessions[session_id])
 
         try:
             response = await handler(request)
@@ -445,5 +481,5 @@ def install(dashboard) -> None:
     dashboard.build_app = build_app
 
     logger.info(
-        "Sessions dashboard : cookie navigateur + réplication Redis HA (TTL 2 h) + proxy API vers leader actif."
+        "Sessions dashboard : cookie navigateur + réplication Redis HA (12 h sans activité) + proxy API vers leader actif."
     )

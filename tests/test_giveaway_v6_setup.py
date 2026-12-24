@@ -212,8 +212,10 @@ async def test_participer_repond_avant_de_modifier_le_panneau():
     membre = discord.Object(id=5)
     inter = SimpleNamespace(
         message=SimpleNamespace(id=9, embeds=[]), guild=None, user=membre,
-        response=SimpleNamespace(send_message=AsyncMock(side_effect=lambda *a, **k: ordre.append("réponse"))))
+        response=SimpleNamespace())
+    # 24/12/2026 : la réponse passe par la carte courte SentriX (texte_court).
     with patch.object(discord, "Member", discord.Object), \
+            patch.object(panels, "texte_court", AsyncMock(side_effect=lambda *a, **k: ordre.append("réponse"))), \
             patch.object(panels, "editer", AsyncMock(side_effect=lambda *a, **k: ordre.append("panneau"))):
         await cog.toggle_entry(inter)
     assert ordre == ["réponse", "panneau"]

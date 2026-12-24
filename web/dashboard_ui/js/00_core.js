@@ -29,6 +29,7 @@ function age(sec) {
 function when(ts) { if (!ts) return '—'; try { return new Date(Number(ts) * (Number(ts) < 1e12 ? 1000 : 1)).toLocaleString('fr-FR'); } catch (_) { return '—'; } }
 function plural(n, one, many) { return `${number(n)} ${Number(n) > 1 ? (many || one + 's') : one}`; }
 function toast(message, bad = false) {
+  for (const t of [...$('toastWrap').children]) if (t.textContent === String(message || '')) t.remove();
   const n = document.createElement('div');
   n.className = `toast ${bad ? 'bad' : 'ok'}`;
   n.setAttribute('role', bad ? 'alert' : 'status');
@@ -49,13 +50,14 @@ function hideDashboardIssue(key = '') {
   const notice = $('healthNotice');
   if (notice) notice.classList.add('hidden');
 }
-function announceDashboardIssue(message, { code = '', retry = null, bad = false, sticky = false } = {}) {
+function announceDashboardIssue(message, { code = '', retry = null, retryLabel = 'Réessayer', bad = false, sticky = false } = {}) {
   const notice = $('healthNotice');
   if (!notice) return toast(message, true);
   const key = String(code || message || 'dashboard-issue');
   dashboardIssueKey = key;
   dashboardIssueRetry = typeof retry === 'function' ? retry : null;
   $('healthNoticeText').textContent = String(message || 'SentriX a détecté un problème temporaire.');
+  $('healthNoticeRetry').textContent = retryLabel;
   $('healthNoticeRetry').classList.toggle('hidden', !dashboardIssueRetry);
   notice.classList.toggle('bad', Boolean(bad));
   notice.classList.remove('hidden');
@@ -106,6 +108,12 @@ async function api(url, options = {}) {
   } catch (e) {
     const status = Number(e?.status || 0);
     const networkFailure = e instanceof TypeError || status === 0;
+    if (status === 401 && state.user) {
+      announceDashboardIssue(
+        'Votre session a expiré. Reconnectez-vous pour enregistrer vos changements.',
+        { code: 'SXD-AUTH', retry: () => location.assign('/login'), retryLabel: 'Se reconnecter', bad: true, sticky: true }
+      );
+    }
     if (!background && (networkFailure || status >= 500)) {
       announceDashboardIssue(
         networkFailure
