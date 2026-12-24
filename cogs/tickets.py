@@ -49,7 +49,7 @@ from services import ticket_transcript_html
 from services import ticket_transcript_links
 from services import ticket_panels_v3
 from utils import embeds, checks, helpers, design_system
-from utils import cluster
+from utils import cluster, sentrix_emojis
 from utils import sentrix_panels as sx_panels
 from utils.ticket_panel_design import SlimTicketPanel
 from database.db import now
@@ -651,12 +651,19 @@ def emoji_de_categorie(nom: object, emoji: object) -> str:
     return "🎫"
 
 
+def emoji_du_type(ticket_type, bot=None):
+    """L'emoji affiché à côté du type : celui choisi s'il est utilisable, sinon d'après le nom."""
+    nom = ticket_type["name"]
+    return (sentrix_emojis.emoji_choisi(emoji_de_categorie(nom, ticket_type["emoji"]), bot)
+            or sentrix_emojis.emoji_choisi(emoji_de_categorie(nom, None)))
+
+
 class TicketOpenSelect(discord.ui.Select):
-    def __init__(self, panel_id: int, types: list, language: str = language_runtime.LANG_FR):
+    def __init__(self, panel_id: int, types: list, language: str = language_runtime.LANG_FR, bot=None):
         options = [
             discord.SelectOption(
                 label=(t["name"] or "Ticket")[:100], value=str(t["id"]),
-                emoji=parse_component_emoji(emoji_de_categorie(t["name"], t["emoji"])),
+                emoji=emoji_du_type(t, bot),
                 description=(t["description"] or "")[:100] or None,
             )
             for t in types[:25]
@@ -675,10 +682,10 @@ class TicketOpenSelect(discord.ui.Select):
 
 
 class TicketOpenButton(discord.ui.Button):
-    def __init__(self, ticket_type):
+    def __init__(self, ticket_type, bot=None):
         style = BUTTON_STYLES.get(ticket_type["button_style"], discord.ButtonStyle.primary)
         label = (ticket_type["button_label"] or ticket_type["name"] or "Ticket")[:80]
-        super().__init__(label=label, emoji=parse_component_emoji(emoji_de_categorie(ticket_type["name"], ticket_type["emoji"])),
+        super().__init__(label=label, emoji=emoji_du_type(ticket_type, bot),
                          style=style, custom_id=f"ticket_open_btn:{ticket_type['id']}")
         self.ticket_type_id = ticket_type["id"]
 
@@ -692,18 +699,18 @@ class TicketPanelView(discord.ui.View):
     base de données à chaque envoi ET après chaque redémarrage (Tickets.restore_panel_views),
     donc toujours à jour avec les types de tickets réellement configurés."""
 
-    def __init__(self, panel, types: list, language: str = language_runtime.LANG_FR):
+    def __init__(self, panel, types: list, language: str = language_runtime.LANG_FR, bot=None):
         super().__init__(timeout=None)
         if not types:
             return
         if panel["style"] == "button":
             for t in types[:25]:
-                self.add_item(TicketOpenButton(t))
+                self.add_item(TicketOpenButton(t, bot))
         else:
-            self.add_item(TicketOpenSelect(panel["id"], types, language))
+            self.add_item(TicketOpenSelect(panel["id"], types, language, bot))
 
 
-def _emoji_du_bouton(key: str, cfg: dict, default_emoji: str):
+def _emoji_du_bouton(key: str, cfg: dict, default_emoji: str, bot=None):
     """Emoji d'un bouton staff, par ordre de priorité.
 
     1. l'emoji que le serveur a RÉELLEMENT choisi — c'est-à-dire différent du
@@ -714,7 +721,7 @@ def _emoji_du_bouton(key: str, cfg: dict, default_emoji: str):
     """
     choisi = str(cfg.get("emoji") or "").strip()
     if choisi and choisi != str(default_emoji or "").strip():
-        if (rendu := parse_component_emoji(choisi)) is not None:
+        if (rendu := sentrix_emojis.emoji_choisi(choisi, bot)) is not None:
             return rendu
     return _icone_staff(key) or parse_component_emoji(default_emoji)
 
@@ -732,7 +739,7 @@ def _icone_staff(key: str):
 
 
 class TicketControlButton(discord.ui.Button):
-    def __init__(self, key: str, cfg: dict, default_label: str, default_emoji: str, row: int = 0):
+    def __init__(self, key: str, cfg: dict, default_label: str, default_emoji: str, row: int = 0, bot=None):
         # Les deux actions principales restent visibles : prise en charge et
         # fermeture. Tout le reste passe par le menu « Actions staff… ».
         style = BUTTON_STYLES.get(
@@ -746,7 +753,7 @@ class TicketControlButton(discord.ui.Button):
 
         super().__init__(
             label=(cfg.get("label") or default_label)[:80],
-            emoji=_emoji_du_bouton(key, cfg, default_emoji),
+            emoji=_emoji_du_bouton(key, cfg, default_emoji, bot),
             style=style,
             custom_id=f"ticket_ctrl_{key}",
             row=row,
@@ -761,7 +768,7 @@ class TicketControlButton(discord.ui.Button):
 class TicketControlSelect(discord.ui.Select):
     """Regroupe les actions secondaires pour éviter la grille de gros boutons."""
 
-    def __init__(self, settings: dict):
+    def __init__(self, settings: dict, bot=None):
         options: list[discord.SelectOption] = []
         descriptions = {
             "unclaim": "Libérer la prise en charge",
@@ -783,7 +790,7 @@ class TicketControlSelect(discord.ui.Select):
                     label=(cfg.get("label") or default_label)[:100],
                     value=key,
                     description=descriptions.get(key),
-                    emoji=_emoji_du_bouton(key, cfg, default_emoji),
+                    emoji=_emoji_du_bouton(key, cfg, default_emoji, bot),
                 )
             )
 
@@ -818,7 +825,7 @@ class TicketControlView(discord.ui.View):
     vers les mêmes handlers que les anciens boutons.
     """
 
-    def __init__(self, button_settings: dict | None = None):
+    def __init__(self, button_settings: dict | None = None, bot=None):
         super().__init__(timeout=None)
         settings = button_settings if button_settings is not None else default_button_settings()
 
@@ -833,6 +840,7 @@ class TicketControlView(discord.ui.View):
                         default_label,
                         default_emoji,
                         row=0,
+                        bot=bot,
                     )
                 )
 
@@ -842,7 +850,7 @@ class TicketControlView(discord.ui.View):
             if key not in {"claim", "close"}
         )
         if secondary_enabled:
-            self.add_item(TicketControlSelect(settings))
+            self.add_item(TicketControlSelect(settings, bot))
 
 
 class TicketRatingButton(
@@ -960,7 +968,7 @@ class PanelEditView(discord.ui.View):
             self.choisir_type.options = [
                 discord.SelectOption(
                     label=str(t["name"] or "Ticket")[:100], value=str(t["id"]),
-                    emoji=parse_component_emoji(emoji_de_categorie(t["name"], t["emoji"])),
+                    emoji=emoji_du_type(t, cog.bot),
                 ) for t in types[:25]
             ]
         else:
@@ -1524,7 +1532,7 @@ class Tickets(commands.Cog):
         icone = guild.icon.url if guild is not None and guild.icon else None
         public = SlimTicketPanel(panel, icone)
         return sx_panels.avec_composants(
-            public, TicketPanelView(panel, types, language)
+            public, TicketPanelView(panel, types, language, self.bot)
         )
 
     async def refresh_public_panels(self, guild_id: int) -> int:
@@ -1920,7 +1928,7 @@ class Tickets(commands.Cog):
                 staff_role=staff_ping,
                 answers=answers,
             ),
-            TicketControlView(button_settings),
+            TicketControlView(button_settings, self.bot),
         )
         try:
             await channel.send(

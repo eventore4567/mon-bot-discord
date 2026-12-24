@@ -166,6 +166,9 @@ async def main() -> int:
         await bot.db.execute("UPDATE ticket_types SET staff_role_id=?, log_channel_id=?, open_message=?, mention_staff=? WHERE id=?",
                              (*(avant[cible][c] for c in partages), cible))
 
+    # Avec deux panneaux, « +ticket » demande d'abord lequel ouvrir : la suite n'en veut qu'un.
+    await bot.db.execute("DELETE FROM ticket_panels_v2 WHERE id = ?", (autre_panneau,))
+
     await enregistrer(type_id=achat, apply_all=True, enabled=True, title="Votre offre", questions=QUESTIONS[:2])
     check(await labels(achat) == await labels(aide) == ["Pseudo Roblox", "Caution proposée"], "« Appliquer à tous les types »")
     await enregistrer(type_id=aide, enabled=False, questions=QUESTIONS[:2])

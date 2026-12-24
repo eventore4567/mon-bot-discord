@@ -40,7 +40,7 @@ async function appendTicketButtonSettings() {
         const label = cfg.label || TICKET_BUTTON_LABELS[key] || key;
         return `<div class="ticket-action-item">
           <div class="ticket-action-copy">
-            <b><span>${esc(cfg.emoji || '')}</span> ${esc(label)}</b>
+            <b><span>${renderDiscordCustomEmojis(esc(cfg.emoji || ''))}</span> ${esc(label)}</b>
             <small>${esc(TICKET_BUTTON_LABELS[key] || key)}</small>
           </div>
           <div class="ticket-action-controls">
