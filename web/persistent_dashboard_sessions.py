@@ -388,7 +388,8 @@ def install(dashboard) -> None:
     async def handle_logout(request: web.Request):
         session_id = request.cookies.get(dashboard.SESSION_COOKIE, "")
         response = await original_logout(request)
-        if session_id:
+        # Une déconnexion refusée (jeton CSRF absent ou faux) ne coupe rien.
+        if session_id and response.status < 400:
             await _delete_session(request.app, session_id)
         return response
 

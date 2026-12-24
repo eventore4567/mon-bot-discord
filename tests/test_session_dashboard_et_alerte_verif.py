@@ -87,6 +87,20 @@ def test_deconnexion_sur_une_instance_coupe_aussi_la_copie_de_l_autre(monkeypatc
     assert statut == 401 and session is None
 
 
+@pytest.mark.parametrize("statut, coupee", [(403, False), (200, True)])
+def test_seule_une_deconnexion_acceptee_coupe_la_session(monkeypatch, statut, coupee):
+    monkeypatch.setattr(ha, "_INSTALLED", False)
+    supprimer = AsyncMock()
+    monkeypatch.setattr(ha, "_delete_session", supprimer)
+    faux = SimpleNamespace(
+        SESSION_COOKIE="s", build_app=None, handle_login=None, handle_callback=None,
+        handle_logout=AsyncMock(return_value=web.json_response({}, status=statut)),
+    )
+    ha.install(faux)
+    asyncio.run(faux.handle_logout(SimpleNamespace(cookies={"s": "sid"}, app={})))
+    assert supprimer.await_count == int(coupee)
+
+
 class _Salon(discord.TextChannel):
     __slots__ = ("send",)
 
