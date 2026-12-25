@@ -25,7 +25,7 @@ from discord.ext import commands, tasks
 
 import config
 from cogs import language_runtime
-from utils import ai_service, embeds, menaces
+from utils import ai_service, embeds, menaces, premium
 from utils.opus_loader import assurer_opus
 from utils.voix_reception import ClientVocal, SourceFlux
 
@@ -260,7 +260,7 @@ class VoixIA(commands.Cog, name="VoixIA"):
 
     async def autorisee(self, guild) -> tuple[bool, int | None]:
         active, salon_id = await reglages(self.bot, guild.id)
-        if not active or ai_service.get_client() is None:
+        if not active or ai_service.get_client() is None or not await premium.est_premium(self.bot, guild.id):
             return False, salon_id
         return bool((await ai_service.get_settings(self.bot, guild.id))["enabled"]), salon_id
 
