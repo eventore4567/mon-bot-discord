@@ -25,7 +25,7 @@ from discord.gateway import DiscordVoiceWebSocket  # noqa: E402
 from discord.voice_state import VoiceConnectionState  # noqa: E402
 
 from cogs import ai, language_runtime, voix_ia  # noqa: E402
-from utils import ai_actions, ai_service, voix_reception as vr  # noqa: E402
+from utils import ai_actions, ai_service, premium, voix_reception as vr  # noqa: E402
 
 CLE = bytes(range(32))
 
@@ -274,6 +274,8 @@ def scene(monkeypatch):
     monkeypatch.setattr(ai_service, "record_usage", AsyncMock())
     monkeypatch.setattr(language_runtime, "get_language", AsyncMock(return_value="fr"))
     monkeypatch.setattr(voix_ia, "assurer_opus", lambda: True)
+    # 25/12/2026 : la voix est réservée à Premium ; ces tests décrivent un serveur abonné.
+    monkeypatch.setattr(premium, "est_premium", AsyncMock(return_value=True))
 
     guild = SimpleNamespace(id=2, me=object(), voice_client=None)
     membre = SimpleNamespace(id=777, bot=False, mention="<@777>", display_name="kam", guild=guild)
@@ -951,6 +953,27 @@ def _panneau(scene, anglais=False):
     boite = discord.ui.Container()
     asyncio.run(SentriXSetupV74._ajouter_voix_ia(page, boite, anglais))
     return page, boite
+
+
+def test_sans_premium_la_voix_ne_vient_pas_et_garde_son_reglage(scene, monkeypatch):
+    monkeypatch.setattr(premium, "est_premium", AsyncMock(return_value=False))
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild))
+    scene.salon.connect.assert_not_awaited()
+    assert not scene.cog.sessions
+    for anglais in (False, True):
+        boite = _panneau(scene, anglais)[1]
+        [bouton] = [i for i in boite.walk_children() if isinstance(i, discord.ui.Button)]
+        assert bouton.disabled and bouton.label == "Premium"
+        assert not any(isinstance(i, discord.ui.ChannelSelect) for i in boite.walk_children())
+    assert asyncio.run(voix_ia.reglages(scene.bot, 2)) == (True, 9)
+
+
+def test_perdre_premium_coupe_l_ecoute_en_cours(scene, monkeypatch):
+    async def fin():
+        monkeypatch.setattr(premium, "est_premium", AsyncMock(return_value=False))
+    jouer(scene, lambda: scene.cog.ajuster(scene.guild), fin, lambda: scene.cog.ajuster(scene.guild))
+    scene.salon.connect.assert_awaited_once()
+    assert not scene.cog.sessions and scene.guild.voice_client is None
 
 
 def test_setup_active_la_voix_puis_propose_le_salon(scene):

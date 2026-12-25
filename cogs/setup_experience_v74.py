@@ -2024,8 +2024,23 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
     async def _ajouter_voix_ia(self, container, english: bool) -> None:
         """SentriX en vocal : un interrupteur, puis le salon où il vient tout seul."""
+        from utils import premium
+
         from . import voix_ia
 
+        if not await premium.est_premium(self.bot, self.guild.id):
+            # Le réglage enregistré reste en base : il reprend tel quel si le serveur passe Premium.
+            container.add_item(discord.ui.Section(
+                discord.ui.TextDisplay(
+                    "**🎙️ Voice**\n-# SentriX joins, talks and applies the insult filter in voice. "
+                    "Reserved for SentriX Premium, coming soon."
+                    if english else
+                    "**🎙️ Voix**\n-# SentriX vient en vocal, parle et applique l'anti-insultes. "
+                    "Réservé à SentriX Premium, bientôt disponible."
+                ),
+                accessory=discord.ui.Button(label="Premium", emoji="🔒", disabled=True),
+            ))
+            return
         active, salon_id = await voix_ia.reglages(self.bot, self.guild.id)
         bouton = discord.ui.Button(
             label=("Disable" if active else "Enable") if english else ("Désactiver" if active else "Activer"),
