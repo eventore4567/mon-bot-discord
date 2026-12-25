@@ -45,6 +45,11 @@ class CompteurGroupe:
             except RuntimeError:
                 pass  # hors boucle (tests synchrones) : vider() écrira
 
+    def retirer(self, choisir: Callable[[Any], bool]) -> None:
+        """Oublie les clés choisies avant leur écriture (effacement de données)."""
+        for cle in [c for c in self._en_attente if choisir(c)]:
+            del self._en_attente[cle]
+
     def en_attente(self) -> dict:
         return dict(self._en_attente)
 

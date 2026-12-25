@@ -1355,6 +1355,7 @@ class PlatformV4(commands.Cog):
             "levels": ("SELECT * FROM levels WHERE guild_id=? AND user_id=?", (guild_id, user_id)),
             "profile": ("SELECT * FROM profiles WHERE guild_id=? AND user_id=?", (guild_id, user_id)),
             "messages": ("SELECT * FROM message_counts WHERE guild_id=? AND user_id=?", (guild_id, user_id)),
+            "daily_activity": ("SELECT * FROM member_activity_daily WHERE guild_id=? AND user_id=?", (guild_id, user_id)),
             "voice": ("SELECT * FROM voice_totals WHERE guild_id=? AND user_id=?", (guild_id, user_id)),
             "engagement": ("SELECT * FROM engagement_members WHERE guild_id=? AND user_id=?", (guild_id, user_id)),
             "achievements": ("SELECT * FROM engagement_achievements WHERE guild_id=? AND user_id=?", (guild_id, user_id)),
@@ -1379,6 +1380,7 @@ class PlatformV4(commands.Cog):
             ("levels", "DELETE FROM levels WHERE guild_id=? AND user_id=?"),
             ("profiles", "DELETE FROM profiles WHERE guild_id=? AND user_id=?"),
             ("message_counts", "DELETE FROM message_counts WHERE guild_id=? AND user_id=?"),
+            ("member_activity_daily", "DELETE FROM member_activity_daily WHERE guild_id=? AND user_id=?"),
             ("voice_totals", "DELETE FROM voice_totals WHERE guild_id=? AND user_id=?"),
             ("engagement_members", "DELETE FROM engagement_members WHERE guild_id=? AND user_id=?"),
             ("engagement_achievements", "DELETE FROM engagement_achievements WHERE guild_id=? AND user_id=?"),
@@ -1394,6 +1396,9 @@ class PlatformV4(commands.Cog):
             pending = await self.bot.db.fetchone("SELECT COUNT(*) c FROM platform_trade_offers WHERE guild_id=? AND (creator_id=? OR target_id=?) AND status='pending'", (guild_id, user_id, user_id))
             if (active and int(active["c"])) or (pending and int(pending["c"])):
                 raise ValueError("Annulez d'abord vos ventes et échanges en cours avant de supprimer vos données économiques.")
+            journal = getattr(self.bot, "_sentrix_activite", None)
+            if journal is not None:
+                journal.oublier(guild_id, user_id)
             for name, sql in deletions:
                 try:
                     cur = await self.bot.db.execute(sql, (guild_id, user_id))

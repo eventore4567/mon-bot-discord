@@ -717,6 +717,19 @@ CREATE TABLE IF NOT EXISTS voice_totals (
     PRIMARY KEY (guild_id, user_id)
 );
 
+-- Activité par membre, salon et jour (30 jours, jamais le contenu). day = numéro de
+-- jour civil ; écrit par services/activite_membres.py.
+CREATE TABLE IF NOT EXISTS member_activity_daily (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    day INTEGER NOT NULL,
+    messages INTEGER NOT NULL DEFAULT 0,
+    voice_seconds INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id, channel_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_member_activity_daily_guild_day ON member_activity_daily (guild_id, day);
+
 CREATE TABLE IF NOT EXISTS growth_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id INTEGER,
@@ -992,6 +1005,7 @@ CREATE TABLE IF NOT EXISTS reputation_history (
     created_at INTEGER
 );
 
+-- 25/12/2026 : plus écrite, les sessions vivent dans services/activite_membres.py.
 -- Session vocale EN COURS d'un membre (temps vocal, refonte /stats et /level).
 -- Une ligne = un membre actuellement connecté à un salon vocal suivi. Permet de
 -- retrouver "depuis quand" un membre est en vocal après un redémarrage du bot,
@@ -3480,42 +3494,6 @@ class Database:
             "SELECT * FROM reputation_history WHERE guild_id = ? AND receiver_id = ? ORDER BY created_at DESC LIMIT ?",
             (guild_id, user_id, limit),
         )
-
-    # ---------- Sessions vocales (persistance après redémarrage) ----------
-
-    async def start_voice_session(self, guild_id: int, user_id: int, channel_id: int):
-        await self.execute(
-            "INSERT INTO voice_sessions (guild_id, user_id, channel_id, joined_at) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(guild_id, user_id) DO UPDATE SET channel_id = excluded.channel_id, joined_at = excluded.joined_at",
-            (guild_id, user_id, channel_id, now()),
-        )
-
-    async def end_voice_session(self, guild_id: int, user_id: int) -> int:
-        """Termine la session en cours (si elle existe), ajoute la durée écoulée à
-        voice_totals, et retourne le nombre de secondes ajoutées (0 si aucune session)."""
-        row = await self.fetchone(
-            "SELECT joined_at FROM voice_sessions WHERE guild_id = ? AND user_id = ?", (guild_id, user_id)
-        )
-        await self.execute("DELETE FROM voice_sessions WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
-        if not row:
-            return 0
-        elapsed = max(0, now() - row["joined_at"])
-        await self.execute(
-            "INSERT INTO voice_totals (guild_id, user_id, seconds) VALUES (?, ?, ?) "
-            "ON CONFLICT(guild_id, user_id) DO UPDATE SET seconds = seconds + excluded.seconds",
-            (guild_id, user_id, elapsed),
-        )
-        return elapsed
-
-    async def get_all_voice_sessions(self):
-        """Utilisé au démarrage pour nettoyer les sessions restées ouvertes après un
-        arrêt brutal (crash/redéploiement) : leur durée réelle est perdue (on ne peut
-        pas deviner combien de temps s'est écoulé pendant que le bot était hors-ligne),
-        mais on les referme proprement plutôt que de les laisser polluer la base."""
-        return await self.fetchall("SELECT * FROM voice_sessions")
-
-    async def clear_voice_session(self, guild_id: int, user_id: int):
-        await self.execute("DELETE FROM voice_sessions WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
 
     # ---------- Statistiques pour le dashboard web (web/dashboard.py) ----------
 

@@ -105,7 +105,7 @@ RETENTION_TARGETS: dict[str, tuple[str, tuple[str, ...]]] = {
 EXPORT_TABLES = (
     "warnings", "sanctions", "tempactions", "tickets", "ticket_notes", "economy",
     "inventory", "levels", "profiles", "suggestions", "bug_reports", "reminders",
-    "pets", "message_counts", "voice_totals", "member_invites", "invite_bonuses",
+    "pets", "message_counts", "voice_totals", "member_activity_daily", "member_invites", "invite_bonuses",
     "automod_logs", "moderation_evidence", "adaptive_sanction_advice",
     "game_player_stats", "game_daily_progress", "game_weekly_progress",
     "economy_abuse_state", "economy_transfer_events", "onboarding_state",
@@ -116,7 +116,7 @@ EXPORT_TABLES = (
 # preuves et tickets restent traçables ; leur contenu volumineux est géré par la rétention.
 PURGE_TABLES = (
     "economy", "inventory", "levels", "profiles", "suggestions", "reminders", "pets",
-    "message_counts", "voice_totals", "game_player_stats", "game_daily_progress",
+    "message_counts", "voice_totals", "member_activity_daily", "game_player_stats", "game_daily_progress",
     "game_weekly_progress", "economy_abuse_state", "onboarding_state",
 )
 
@@ -395,6 +395,9 @@ async def _privacy_export(bot: commands.Bot, guild_id: int, user_id: int) -> dic
 
 
 async def _privacy_purge(bot: commands.Bot, guild_id: int, user_id: int) -> int:
+    journal = getattr(bot, "_sentrix_activite", None)
+    if journal is not None:
+        journal.oublier(guild_id, user_id)
     total = 0
     for table in PURGE_TABLES:
         if not await _table_exists(bot, table):
