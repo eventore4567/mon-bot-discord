@@ -22,6 +22,7 @@ from discord.ext import commands, tasks
 from utils import design_system, premium_style
 from utils import sentrix_panels as panels
 from utils.music.audio_buffer import BufferedPCMAudio
+from utils.voix_reception import SourceFlux
 from utils.music import (
     MusicEngineError,
     NoPlayableSource,
@@ -1193,6 +1194,9 @@ class Music(commands.Cog, name="Music"):
             return False
 
         voice = queue.voice_client
+        # SentriX finit sa phrase : lancer par-dessus échoue et ferait jeter le titre.
+        while voice and voice.is_playing() and isinstance(voice.source, SourceFlux):
+            await asyncio.sleep(0.1)
         if not (voice and voice.is_connected()):
             logger.warning(
                 "music playback deferred: voice disconnected -> guild=%s track=%s",

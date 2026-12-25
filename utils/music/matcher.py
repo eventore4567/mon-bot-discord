@@ -155,6 +155,14 @@ MIN_ACCEPTABLE_SCORE = 0.45
 # titre sans rapport. On exige en plus une vraie proximité de titre dans ce cas.
 FREE_TEXT_MIN_TITLE_SIMILARITY = 0.55
 
+# « mets Star Trek » lançait un podcast d'1 h 13 : sans durée connue, un titre aussi long n'est
+# gardé que si la demande parle elle-même d'un format long.
+DUREE_MAX_SANS_PRECISION = 15 * 60
+_FORMAT_LONG_RE = re.compile(
+    r"\b(mix|mixtape|megamix|set|podcast|episode|playlist|compil\w*|album|integrale?|live|concert|radio"
+    r"|lo ?fi|ambiance|ambient|relax\w*|dormir|sleep|pluie|rain|heures?|hours?|\d+ ?h|long\w*|symphon\w*|opera)\b"
+)
+
 
 def pick_best(
     target: Track,
@@ -165,6 +173,9 @@ def pick_best(
     """Retourne le meilleur candidat, ou None si aucun ne dépasse le seuil minimum.
     `original_query` sert à détecter si l'utilisateur a lui-même demandé une variante
     (ex: recherche "toto africa remix" -> le mot "remix" n'est alors plus pénalisé)."""
+    texte_libre = target.artist is None and target.duration is None
+    if texte_libre and not _FORMAT_LONG_RE.search(normalize(f"{original_query} {target.title}")):
+        candidates = [c for c in candidates if (c.duration or 0) <= DUREE_MAX_SANS_PRECISION]
     if not candidates:
         return None
     requested_variants = detect_variants(original_query) | detect_variants(target.title)
@@ -176,7 +187,7 @@ def pick_best(
     best_score, best = scored[0]
     if best_score < MIN_ACCEPTABLE_SCORE:
         return None
-    if target.artist is None and target.duration is None:
+    if texte_libre:
         if _title_similarity(target.title, best.title) < FREE_TEXT_MIN_TITLE_SIMILARITY:
             return None
     best.match_score = best_score

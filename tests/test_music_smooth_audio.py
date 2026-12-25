@@ -19,7 +19,9 @@ def test_ffmpeg_music_defaults_enable_jitter_smoothing():
 
         assert "-reconnect 1" in before
         assert "-reconnect_streamed 1" in before
-        assert "-reconnect_at_eof 1" in before
+        # 25/12/2026 : ce test exigeait cette option, or elle rendait muets tous les titres HLS
+        # de SoundCloud (aucun son, puis « Coupure audio détectée »). Elle doit rester absente.
+        assert "reconnect_at_eof" not in before
         assert "-reconnect_delay_max 10" in before
         assert "-rw_timeout 15000000" in before
         assert "-ar 48000" in options

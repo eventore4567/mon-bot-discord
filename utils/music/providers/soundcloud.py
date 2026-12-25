@@ -189,35 +189,32 @@ class SoundCloudProvider(MusicProvider):
 
         flat_entries = [e for e in (listing.get("entries") or []) if e]
         results: list[Track] = []
-        for flat in flat_entries[:listing_limit]:
-            candidate_url = _candidate_page_url(flat)
-            if not candidate_url:
-                continue
-            try:
-                info = await self._extract(
-                    candidate_url,
-                    opts_override={"extract_flat": False, "noplaylist": True},
-                )
-            except TrackNotFound:
-                continue
-            except ProviderUnavailable as exc:
-                if _is_drm_reason(exc.reason):
+        urls = [url for flat in flat_entries[:listing_limit] if (url := _candidate_page_url(flat))]
+        # Par lots et en même temps : une page après l'autre, « mets … » prenait 12 s.
+        while urls and len(results) < limit:
+            lot, urls = urls[:limit], urls[limit:]
+            infos = await asyncio.gather(*(
+                self._extract(url, opts_override={"extract_flat": False, "noplaylist": True}) for url in lot
+            ), return_exceptions=True)
+            for candidate_url, info in zip(lot, infos):
+                if isinstance(info, TrackNotFound):
+                    continue
+                if isinstance(info, ProviderUnavailable) and _is_drm_reason(info.reason):
                     logger.info("SoundCloud DRM candidate skipped -> %s", candidate_url)
                     continue
-                # Erreur réseau/rate-limit/provider-wide : celle-ci doit bien mettre
-                # SoundCloud en cooldown via gather_candidates().
-                raise
+                if isinstance(info, BaseException):
+                    # Erreur réseau/rate-limit/provider-wide : celle-ci doit bien mettre
+                    # SoundCloud en cooldown via gather_candidates().
+                    raise info
 
-            entries = info.get("entries") if "entries" in info else [info]
-            for entry in (e for e in (entries or []) if e):
-                track = _entry_to_track(entry, requested_by=None)
-                if track.playable_url:
-                    results.append(track)
-                    break
-            if len(results) >= limit:
-                break
+                entries = info.get("entries") if "entries" in info else [info]
+                for entry in (e for e in (entries or []) if e):
+                    track = _entry_to_track(entry, requested_by=None)
+                    if track.playable_url:
+                        results.append(track)
+                        break
 
-        return results
+        return results[:limit]
 
     async def refresh_playable_url(self, track: Track) -> str:
         if not track.original_url:
