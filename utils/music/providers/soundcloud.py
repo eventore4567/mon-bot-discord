@@ -192,7 +192,8 @@ class SoundCloudProvider(MusicProvider):
         urls = [url for flat in flat_entries[:listing_limit] if (url := _candidate_page_url(flat))]
         # Par lots et en même temps : une page après l'autre, « mets … » prenait 12 s.
         while urls and len(results) < limit:
-            lot, urls = urls[:limit], urls[limit:]
+            manquants = limit - len(results)  # jamais plus : une page superflue en erreur perdrait tout
+            lot, urls = urls[:manquants], urls[manquants:]
             infos = await asyncio.gather(*(
                 self._extract(url, opts_override={"extract_flat": False, "noplaylist": True}) for url in lot
             ), return_exceptions=True)
@@ -214,7 +215,7 @@ class SoundCloudProvider(MusicProvider):
                         results.append(track)
                         break
 
-        return results[:limit]
+        return results
 
     async def refresh_playable_url(self, track: Track) -> str:
         if not track.original_url:

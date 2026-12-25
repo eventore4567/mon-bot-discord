@@ -179,6 +179,22 @@ class SoundCloudDrmFallbackTests(unittest.IsolatedAsyncioTestCase):
         pistes = await asyncio.wait_for(provider.search_playable(title="x", artist=None, duration=None), 2)
         self.assertEqual([p.original_url[-1] for p in pistes], ["0", "1", "2"])
 
+    async def test_une_page_superflue_en_erreur_ne_perd_pas_les_titres_trouves(self):
+        provider = SoundCloudProvider()
+
+        async def extraire(query, *, opts_override=None):
+            if query.startswith("scsearch"):
+                return {"entries": [{"webpage_url": f"https://soundcloud.com/x/{i}"} for i in range(4)]}
+            if query.endswith("0"):
+                raise ProviderUnavailable("soundcloud", "This video is DRM protected")
+            if query.endswith("3"):
+                raise ProviderUnavailable("soundcloud", "timeout")
+            return {"title": query, "webpage_url": query, "url": "https://stream.example/a"}
+
+        provider._extract = extraire
+        pistes = await provider.search_playable(title="x", artist=None, duration=None, limit=2)
+        self.assertEqual([p.original_url[-1] for p in pistes], ["1", "2"])
+
     async def test_all_drm_candidates_return_empty_without_provider_cooldown(self):
         provider = SoundCloudProvider()
         provider._extract = AsyncMock(
