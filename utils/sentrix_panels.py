@@ -528,6 +528,11 @@ class Panneau(discord.ui.LayoutView):
     """Panneau SentriX complet : bannière, titre, sections séparées, boutons."""
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item) -> None:
+        if isinstance(error, discord.NotFound) and error.code == 10062:
+            # Clic périmé : Discord refuse toute réponse, en tenter une lèverait la même erreur.
+            logger.warning("Clic périmé title=%s item=%s : %.1fs après le clic", self.titre, type(item).__name__,
+                           (discord.utils.utcnow() - interaction.created_at).total_seconds())
+            return
         logger.error("Action du panneau échouée title=%s item=%s", self.titre, type(item).__name__,
                      exc_info=(type(error), error, error.__traceback__))
         message = "Cette action a rencontré une erreur. Vérifiez son résultat dans le panneau avant de réessayer."
