@@ -32,6 +32,7 @@ class CompteurGroupe:
         self.nom = nom
         self._en_attente: dict[Hashable, int] = defaultdict(int)
         self._tache: asyncio.Task | None = None
+        self._verrou_vidage = asyncio.Lock()
 
     def ajouter(self, cle: Hashable, n: int = 1) -> None:
         if n <= 0:
@@ -50,6 +51,10 @@ class CompteurGroupe:
 
     async def vider(self) -> int:
         """Écrit tout ce qui attend ; rend le nombre de clés écrites."""
+        async with self._verrou_vidage:
+            return await self._vider_sous_verrou()
+
+    async def _vider_sous_verrou(self) -> int:
         lot, self._en_attente = self._en_attente, defaultdict(int)
         for cle, total in lot.items():
             try:
@@ -64,9 +69,14 @@ class CompteurGroupe:
             await self.vider()
 
     async def fermer(self) -> None:
-        if self._tache is not None and not self._tache.done():
-            self._tache.cancel()
-        await self.vider()
+        # Ne pas annuler le worker pendant un vidage : le lot courant a
+        # déjà quitté la file et son écriture peut être en cours.
+        async with self._verrou_vidage:
+            tache = self._tache
+            if tache is not None and not tache.done():
+                tache.cancel()
+                await asyncio.gather(tache, return_exceptions=True)
+            await self._vider_sous_verrou()
 
 
 __all__ = ["CompteurGroupe"]
