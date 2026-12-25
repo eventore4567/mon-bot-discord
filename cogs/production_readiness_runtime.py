@@ -397,7 +397,7 @@ async def _privacy_export(bot: commands.Bot, guild_id: int, user_id: int) -> dic
 async def _privacy_purge(bot: commands.Bot, guild_id: int, user_id: int) -> int:
     journal = getattr(bot, "_sentrix_activite", None)
     if journal is not None:
-        journal.oublier(guild_id, user_id)
+        await journal.oublier(guild_id, user_id)
     total = 0
     for table in PURGE_TABLES:
         if not await _table_exists(bot, table):

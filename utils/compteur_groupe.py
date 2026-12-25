@@ -32,6 +32,8 @@ class CompteurGroupe:
         self.nom = nom
         self._en_attente: dict[Hashable, int] = defaultdict(int)
         self._tache: asyncio.Task | None = None
+        # Tenu pendant chaque écriture : ni arrêt ni effacement au milieu d'une d'elles.
+        self._verrou = asyncio.Lock()
 
     def ajouter(self, cle: Hashable, n: int = 1) -> None:
         if n <= 0:
@@ -45,23 +47,29 @@ class CompteurGroupe:
             except RuntimeError:
                 pass  # hors boucle (tests synchrones) : vider() écrira
 
-    def retirer(self, choisir: Callable[[Any], bool]) -> None:
-        """Oublie les clés choisies avant leur écriture (effacement de données)."""
-        for cle in [c for c in self._en_attente if choisir(c)]:
-            del self._en_attente[cle]
+    async def retirer(self, choisir: Callable[[Any], bool]) -> None:
+        """Oublie les clés choisies ; au retour, plus aucune écriture ancienne ne peut arriver."""
+        async with self._verrou:
+            for cle in [c for c in self._en_attente if choisir(c)]:
+                del self._en_attente[cle]
 
     def en_attente(self) -> dict:
         return dict(self._en_attente)
 
     async def vider(self) -> int:
         """Écrit tout ce qui attend ; rend le nombre de clés écrites."""
-        lot, self._en_attente = self._en_attente, defaultdict(int)
-        for cle, total in lot.items():
-            try:
-                await self._ecrire(cle, total)
-            except Exception:
-                logger.exception("%s : écriture impossible pour %s (+%s)", self.nom, cle, total)
-        return len(lot)
+        ecrites = 0
+        for cle in list(self._en_attente):
+            async with self._verrou:
+                total = self._en_attente.pop(cle, 0)
+                if not total:
+                    continue
+                ecrites += 1
+                try:
+                    await self._ecrire(cle, total)
+                except Exception:
+                    logger.exception("%s : écriture impossible pour %s (+%s)", self.nom, cle, total)
+        return ecrites
 
     async def _boucle(self) -> None:
         while self._en_attente:
@@ -70,7 +78,8 @@ class CompteurGroupe:
 
     async def fermer(self) -> None:
         if self._tache is not None and not self._tache.done():
-            self._tache.cancel()
+            async with self._verrou:
+                self._tache.cancel()
         await self.vider()
 
 

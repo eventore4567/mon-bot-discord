@@ -1398,7 +1398,7 @@ class PlatformV4(commands.Cog):
                 raise ValueError("Annulez d'abord vos ventes et échanges en cours avant de supprimer vos données économiques.")
             journal = getattr(self.bot, "_sentrix_activite", None)
             if journal is not None:
-                journal.oublier(guild_id, user_id)
+                await journal.oublier(guild_id, user_id)
             for name, sql in deletions:
                 try:
                     cur = await self.bot.db.execute(sql, (guild_id, user_id))

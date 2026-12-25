@@ -32,7 +32,8 @@ def _haut_d_axe(maximum: int) -> int:
     return next(base * m for m in (1, 2, 5, 10) if base * m >= maximum)
 
 
-def dessiner(jours: Sequence[tuple[date, int, int]], periode: int, mesures: Sequence[int] = (0, 1)) -> bytes:
+def dessiner(jours: Sequence[tuple[date, int, int]], periode: int, mesures: Sequence[int] = (0, 1),
+             anglais: bool = False) -> bytes:
     """PNG. ``jours`` = (date, messages, secondes) ; un graphique par mesure, jamais deux échelles."""
     image = Image.new("RGB", (_LARGEUR, _HAUTEUR * len(mesures) + 20), _FOND)
     d = ImageDraw.Draw(image)
@@ -44,10 +45,11 @@ def dessiner(jours: Sequence[tuple[date, int, int]], periode: int, mesures: Sequ
         sommet, base = haut + 50, haut + 175
         couleur = _COULEURS[mesure]
         eteint = tuple((c + 2 * f) // 3 for c, f in zip(couleur, _FOND))
-        d.text((30, haut), "Vocal par jour" if mesure else "Messages par jour", font=gras, fill=_TEXTE)
+        titres = ("Messages per day", "Voice per day") if anglais else ("Messages par jour", "Vocal par jour")
+        d.text((30, haut), titres[mesure], font=gras, fill=_TEXTE)
         valeurs = [j[1 + mesure] for j in jours]
         if not any(valeurs):
-            d.text((_LARGEUR / 2, (sommet + base) / 2), "Aucune activité enregistrée", font=petit, fill=_DISCRET, anchor="mm")
+            d.text((_LARGEUR / 2, (sommet + base) / 2), "No activity recorded" if anglais else "Aucune activité enregistrée", font=petit, fill=_DISCRET, anchor="mm")
         else:
             unite = (3600 if max(valeurs) > 3600 else 60) if mesure else 1
             axe = _haut_d_axe(math.ceil(max(valeurs) / unite)) * unite

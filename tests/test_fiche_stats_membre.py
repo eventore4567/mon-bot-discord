@@ -1,6 +1,7 @@
 """Fiche /stats du 25/12/2026 : activité par jour, vocal conservé, salons privés tus."""
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
@@ -54,7 +55,8 @@ async def monde(tmp_path):
     guild.roles.append(guild.default_role)
 
     def salon(sid, public=True):
-        return Salon(id=sid, guild=guild, members=[], overwrites={}, public=public, mention=f"<#{sid}>")
+        regles = {} if public else {guild.default_role: NS(view_channel=False)}
+        return Salon(id=sid, guild=guild, members=[], overwrites=regles, public=public, mention=f"<#{sid}>")
 
     general, prive, vocal, vocal2 = salon(1), salon(2, public=False), salon(3), salon(4)
     guild.voice_channels += [vocal, vocal2]
@@ -239,8 +241,46 @@ async def test_boutons_periode_et_actualiser(monde):
         assert boutons[f"statsper:{periode}"].disabled
         panneau = interaction.edit_original_response.await_args.kwargs["view"]
         rangees = [[b.custom_id for b in r.children] for r in panneau.walk_children() if isinstance(r, discord.ui.ActionRow)]
+        [image] = interaction.edit_original_response.await_args.kwargs["attachments"]
+        assert image.filename == "activite.png"
         assert rangees == [["statsnav:activite", "statsnav:stats", "statsnav:rank"],
                            ["statsper:1", "statsper:7", "statsper:14", "statsper:refresh"]]
+
+
+@pytest.mark.asyncio
+async def test_effacement_pendant_une_ecriture(monde):
+    """L'écriture déjà partie doit finir AVANT le DELETE, pas après."""
+    w = monde
+    journal = w.cog._activite()
+    journal.message(G, w.general, U)
+    ecrire_jour, partie = journal._jours._ecrire, asyncio.Event()
+
+    async def lente(cle, n):
+        partie.set()
+        await asyncio.sleep(0.05)
+        await ecrire_jour(cle, n)
+
+    journal._jours._ecrire = lente
+    tache = asyncio.create_task(journal._jours.vider())
+    await partie.wait()
+    await journal.oublier(G, U)
+    await w.db.execute("DELETE FROM member_activity_daily WHERE guild_id=? AND user_id=?", (G, U))
+    await tache
+    assert await w.db.fetchall("SELECT * FROM member_activity_daily") == []
+
+
+def test_salon_cache_par_cumul_de_roles():
+    """Un refus sur un rôle cache le salon même si chaque rôle seul semble l'autoriser."""
+    from services.activite_membres import salon_montrable
+
+    tous, a, b = discord.Object(G), discord.Object(31), discord.Object(32)
+    guild = NS(default_role=tous, roles=[tous, a, b])
+    refus, accord = NS(view_channel=False), NS(view_channel=True)
+    salon = Salon(id=1, guild=guild, public=True, overwrites={b: refus})
+    ici = Salon(id=2, guild=guild, public=True, overwrites={b: refus, a: accord})
+    assert not salon_montrable(salon, ici)  # rôles A+B : voit « ici », pas « salon »
+    ici.overwrites = {b: refus}
+    assert salon_montrable(salon, ici)
 
 
 @pytest.mark.asyncio

@@ -1081,9 +1081,12 @@ class Levels(commands.Cog, name="Levels"):
             image="attachment://activite.png" if visibles else None,
         )
         if visibles:
+            from cogs import language_runtime
             from utils.graphique_activite import dessiner
 
-            image = await asyncio.to_thread(dessiner, fiche["jours"], periode, tuple(m[2] for m in visibles))
+            anglais = language_runtime.cached_language(self.bot, guild.id) == language_runtime.LANG_EN
+            image = await asyncio.to_thread(
+                dessiner, fiche["jours"], periode, tuple(m[2] for m in visibles), anglais)
             panneau._local_game_animation = ("activite.png", image)
         return panneau
 
@@ -1292,7 +1295,7 @@ class Levels(commands.Cog, name="Levels"):
 
     async def _send_stats(self, ctx: commands.Context, membre: discord.Member = None):
         # Correction : /stats enchaîne une dizaine de requêtes (get_member_statistics
-        # interroge levels, message_counts, voice_totals, voice_sessions, economy,
+        # interroge levels, message_counts, voice_totals, economy,
         # réputation, level_roles...). Sans defer(), Discord n'attend que 3 secondes avant
         # d'afficher "Cette interaction a échoué" à l'utilisateur — c'est très exactement
         # ce qui donnait l'impression que /stats et /level "ne se chargent pas" ou "prennent

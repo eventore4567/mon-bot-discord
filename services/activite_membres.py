@@ -143,6 +143,7 @@ class JournalActivite:
             connectes = {m.id for salon in salons for m in salon.members}
             for cle in [c for c in self._vocal if c[0] == guild.id and c[1] not in connectes]:
                 self._arreter(cle, time.time())
+        logger.info("Suivi vocal repris : %s membre(s) en vocal.", len(self._vocal))
         if self._tache is None or self._tache.done():
             self._tache = asyncio.create_task(self._boucle(), name="sentrix:activite-membres")
 
@@ -161,24 +162,26 @@ class JournalActivite:
         jour = jour_de(time.time())
         if self._purge_faite != jour:
             await self.bot.db.execute("DELETE FROM member_activity_daily WHERE day <= ?", (jour - JOURS_CONSERVES,))
+            await self.bot.db.execute("DELETE FROM voice_sessions")  # restes de l'ancien suivi, lus par personne
             self._purge_faite = jour
 
     async def fermer(self) -> None:
         if self._tache is not None:
             self._tache.cancel()
-        maintenant = time.time()
+        maintenant, suivis = time.time(), len(self._vocal)
         for cle in list(self._vocal):
             self._arreter(cle, maintenant)
         await self._jours.fermer()
         await self._totaux.fermer()
+        logger.info("Suivi vocal soldé à la fermeture : %s membre(s).", suivis)
 
-    def oublier(self, guild_id: int, user_id: int) -> None:
-        """Effacement demandé par le membre : rien de ce qui attend ne doit être réécrit."""
+    async def oublier(self, guild_id: int, user_id: int) -> None:
+        """Effacement demandé par le membre, à appeler AVANT les DELETE."""
         cle = (guild_id, user_id)
-        self._jours.retirer(lambda c: c[:2] == cle)
-        self._totaux.retirer(lambda c: c == cle)
         if cle in self._vocal:
             self._vocal[cle] = (self._vocal[cle][0], time.time())
+        await self._jours.retirer(lambda c: c[:2] == cle)
+        await self._totaux.retirer(lambda c: c == cle)
 
     # ------------------------------------------------------------ lecture
 
@@ -262,19 +265,20 @@ def salon_montrable(salon, ou) -> bool:
     if salon.id == ou.id:
         return True
     guild = salon.guild
+    lecture = ou.overwrites
+    if salon.overwrites == lecture:
+        return True
+    # Un refus visant un rôle ou un membre dépend du cumul des rôles de chacun : dans le
+    # doute, on tait. Sans lui, voir par UN de ses rôles suffit, d'où le test rôle par rôle.
+    if any(r.view_channel is False for c, r in salon.overwrites.items() if c != guild.default_role):
+        return False
     for role in guild.roles:  # @everyone compris
         if ou.permissions_for(role).view_channel and not salon.permissions_for(role).view_channel:
             return False
-    lecture = getattr(ou, "overwrites", None) or {}
-    for cible, regle in salon.overwrites.items():
-        if cible != guild.default_role and regle.view_channel is False:
-            ici = lecture.get(cible)
-            if ici is None or ici.view_channel is not False:
-                return False
-    return all(
-        salon.permissions_for(cible).view_channel
+    return all(  # accès donné nommément ici ; membre hors cache : on tait
+        isinstance(cible, discord.Member) and salon.permissions_for(cible).view_channel
         for cible, regle in lecture.items()
-        if isinstance(cible, discord.Member) and regle.view_channel
+        if regle.view_channel and cible not in guild.roles
     )
 
 
