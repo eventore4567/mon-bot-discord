@@ -235,6 +235,33 @@ def _classify_engine_error(exc: MusicEngineError) -> tuple[str, str]:
     return "Lecture impossible", "Une erreur est survenue pendant la résolution de ce morceau."
 
 
+async def _accuser(interaction, **kwargs) -> bool:
+    """Accuse réception du clic ; False si Discord l'a déjà périmé (3 s dépassées).
+
+    Le geste demandé doit alors quand même se faire. L'âge à l'arrivée distingue un clic
+    reçu en retard d'une réponse lente de Discord (25/12/2026 : cause indécidable sans lui).
+    """
+    age = (discord.utils.utcnow() - interaction.created_at).total_seconds()
+    debut = time.monotonic()
+    try:
+        await interaction.response.defer(**kwargs)
+        return True
+    except discord.NotFound as exc:
+        if exc.code != 10062:
+            raise
+        logger.warning("Clic musique périmé guild=%s : reçu %.1fs après le clic, accusé refusé en %.1fs",
+                       interaction.guild_id, age, time.monotonic() - debut)
+        return False
+
+
+async def _confirmer(interaction, accuse: bool, message: str) -> None:
+    """Confirmation courte ; dans le salon quand le clic périmé interdit une réponse privée."""
+    if accuse:
+        await interaction.followup.send(message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+    elif interaction.channel is not None:
+        await panels.texte_court(interaction.channel, message, supprimer_apres=6)
+
+
 async def _music_control_error(interaction, error):
     logger.error("Contrôle musique échoué guild=%s", interaction.guild_id,
                  exc_info=(type(error), error, error.__traceback__))
@@ -268,7 +295,7 @@ class MusicSearchModal(discord.ui.Modal, title="Choisir une musique"):
                 "Le lecteur musique est indisponible pour le moment.",
                 ephemeral=True,
             )
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        accuse = await _accuser(interaction, ephemeral=True, thinking=True)
         ok, message = await music.play_from_voice_panel(
             interaction.guild,
             interaction.user,
@@ -276,12 +303,7 @@ class MusicSearchModal(discord.ui.Modal, title="Choisir une musique"):
             str(self.recherche.value or "").strip(),
             text_channel=interaction.channel,
         )
-        await panels.texte_court(
-            interaction,
-            message,
-            ephemere=True,
-            supprimer_apres=6,
-        )
+        await _confirmer(interaction, accuse, message)
 
 
 class MusicControlsModal(discord.ui.Modal, title="Régler le lecteur"):
@@ -319,14 +341,14 @@ class MusicControlsModal(discord.ui.Modal, title="Régler le lecteur"):
                     raise ValueError
         except (TypeError, ValueError):
             return await interaction.response.send_message("Volume : 0 à 100. La position doit être dans la durée du titre (ex. 1:30), hors direct.", ephemeral=True)
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        accuse = await _accuser(interaction, ephemeral=True, thinking=True)
         if position is not None and not await self.music._seek_queue(queue, position):
-            return await interaction.followup.send("Le déplacement a échoué : la source audio est indisponible. Le volume n’a pas été modifié.", ephemeral=True)
+            return await _confirmer(interaction, accuse, "Le déplacement a échoué : la source audio est indisponible. Le volume n’a pas été modifié.")
         queue.volume = volume / 100
         source = getattr(queue.voice_client, "source", None)
         if source is not None and hasattr(source, "volume"):
             source.volume = queue.volume
-        await interaction.followup.send("Réglages appliqués au lecteur." + (f" Position : {premium_style.format_duration(position)}." if position is not None else ""), ephemeral=True)
+        await _confirmer(interaction, accuse, "Réglages appliqués au lecteur." + (f" Position : {premium_style.format_duration(position)}." if position is not None else ""))
 
 
 class MusicVoicePanel(discord.ui.View):
@@ -758,10 +780,12 @@ class Music(commands.Cog, name="Music"):
     def _lecteur_du_salon(self, guild_id: int, channel_id: int):
         return self._lecteurs_par_salon().get((int(guild_id), int(channel_id)))
 
-    async def _refresh_player(self, interaction, queue):
-        if not interaction.response.is_done():
-            await interaction.response.defer()
+    async def _refresh_player(self, interaction, queue, *, accuse: bool = True):
         panel = self._music_player_panel(queue)
+        if not accuse:  # clic périmé : seul le message lui-même reste modifiable
+            await interaction.message.edit(view=panel, attachments=panel.fichiers(),
+                                           allowed_mentions=discord.AllowedMentions.none())
+            return
         await interaction.edit_original_response(
             content=None, embeds=[], view=panel, attachments=panel.fichiers(),
             allowed_mentions=discord.AllowedMentions.none(),
@@ -837,7 +861,7 @@ class Music(commands.Cog, name="Music"):
                 return await interaction.response.send_modal(MusicControlsModal(self, active.guild_id))
             if name == "queue":
                 return await panels.envoyer(interaction, self._music_queue_panel(active), ephemere=True)
-            await interaction.response.defer()
+            accuse = await _accuser(interaction)
             if name == "pause":
                 if not self._pause_queue(active):
                     self._resume_queue(active)
@@ -852,7 +876,7 @@ class Music(commands.Cog, name="Music"):
             elif name == "shuffle":
                 import random
                 random.shuffle(active.tracks)
-            await self._refresh_player(interaction, active)
+            await self._refresh_player(interaction, active, accuse=accuse)
 
         def button(label, name, *, disabled=False, style=discord.ButtonStyle.secondary):
             async def callback(interaction):

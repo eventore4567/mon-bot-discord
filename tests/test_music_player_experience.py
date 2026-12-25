@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 import pytest
 
-from cogs.music import GuildMusicQueue, Music, MusicControlsModal
+from cogs.music import GuildMusicQueue, Music, MusicControlsModal, MusicSearchModal
 from utils.music import Track, ResolvedRequest
 from utils import sentrix_panels as panels
 from test_music_cog import _FakeVoiceClient, _FakeVoiceChannel
@@ -24,7 +24,7 @@ def _interaction(channel_id=10):
     async def defer(**_kwargs):
         state["done"] = True
     return SimpleNamespace(
-        guild_id=1, guild=SimpleNamespace(id=1, voice_client=None),
+        guild_id=1, guild=SimpleNamespace(id=1, voice_client=None), created_at=discord.utils.utcnow(),
         user=SimpleNamespace(id=5, voice=SimpleNamespace(channel=SimpleNamespace(id=channel_id))),
         response=SimpleNamespace(is_done=lambda: state["done"], defer=AsyncMock(side_effect=defer), send_message=AsyncMock(), send_modal=AsyncMock(), edit_message=AsyncMock()),
         edit_original_response=AsyncMock(), followup=SimpleNamespace(send=AsyncMock()),
@@ -271,3 +271,47 @@ async def test_idle_player_receives_final_update_then_stops_refreshing():
     with patch("cogs.music.time.monotonic", return_value=music._player_activity[(1, 11)][0] + 901):
         await Music._player_refresher.coro(music)
     assert not music._player_messages
+
+
+def _clic_perime(interaction):
+    refus = discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), {"code": 10062, "message": "Unknown interaction"})
+    interaction.response.defer = AsyncMock(side_effect=refus)
+    interaction.message = SimpleNamespace(edit=AsyncMock())
+    interaction.channel = SimpleNamespace(id=10)
+    return refus
+
+
+@pytest.mark.asyncio
+async def test_un_clic_perime_agit_quand_meme_et_actualise_le_lecteur():
+    music = _music()
+    queue = _active(music)
+    interaction = _interaction()
+    _clic_perime(interaction)
+    await _button(music._music_player_panel(queue), "autoplay").callback(interaction)
+    assert queue.autoplay is True
+    interaction.message.edit.assert_awaited_once()
+    interaction.edit_original_response.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_une_recherche_perimee_ajoute_le_titre_et_le_dit_dans_le_salon():
+    music = SimpleNamespace(play_from_voice_panel=AsyncMock(return_value=(True, "Titre ajouté.")))
+    modal = MusicSearchModal(SimpleNamespace(get_cog=lambda _n: music), 1, 10)
+    modal.recherche._value = "Dowakee"
+    interaction = _interaction()
+    _clic_perime(interaction)
+    with patch.object(panels, "texte_court", AsyncMock()) as dit:
+        await modal.on_submit(interaction)
+    music.play_from_voice_panel.assert_awaited_once()
+    dit.assert_awaited_once()
+    assert dit.await_args.args == (interaction.channel, "Titre ajouté.")
+
+
+@pytest.mark.asyncio
+async def test_un_panneau_ne_repond_pas_a_un_clic_perime():
+    music = _music()
+    interaction = _interaction()
+    refus = _clic_perime(interaction)
+    interaction.response.send_message = AsyncMock(side_effect=refus)
+    await music._music_player_panel(_active(music)).on_error(interaction, refus, discord.ui.Button())
+    interaction.response.send_message.assert_not_awaited()

@@ -22,6 +22,7 @@ import time
 import types
 from typing import Any
 
+import discord
 from discord.ext import commands
 
 from utils.voix_reception import ClientVocal
@@ -217,7 +218,14 @@ class PersistentVoiceState:
                     if text_channel is not None and hasattr(text_channel, "send"):
                         queue.text_channel = text_channel
 
-                vc = getattr(guild, "voice_client", None) or getattr(queue, "voice_client", None)
+                vc = getattr(guild, "voice_client", None)
+                if vc is None and queue.voice_client is not None:
+                    if queue.voice_client.is_connected():
+                        vc = queue.voice_client
+                    else:
+                        # discord.py a déjà fermé cette connexion (SentriX sorti du salon). La
+                        # refermer attendait 30 s une confirmation qui ne vient jamais (25/12/2026).
+                        queue.voice_client = None
                 if vc is not None:
                     try:
                         if vc.is_connected():
@@ -357,6 +365,19 @@ class PersistentVoiceState:
     async def on_ready(self) -> None:
         await self.restore_all()
 
+    async def _noter_sortie(self, guild: Any, salon: Any) -> None:
+        """Dit QUI a sorti SentriX : sans cela, une coupure passe pour une panne."""
+        if not await self.is_pinned(guild.id):
+            return  # /music leave ou désactivation : départ voulu
+        from cogs.voice_logs_v2 import _auteur_vocal
+
+        await asyncio.sleep(1)  # le journal d'audit arrive après l'événement vocal
+        par = await _auteur_vocal(guild, discord.AuditLogAction.member_disconnect, self.bot.user.id)
+        logger.warning(
+            "SentriX sorti du vocal -> guild=%s channel=%s par=%s",
+            guild.id, salon.id, par.id if par is not None else "inconnu (Discord ou audit illisible)",
+        )
+
     async def on_voice_state_update(self, member: Any, before: Any, after: Any) -> None:
         user = getattr(self.bot, "user", None)
         if user is None or getattr(member, "id", None) != getattr(user, "id", None):
@@ -369,6 +390,8 @@ class PersistentVoiceState:
         # Un départ externe, crash ou failover ne supprime JAMAIS l'épingle : le
         # watchdog rétablira la connexion. Seul /music leave appelle forget().
         channel = getattr(after, "channel", None)
+        if channel is None and getattr(before, "channel", None) is not None:
+            await self._noter_sortie(guild, before.channel)
         if channel is not None:
             self._disconnected_since.pop(int(guild.id), None)
             queue = self.cog.get_queue(guild.id)
