@@ -11,6 +11,7 @@ Aucun test ici ne touche au réseau réel.
 """
 from __future__ import annotations
 
+import asyncio
 import unittest
 from unittest.mock import AsyncMock
 
@@ -161,6 +162,38 @@ class SoundCloudDrmFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(results[0].playback_provider, "soundcloud")
         self.assertEqual(results[0].original_url, "https://soundcloud.com/example/ok")
         self.assertFalse(provider.is_temporarily_unavailable)
+
+    async def test_les_pages_sont_lues_en_meme_temps(self):
+        # 25/12/2026 : l'une après l'autre, une demande prenait 12 s.
+        provider, ouvertes = SoundCloudProvider(), []
+
+        async def extraire(query, *, opts_override=None):
+            if query.startswith("scsearch"):
+                return {"entries": [{"webpage_url": f"https://soundcloud.com/x/{i}"} for i in range(3)]}
+            ouvertes.append(query)
+            while len(ouvertes) < 3:
+                await asyncio.sleep(0)
+            return {"title": query, "webpage_url": query, "url": "https://stream.example/a"}
+
+        provider._extract = extraire
+        pistes = await asyncio.wait_for(provider.search_playable(title="x", artist=None, duration=None), 2)
+        self.assertEqual([p.original_url[-1] for p in pistes], ["0", "1", "2"])
+
+    async def test_une_page_superflue_en_erreur_ne_perd_pas_les_titres_trouves(self):
+        provider = SoundCloudProvider()
+
+        async def extraire(query, *, opts_override=None):
+            if query.startswith("scsearch"):
+                return {"entries": [{"webpage_url": f"https://soundcloud.com/x/{i}"} for i in range(4)]}
+            if query.endswith("0"):
+                raise ProviderUnavailable("soundcloud", "This video is DRM protected")
+            if query.endswith("3"):
+                raise ProviderUnavailable("soundcloud", "timeout")
+            return {"title": query, "webpage_url": query, "url": "https://stream.example/a"}
+
+        provider._extract = extraire
+        pistes = await provider.search_playable(title="x", artist=None, duration=None, limit=2)
+        self.assertEqual([p.original_url[-1] for p in pistes], ["1", "2"])
 
     async def test_all_drm_candidates_return_empty_without_provider_cooldown(self):
         provider = SoundCloudProvider()

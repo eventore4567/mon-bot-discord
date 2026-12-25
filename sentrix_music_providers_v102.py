@@ -45,7 +45,9 @@ _ORIGINAL_ADD_COG = None
 # On évite volontairement ``-fflags nobuffer`` : il diminuerait la marge anti-jitter.
 _SMOOTH_FFMPEG_OPTIONS = {
     "before_options": (
-        "-reconnect 1 -reconnect_streamed 1 -reconnect_at_eof 1 "
+        # Jamais ``-reconnect_at_eof`` : la fin normale de la liste d'un flux HLS (SoundCloud)
+        # passe pour une coupure, FFmpeg la rouvre sans fin et aucun son ne sort (25/12/2026).
+        "-reconnect 1 -reconnect_streamed 1 "
         "-reconnect_delay_max 10 -rw_timeout 15000000"
     ),
     "options": "-vn -ar 48000 -ac 2 -af aresample=48000:async=1000:first_pts=0",

@@ -305,6 +305,37 @@ class TwoGuildsSimultaneousMusicTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(queue.current, track)
         self.assertIs(voice.source, source)
 
+    async def test_un_titre_pret_pendant_que_sentrix_parle_attend_la_fin_de_sa_phrase(self):
+        # 25/12/2026 : il était jeté comme « indisponible » (« Already playing audio »).
+        from utils.voix_reception import SourceFlux
+
+        class Voix(_FakeVoiceClient):
+            def play(self, source, *, after=None):
+                if self.is_playing():
+                    raise discord.ClientException("Already playing audio.")
+                super().play(source, after=after)
+
+        queue = self.cog.get_queue(7575)
+        del self.cog._play_track  # la vraie lecture, pas celle de asyncSetUp
+        voice = queue.voice_client = Voix(_FakeVoiceChannel(75))
+        queue.text_channel = SimpleNamespace(send=AsyncMock())
+        voice.play(SourceFlux())
+        track = Track(title="Demandé à l'oral", artist="A", duration=180)
+        queue.tracks = [track]
+        self.cog.manager = SimpleNamespace(refresh_playable_url=AsyncMock(return_value="https://x.example/a"))
+        muet = SimpleNamespace(underruns=0, volume=1.0, cleanup=lambda: None)
+        with (
+            patch("cogs.music.discord.FFmpegPCMAudio", return_value=muet),
+            patch("cogs.music.BufferedPCMAudio", return_value=muet),
+            patch("cogs.music.discord.PCMVolumeTransformer", return_value=muet),
+        ):
+            avance = asyncio.create_task(self.cog._advance(queue))
+            await asyncio.sleep(0.05)
+            voice._playing = False
+            await asyncio.wait_for(avance, 2)
+        self.assertIs(queue.current, track)
+        queue.text_channel.send.assert_not_awaited()
+
     async def test_sentrix_music_card_has_live_state_and_real_controls(self):
         queue = self.cog.get_queue(7474)
         queue.current = Track(

@@ -466,6 +466,36 @@ def test_repond_quand_la_phrase_commence_par_son_nom(scene, texte):
     assert "kam : on joue à quoi ce soir" in scene.cog.parler.await_args.args[2]
 
 
+def test_reconnait_son_nom_mal_transcrit_mais_pas_les_mots_voisins():
+    # 25/12/2026 : « Sentryx » (écrit ainsi par la transcription) ne le réveillait pas, et
+    # « c'est SentriX qui… » le faisait parler pour rien.
+    appels = ("Sentryx, est-ce que je peux mettre du son", "Santrix mets pause", "Saint-Rix, coupe", "Cendrix, stop",
+              "Sentrex, volume", "Sen-Tryx ?", "Euh, bon, SentriX, mets Ninho", "S'il te plaît SentriX",
+              "SentriX est-ce que tu dors", "SentriX il est quelle heure")
+    autres = ("c'est SentriX qui l'a banni", "je crois SentriX dort", "SentriX est bugué", "SentriX n'entend rien",
+              "Cédric, viens", "Hendrix c'est lourd", "regarde ce T-Rex", "c'est triste", "sans risque")
+    assert [t for t in appels if not voix_ia._APPEL.search(t)] == []
+    assert [t for t in autres if voix_ia._APPEL.search(t)] == []
+
+
+def test_une_reponse_ne_peut_pas_durer(scene, monkeypatch):
+    Socket = _fausse_voix(monkeypatch)
+    Socket.envois.clear()
+    asyncio.run(voix_ia.VoixIA.parler(scene.cog, scene.vc, voix_ia.CONSIGNE, "salut"))
+    assert Socket.envois[-1]["response"]["max_output_tokens"] <= 400  # 20 s de voix
+    assert "UNE seule phrase" in Socket.envois[0]["session"]["instructions"]
+
+
+def test_un_titre_deja_en_train_de_se_lancer_n_est_pas_double(scene):
+    async def scenario():
+        verrou = asyncio.Lock()
+        scene.musique.queues[2] = SimpleNamespace(tracks=[1], current=None, advance_lock=verrou)
+        async with verrou:
+            await scene.cog.rendre_la_musique(scene.guild)
+    asyncio.run(scenario())
+    scene.musique._advance.assert_not_awaited()
+
+
 def test_se_tait_si_on_parle_de_lui_ou_apres_une_reponse(scene):
     # 23/12/2026 : « SentriX ? » tout seul attend désormais une suite (voir le test suivant),
     # la phrase d'appel est donc complète ici.
@@ -638,7 +668,8 @@ def test_une_demande_orale_qui_change_le_serveur_demande_un_clic(vocal):
 
 
 def test_la_musique_demandee_pendant_la_reponse_demarre_apres(scene):
-    file = SimpleNamespace(tracks=[1], current=None, keep_connected=False, voice_client=None)
+    file = SimpleNamespace(tracks=[1], current=None, keep_connected=False, voice_client=None,
+                           advance_lock=asyncio.Lock())
     scene.musique.queues[2] = file
     jouer(scene, _dire(scene, "SentriX raconte"))
     scene.musique._advance.assert_awaited_once_with(file)
@@ -652,7 +683,8 @@ def test_plafond_atteint_n_envoie_plus_rien_et_le_dit_une_fois(scene, monkeypatc
 
 
 def test_la_musique_demarre_aussi_si_la_voix_echoue(scene):
-    file = SimpleNamespace(tracks=[1], current=None, keep_connected=False, voice_client=None)
+    file = SimpleNamespace(tracks=[1], current=None, keep_connected=False, voice_client=None,
+                           advance_lock=asyncio.Lock())
     scene.musique.queues[2] = file
     scene.cog.parler.side_effect = RuntimeError("OpenAI en panne")
     jouer(scene, _dire(scene, "SentriX raconte"))

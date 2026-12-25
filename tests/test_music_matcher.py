@@ -104,6 +104,14 @@ class PickBestTests(unittest.TestCase):
         best = matcher.pick_best(target, [candidate], original_query=query)
         self.assertIs(best, candidate)
 
+    def test_un_podcast_ne_remplace_pas_une_musique_sauf_demande_d_un_format_long(self):
+        # 25/12/2026 : « mets Star Trek » lançait « Pod Trek #12 » (1 h 13).
+        def choisir(query, titre):
+            podcast = Track(title=titre, duration=4380, playable_url="a")
+            return matcher.pick_best(Track(title=query), [podcast], original_query=query)
+        self.assertIsNone(choisir("le futur de Star Trek", "Pod Trek #12 - Le futur de Star Trek"))
+        self.assertIsNotNone(choisir("lofi mix 1h", "Lofi Mix 1h"))
+
 
 if __name__ == "__main__":
     unittest.main()
