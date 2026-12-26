@@ -591,11 +591,11 @@ class EngagementSuite(commands.Cog):
                 embed = message.embeds[0] if message.embeds else discord.Embed()
                 embed.title = f"Suggestion #{suggestion_id} — {status.replace('_', ' ').title()}"
                 embed.color = discord.Color.green() if status in {"accepted", "done"} else (discord.Color.red() if status == "refused" else discord.Color.blurple())
+                existing = [f for f in embed.fields if f.name != "Réponse du staff"]
+                embed.clear_fields()
+                for field in existing:
+                    embed.add_field(name=field.name, value=field.value, inline=field.inline)
                 if note:
-                    existing = [f for f in embed.fields if f.name != "Réponse du staff"]
-                    embed.clear_fields()
-                    for field in existing:
-                        embed.add_field(name=field.name, value=field.value, inline=field.inline)
                     embed.add_field(name="Réponse du staff", value=str(note)[:1024], inline=False)
                 await message.edit(embed=embed)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
