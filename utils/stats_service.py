@@ -110,13 +110,11 @@ async def _profile_snapshot(db, guild_id: int, user_id: int):
           COALESCE((SELECT xp FROM levels WHERE guild_id=? AND user_id=?), 0) AS xp,
           COALESCE((SELECT count FROM message_counts WHERE guild_id=? AND user_id=?), 0) AS message_count,
           COALESCE((SELECT seconds FROM voice_totals WHERE guild_id=? AND user_id=?), 0) AS voice_seconds,
-          (SELECT joined_at FROM voice_sessions WHERE guild_id=? AND user_id=?) AS voice_joined_at,
           COALESCE((SELECT cash FROM economy WHERE guild_id=? AND user_id=?), 0) AS cash,
           COALESCE((SELECT bank FROM economy WHERE guild_id=? AND user_id=?), 0) AS bank,
           COALESCE((SELECT reputation FROM profiles WHERE guild_id=? AND user_id=?), 0) AS reputation
         """,
         (
-            guild_id, user_id,
             guild_id, user_id,
             guild_id, user_id,
             guild_id, user_id,
@@ -140,14 +138,13 @@ async def get_member_statistics(bot, guild: discord.Guild, member: discord.Membe
     current_level_xp = int(snapshot["xp"] if snapshot else 0)
     message_count = int(snapshot["message_count"] if snapshot else 0)
     voice_time = int(snapshot["voice_seconds"] if snapshot else 0)
-    voice_joined_at = snapshot["voice_joined_at"] if snapshot else None
     wallet = int(snapshot["cash"] if snapshot else 0)
     bank = int(snapshot["bank"] if snapshot else 0)
     reputation = int(snapshot["reputation"] if snapshot else 0)
 
-    if voice_joined_at:
-        from database.db import now as _now
-        voice_time += max(0, _now() - int(voice_joined_at))
+    journal = getattr(bot, "_sentrix_activite", None)
+    if journal is not None:
+        voice_time += journal.vocal_non_ecrit(guild.id, member.id)
 
     required_xp = xp_required_for_level(current_level)
     has_activity = not (current_level == 0 and current_level_xp == 0 and message_count == 0)

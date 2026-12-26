@@ -349,7 +349,7 @@ CATALOG: tuple[SlashEntry, ...] = (
     _e("fun hack", "hack", "Fake-hack a member (for fun)."),
     _e("fun scan", "scan", "Scan a member (for fun)."),
 
-    _e("profile view", "stats", "Show a member's full profile."),
+    _e("stats", "stats", "Show a member's activity: messages, voice time, ranks and top channels."),
     _e("profile card", "profilecard", "Show your profile card."),
     _e("profile bio", "set-bio", "Set your profile bio."),
     _e("profile voice", "voice-time", "Show time spent in voice channels."),
@@ -757,7 +757,7 @@ _MENU_SIMPLIFIE_KEEP: dict[str, frozenset[str]] = {
     "shop": frozenset({"view", "buy", "panel", "roles"}),
     # 23/12/2026 : /rep, /duel, /invites, /sticky et /schedule rangées dans des groupes communs.
     "rep": frozenset(()),
-    "profile": frozenset({"view", "bio", "rep", "reputation"}),
+    "profile": frozenset({"bio", "rep", "reputation"}),
     "info": frozenset({"user", "avatar", "invites", "invited", "server", "members", "channel"}),
     "role": frozenset({"give", "remove", "info", "mass", "menu"}),
     "verification": frozenset({"captcha", "status", "guide"}),

@@ -73,7 +73,9 @@ BUDGETS: dict[str, int] = {
     # maintenant chargé avec le bot (cogs/custom_commands).
     "on_message": 25,
     # +1 le 30/10/2026 : cogs/sentrix_name_style (lance une tâche, coût négligeable).
-    "on_ready": 39,
+    # 26/12/2026, 39 -> 40 : cogs/levels reprend le suivi vocal sur la présence réelle, à
+    # chaque (re)connexion ; une lecture de réglages par serveur, puis du calcul en mémoire.
+    "on_ready": 40,
     "on_member_join": 18,
     "on_command_completion": 14,
     "on_member_remove": 9,

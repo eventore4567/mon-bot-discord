@@ -640,6 +640,19 @@ SURFACE_EN_REPLACEMENTS = (
     ("en reconnexion", "reconnecting"),
     ("opérationnelle", "operational"),
     ("Prochain rôle", "Next role"),
+    # Fiche /stats (25/12/2026)
+    ("Statistiques de", "Statistics for"),
+    ("Compte créé", "Account created"),
+    ("**Aujourd'hui**", "**Today**"),
+    ("**7 jours**", "**7 days**"),
+    ("**14 jours**", "**14 days**"),
+    ("(aujourd'hui)", "(today)"),
+    ("7 derniers jours", "last 7 days"),
+    ("14 derniers jours", "last 14 days"),
+    ("**Depuis toujours**", "**All time**"),
+    ("Salons préférés : messages", "Top channels: messages"),
+    ("Salons préférés : vocal", "Top channels: voice"),
+    ("Détail par jour suivi depuis le", "Daily details tracked since"),
     ("Non classé", "Unranked"),
     ("Classement", "Ranking"),
     ("Avancement", "Completion"),
@@ -1079,6 +1092,12 @@ EXACT_EN: dict[str, str] = {
     "Progression": "Progress",
     "Connexion": "Connection",
     "Historique": "History",
+
+    # --- Boutons de la fiche /stats
+    "1 jour": "1 day",
+    "7 jours": "7 days",
+    "14 jours": "14 days",
+    "👤 Profil": "👤 Profile",
 }
 
 

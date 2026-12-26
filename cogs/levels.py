@@ -19,6 +19,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from services import levels as levels_service
+from services.activite_membres import PERIODES, JournalActivite, salon_montrable
 from utils import embeds, checks, helpers, stats_service, design_system, visual_v5, temporary_boosts
 from utils.audit_trail import journaliser
 from utils import sentrix_panels as panels
@@ -62,6 +63,8 @@ class StatsView(discord.ui.View):
         *,
         levels_enabled: bool = True,
         economy_enabled: bool = True,
+        salon=None,
+        periode: int = 7,
         timeout: float = 120,
     ):
         super().__init__(timeout=timeout)
@@ -70,6 +73,9 @@ class StatsView(discord.ui.View):
         self.member = member
         self.author_id = author_id
         self.message: discord.Message | None = None
+        self.salon = salon  # où la fiche est lue : décide des salons nommés
+        self.periode = periode
+        self.page = "activite"
 
         # Un module désactivé/non configuré n'apparaît même pas dans l'interface.
         for child in list(self.children):
@@ -79,12 +85,34 @@ class StatsView(discord.ui.View):
             elif custom_id == "statsnav:eco" and not economy_enabled:
                 self.remove_item(child)
 
-        self._set_active("stats")
+        self._set_active("activite")
 
     def _set_active(self, page: str):
+        self.page = page
+        actifs = {f"statsnav:{page}"}
+        if page == "activite":
+            actifs.add(f"statsper:{self.periode}")
         for child in self.children:
             if isinstance(child, discord.ui.Button) and child.custom_id:
-                child.disabled = child.custom_id == f"statsnav:{page}"
+                child.disabled = child.custom_id in actifs
+                # avec_composants efface row= à chaque pose : pages en haut, périodes dessous.
+                child.row = 0 if child.custom_id.startswith("statsnav:") else 1
+
+    async def _afficher(self, interaction: discord.Interaction, page: str, periode: int | None = None):
+        # Plusieurs lectures et une image : on répond d'abord à Discord (3 s).
+        await interaction.response.defer()
+        if periode is not None:
+            self.periode = periode
+        if page == "activite":
+            panneau = await self.cog.build_activity_panneau(self.guild, self.member, self.salon, self.periode)
+        else:
+            constructeur = {
+                "stats": self.cog.build_stats_embed, "level": self.cog.build_level_embed,
+                "eco": self.cog.build_economy_embed, "rank": self.cog.build_ranks_embed,
+            }[page]
+            panneau = panels.depuis_embed(await constructeur(self.guild, self.member))
+        self._set_active(page)
+        await panels.editer(interaction, panels.avec_composants(panneau, self))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id == self.author_id:
@@ -111,29 +139,41 @@ class StatsView(discord.ui.View):
             except discord.HTTPException:
                 pass
 
-    @discord.ui.button(label="📊 Statistiques", style=discord.ButtonStyle.blurple, custom_id="statsnav:stats", row=0)
+    @discord.ui.button(label="📊 Activité", style=discord.ButtonStyle.blurple, custom_id="statsnav:activite", row=0)
+    async def btn_activite(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._afficher(interaction, "activite")
+
+    @discord.ui.button(label="👤 Profil", style=discord.ButtonStyle.blurple, custom_id="statsnav:stats", row=0)
     async def btn_stats(self, interaction: discord.Interaction, button: discord.ui.Button):
-        embed = await self.cog.build_stats_embed(self.guild, self.member)
-        self._set_active("stats")
-        await panels.editer(interaction.response, panels.avec_composants(panels.depuis_embed(embed), self))
+        await self._afficher(interaction, "stats")
 
     @discord.ui.button(label="📈 Niveau", style=discord.ButtonStyle.blurple, custom_id="statsnav:level", row=0)
     async def btn_level(self, interaction: discord.Interaction, button: discord.ui.Button):
-        embed = await self.cog.build_level_embed(self.guild, self.member)
-        self._set_active("level")
-        await panels.editer(interaction.response, panels.avec_composants(panels.depuis_embed(embed), self))
+        await self._afficher(interaction, "level")
 
     @discord.ui.button(label="💰 Économie", style=discord.ButtonStyle.blurple, custom_id="statsnav:eco", row=0)
     async def btn_economy(self, interaction: discord.Interaction, button: discord.ui.Button):
-        embed = await self.cog.build_economy_embed(self.guild, self.member)
-        self._set_active("eco")
-        await panels.editer(interaction.response, panels.avec_composants(panels.depuis_embed(embed), self))
+        await self._afficher(interaction, "eco")
 
     @discord.ui.button(label="🏆 Classement", style=discord.ButtonStyle.blurple, custom_id="statsnav:rank", row=0)
     async def btn_leaderboard(self, interaction: discord.Interaction, button: discord.ui.Button):
-        embed = await self.cog.build_ranks_embed(self.guild, self.member)
-        self._set_active("rank")
-        await panels.editer(interaction.response, panels.avec_composants(panels.depuis_embed(embed), self))
+        await self._afficher(interaction, "rank")
+
+    @discord.ui.button(label="1 jour", style=discord.ButtonStyle.secondary, custom_id="statsper:1", row=1)
+    async def btn_un_jour(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._afficher(interaction, "activite", 1)
+
+    @discord.ui.button(label="7 jours", style=discord.ButtonStyle.secondary, custom_id="statsper:7", row=1)
+    async def btn_sept_jours(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._afficher(interaction, "activite", 7)
+
+    @discord.ui.button(label="14 jours", style=discord.ButtonStyle.secondary, custom_id="statsper:14", row=1)
+    async def btn_quatorze_jours(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._afficher(interaction, "activite", 14)
+
+    @discord.ui.button(label="🔄 Actualiser", style=discord.ButtonStyle.secondary, custom_id="statsper:refresh", row=1)
+    async def btn_actualiser(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._afficher(interaction, self.page)
 
 
 # Le décorateur discord.ui.Button écrit sur des fonctions "nues" — ce qui précède les
@@ -674,28 +714,22 @@ class Levels(commands.Cog, name="Levels"):
         stats_service.invalidate_rank_cache(self.bot, guild_id, user_id)
         return new_xp, level, leveled_up
 
+    def _activite(self) -> JournalActivite:
+        journal = self.__dict__.get("_journal_activite")
+        if journal is None:
+            journal = self._journal_activite = self.bot._sentrix_activite = JournalActivite(self.bot)
+        return journal
+
     async def cog_load(self):
-        # Restaure le suivi du temps vocal après un redémarrage : on ne peut pas deviner
-        # combien de temps s'est écoulé pendant que le bot était hors-ligne, donc on
-        # referme proprement les anciennes sessions (sans ajouter ce temps "inconnu" à
-        # voice_totals) puis on recrée une session fraîche pour tout membre actuellement
-        # en vocal, pour que le suivi reprenne immédiatement plutôt que de rester cassé
-        # jusqu'à ce que ce membre quitte et rejoigne le vocal.
-        try:
-            stale = await self.bot.db.get_all_voice_sessions()
-            for row in stale:
-                await self.bot.db.clear_voice_session(row["guild_id"], row["user_id"])
-            for guild in self.bot.guilds:
-                for channel in guild.voice_channels:
-                    if guild.afk_channel and channel.id == guild.afk_channel.id:
-                        continue
-                    for member in channel.members:
-                        if member.bot:
-                            continue
-                        await self.bot.db.start_voice_session(guild.id, member.id, channel.id)
-        except Exception:
-            import logging
-            logging.getLogger("bot").exception("Impossible de restaurer les sessions vocales au démarrage")
+        # Rien n'est lu ici : une instance de secours charge ce cog sans servir Discord
+        # et effaçait auparavant les sessions vocales de l'instance active.
+        self._activite()
+        if self.bot.is_ready():  # cog rechargé à chaud : on_ready ne repassera pas
+            await self._activite().reprendre()
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        await self._activite().reprendre()
 
     async def _send_level_announcement(
         self,
@@ -761,11 +795,15 @@ class Levels(commands.Cog, name="Levels"):
         commande. Le cumul est écrit en base toutes les 10 s (compteur regroupé).
         """
         self._compteur_messages().ajouter((message.guild.id, message.author.id))
+        self._activite().message(message.guild.id, message.channel, message.author.id)
 
     async def cog_unload(self) -> None:
         compteur = self.__dict__.get("_sentrix_compteur_messages")
         if compteur is not None:
             await compteur.fermer()
+        journal = self.__dict__.get("_journal_activite")
+        if journal is not None:
+            await journal.fermer()
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -997,6 +1035,61 @@ class Levels(commands.Cog, name="Levels"):
         e.set_footer(text=settings.get("footer", DEFAULT_STATS_SETTINGS["footer"]))
         return e
 
+    async def build_activity_panneau(self, guild: discord.Guild, member: discord.Member, salon,
+                                     periode: int, *, note: str = "") -> panels.Panneau:
+        """Première page de /stats : activité sur 1, 7 et 14 jours, salons et graphique."""
+        settings = await self.bot.db.get_stats_settings(guild.id)
+        fiche = await self._activite().fiche(guild.id, member.id, periode)
+        stats = await stats_service.get_member_statistics(self.bot, guild, member)
+        rangs = await stats_service.get_category_ranks(self.bot, guild.id, stats)
+        nombre, duree = stats_service.format_number, stats_service.format_duration
+        titre_periode = "aujourd'hui" if periode == 1 else f"{periode} derniers jours"
+
+        dates = [panels.Ligne("Compte créé", discord.utils.format_dt(member.created_at, "D"))]
+        if settings.get("show_join_date", True):
+            dates.append(panels.Ligne(
+                "Arrivée", discord.utils.format_dt(member.joined_at, "D") if member.joined_at else "Inconnue"))
+        sections = [panels.Section("Dates", dates)]
+
+        # (réglage, titre, colonne, format, rang sur la période, total, rang total)
+        mesures = [
+            ("show_messages", "Messages", 0, nombre, fiche["rang_messages"], stats["message_count"], rangs["message_rank"]),
+            ("show_voice", "Vocal", 1, duree, fiche["rang_vocal"], stats["voice_time"], rangs["voice_rank"]),
+        ]
+        visibles = [m for m in mesures if settings.get(m[0], True)]
+        for _, titre, i, forme, rang, total, rang_total in visibles:
+            sections.append(panels.Section(titre, [
+                *(panels.Ligne("Aujourd'hui" if p == 1 else f"{p} jours", forme(fiche["totaux"][p][i])) for p in PERIODES),
+                panels.Ligne(f"Classement ({titre_periode})", f"#{rang}" if rang else "Non classé"),
+                panels.Ligne("Depuis toujours", f"{forme(total)} · #{rang_total}" if total else forme(0)),
+            ]))
+            meilleurs = []
+            for salon_id, valeurs in sorted(fiche["salons"].items(), key=lambda s: -s[1][i]):
+                cible = guild.get_channel(salon_id)
+                if valeurs[i] and cible is not None and salon_montrable(cible, salon):
+                    meilleurs.append(panels.Ligne(cible.mention, forme(valeurs[i])))
+                if len(meilleurs) == 3:
+                    break
+            if meilleurs:
+                sections.append(panels.Section(f"Salons préférés : {titre.lower()} ({titre_periode})", meilleurs))
+
+        sous_titre = member.mention + (f"\n-# {note}" if note else "")
+        pied = "" if fiche["complet"] else f"Détail par jour suivi depuis le {fiche['suivi_depuis']:%d/%m/%Y}."
+        panneau = panels.Panneau(
+            titre=f"Statistiques de {member.display_name}", sous_titre=sous_titre, kind="brand",
+            vignette=member.display_avatar.url, sections=sections, pied=pied, banniere=False,
+            image="attachment://activite.png" if visibles else None,
+        )
+        if visibles:
+            from cogs import language_runtime
+            from utils.graphique_activite import dessiner
+
+            anglais = language_runtime.cached_language(self.bot, guild.id) == language_runtime.LANG_EN
+            image = await asyncio.to_thread(
+                dessiner, fiche["jours"], periode, tuple(m[2] for m in visibles), anglais)
+            panneau._local_game_animation = ("activite.png", image)
+        return panneau
+
     async def build_level_embed(self, guild: discord.Guild, member: discord.Member) -> discord.Embed:
         settings = await self.bot.db.get_stats_settings(guild.id)
         stats = await stats_service.get_member_statistics(self.bot, guild, member)
@@ -1202,7 +1295,7 @@ class Levels(commands.Cog, name="Levels"):
 
     async def _send_stats(self, ctx: commands.Context, membre: discord.Member = None):
         # Correction : /stats enchaîne une dizaine de requêtes (get_member_statistics
-        # interroge levels, message_counts, voice_totals, voice_sessions, economy,
+        # interroge levels, message_counts, voice_totals, economy,
         # réputation, level_roles...). Sans defer(), Discord n'attend que 3 secondes avant
         # d'afficher "Cette interaction a échoué" à l'utilisateur — c'est très exactement
         # ce qui donnait l'impression que /stats et /level "ne se chargent pas" ou "prennent
@@ -1215,15 +1308,13 @@ class Levels(commands.Cog, name="Levels"):
         try:
             if not await self._can_view(ctx, membre, settings):
                 return await panels.envoyer(ctx, panels.depuis_embed(embeds.error("La consultation des statistiques d'un autre membre est désactivée sur ce serveur.")))
-            embed = await self.build_stats_embed(ctx.guild, membre)
-            if membre.id == ctx.author.id:
-                # Sa propre fiche : ce qui a bougé depuis la dernière fois qu'il l'a vue.
-                depuis = await self._depuis_stats(ctx.guild, membre, settings)
-                if depuis:
-                    embed.description = f"{embed.description or ''}\n-# {depuis}".strip()
+            # Sa propre fiche : ce qui a bougé depuis la dernière fois qu'il l'a vue.
+            depuis = await self._depuis_stats(ctx.guild, membre, settings) if membre.id == ctx.author.id else ""
+            panneau = await self.build_activity_panneau(ctx.guild, membre, ctx.channel, 7, note=depuis or "")
         except (discord.Forbidden, discord.NotFound, discord.HTTPException):
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error('Impossible de récupérer les statistiques pour le moment (erreur Discord).')))
         except Exception:
+            logger.exception("Fiche de statistiques impossible guild=%s user=%s", ctx.guild.id, membre.id)
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error('Une erreur est survenue en préparant ces statistiques.')))
         if settings.get("buttons_visible", True):
             view = StatsView(
@@ -1233,11 +1324,12 @@ class Levels(commands.Cog, name="Levels"):
                 ctx.author.id,
                 levels_enabled=await self._niveaux_actifs(ctx.guild.id),
                 economy_enabled=await self._economie_active(ctx.guild.id),
+                salon=ctx.channel,
             )
-            msg = await panels.envoyer(ctx, panels.avec_composants(panels.depuis_embed(embed), view))
+            msg = await panels.envoyer(ctx, panels.avec_composants(panneau, view))
             view.message = msg
         else:
-            await panels.envoyer(ctx, panels.depuis_embed(embed))
+            await panels.envoyer(ctx, panneau)
 
     @commands.hybrid_command(name="stats", description="Afficher le profil complet et les statistiques d'un membre.")
     @app_commands.describe(membre="Le membre visé (optionnel)")
@@ -2002,33 +2094,13 @@ class Levels(commands.Cog, name="Levels"):
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
-        if member.bot:
+        if member.bot or before.channel == after.channel:
             return
-        guild = member.guild
-        settings = await self.bot.db.get_stats_settings(guild.id)
-        ignored_channels = set(settings.get("voice_ignored_channel_ids", []))
-        ignore_solo = settings.get("voice_ignore_solo", False)
-
-        def trackable(channel: discord.abc.Connectable | None) -> bool:
-            if channel is None:
-                return False
-            if guild.afk_channel and channel.id == guild.afk_channel.id:
-                return False
-            if channel.id in ignored_channels:
-                return False
-            if ignore_solo and len([m for m in getattr(channel, "members", []) if not m.bot]) <= 1:
-                return False
-            return True
-
-        # Quitte un salon suivi (départ du vocal, ou passage vers un salon non suivi)
-        if before.channel is not None and (after.channel is None or before.channel.id != after.channel.id):
-            if trackable(before.channel):
-                await self.bot.db.end_voice_session(guild.id, member.id)
-
-        # Rejoint un salon suivi (arrivée en vocal, ou changement vers un salon suivi)
-        if after.channel is not None and (before.channel is None or before.channel.id != after.channel.id):
-            if trackable(after.channel):
-                await self.bot.db.start_voice_session(guild.id, member.id, after.channel.id)
+        settings = await self.bot.db.get_stats_settings(member.guild.id)
+        # L'arrivée d'abord : un déplacement solde l'ancien salon en même temps.
+        for salon in (after.channel, before.channel):
+            if salon is not None:
+                self._activite().suivre(salon, settings)
 
 
 async def setup(bot: commands.Bot):

@@ -90,7 +90,8 @@ async def main() -> int:
     core = sys.modules["cogs.setup_v2_core"]
     await core.set_module_enabled(bot, h.GID, "levels", False)
     shown = await run("+stats", MEMBER)
-    check("Profil" in shown and "désactivé" not in shown, "+stats marche sans le module Niveaux", shown[:160])
+    # 26/12/2026 : la première page est l'activité (« Statistiques de … »), plus « Profil ».
+    check("Statistiques de" in shown and "désactivé" not in shown, "+stats marche sans le module Niveaux", shown[:160])
     shown = await run("+level", MEMBER)
     check("désactivé" in shown, "+level, lui, reste réservé aux serveurs avec niveaux", shown[:160])
 
