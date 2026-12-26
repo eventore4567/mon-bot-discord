@@ -2310,6 +2310,14 @@ class Utility(commands.Cog, name="Utility"):
     @app_commands.describe(max="Valeur maximale (optionnel, défaut 100)")
     async def roll(self, ctx: commands.Context, max: int = 100):
         import random
+        if max < 1:
+            await panels.envoyer(ctx, panels.depuis_embed(await self._embed(
+                ctx.guild.id if ctx.guild else None,
+                title="Valeur maximale invalide",
+                description="Choisissez une valeur maximale d’au moins 1.",
+                kind="danger",
+            )))
+            return
         result = random.randint(1, max)
         await panels.envoyer(ctx, panels.depuis_embed(await self._embed(ctx.guild.id if ctx.guild else None, title='Lancer de dé', description=f'🎲 Vous avez obtenu : **{result}** (sur {max})')))
 
