@@ -232,6 +232,13 @@ HELP_VISIBLE_EXTRA_COMMANDS = frozenset({
     # Émojis : aucun chemin de découverte sans les connaître déjà par cœur.
     "addemoji", "deleteemoji", "emoji-list", "emogi",
 })
+# 26/12/2026, accord de Jayden : l'aide montre moins de commandes. Celles-ci restent
+# utilisables en +nom, mais sortent de l'aide : elles se règlent dans /setup, ou ne
+# servent qu'à la technique. Prioritaire sur toutes les listes ci-dessus.
+HIDDEN_FROM_HELP = frozenset({
+    "antibot", "antilink", "antiraid", "antiscam", "antispam", "economy-system",
+    "reset-economy", "setprefix", "emogi", "giveaway-reroll", "test-events",
+})
 INTENTIONALLY_REMOVED_COMMANDS = PURE_DUPLICATE_COMMANDS | EXPLICITLY_REMOVED_COMMANDS
 CONFIRMED_DUPLICATE_COMMANDS = PURE_DUPLICATE_COMMANDS
 RESTORED_COMMANDS = NORMAL_DIRECT_COMMANDS | PROOF_VISIBLE_COMMANDS
@@ -292,7 +299,7 @@ def apply_surface(bot: commands.Bot) -> None:
     direct = direct | catalogue
     for command in bot.commands:
         name = command.name.casefold()
-        if name in EXPLICITLY_REMOVED_COMMANDS:
+        if name in EXPLICITLY_REMOVED_COMMANDS or name in HIDDEN_FROM_HELP:
             command.hidden = True
         elif name in PRIVATE_OWNER_COMMANDS:
             command.hidden = True

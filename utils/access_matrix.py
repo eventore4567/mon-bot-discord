@@ -707,6 +707,7 @@ def permission_label(permission: str) -> str:
 
 def access_tier(name: str) -> str:
     key = normalise(name)
+    key = MIRROR_TARGETS.get(key, key)  # « role mass » suit « massrole », comme au garde
     if key in GUILD_OWNER_COMMANDS:
         return "guild-owner"
     if key in SUBCOMMAND_TIERS:
