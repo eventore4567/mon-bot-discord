@@ -228,6 +228,19 @@ def _core_footer(
     return f"{base} · {raw}" if raw else base
 
 
+#: Morceaux d'un pied qui apprennent quelque chose : page, numéro, durée.
+_PIED_UTILE = _re.compile(r"\bpages?\s*\d|#\s*\d|<t:|expire|valable|minutes", _re.IGNORECASE)
+
+
+def pied_utile(pied: Any) -> str:
+    """26/12/2026 : « arrête de mettre des textes partout ». Un pied signé SentriX ne garde
+    que ses données ; celui écrit par un serveur (message, embed) reste tel quel."""
+    brut = str(pied or "").strip()
+    if not _re.match(r"sentrix\b", brut, _re.IGNORECASE):
+        return brut
+    return " · ".join(m for m in (x.strip() for x in _re.split(r"[•·|]", brut)) if _PIED_UTILE.search(m))
+
+
 def signature_core(family: str, state_kind: str | None = None) -> str:
     """Signature publique du design de commandes SentriX Core."""
     return _core_signature(family, state_kind)
@@ -667,15 +680,7 @@ class Panneau(discord.ui.LayoutView):
         # la même ligne, en haut et en bas. C'est du bruit, et ça se voit
         # immédiatement. Avec un état ou un texte métier, le pied dit quelque
         # chose de plus et reste posé — les deux améliorations se composent.
-        pied_net = str(pied or "").strip()
-        pied_net = _re.sub(
-            r"^SentriX(?:\s*Core)?(?:\s*[•·:—–-]\s*)+",
-            "",
-            pied_net,
-            flags=_re.IGNORECASE,
-        ).strip()
-        if pied_net.casefold() in {"sentrix", "sentrix core"}:
-            pied_net = ""
+        pied_net = pied_utile(pied)
         # Le fil SentriX : une action du staff porte sa référence, la même que
         # sur sa carte de log (utils/sentrix_trace.py).
         if pied_net:

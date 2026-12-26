@@ -284,8 +284,7 @@ def carte_arrivee(bot: commands.Bot, guild: discord.Guild, dashboard: str | None
     carte = discord.ui.Container(accent_colour=discord.Colour(WELCOME_COLOUR))
     entete = (
         "## Merci d'avoir ajouté SentriX\n"
-        f"Le bot est maintenant sur **{discord.utils.escape_markdown(guild.name)}**.\n"
-        "-# Modération, sécurité, tickets, logs, niveaux, notifications et IA."
+        f"Le bot est maintenant sur **{discord.utils.escape_markdown(guild.name)}**."
     )
     avatar = getattr(getattr(getattr(bot, "user", None), "display_avatar", None), "url", None)
     if avatar:

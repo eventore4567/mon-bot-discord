@@ -2754,7 +2754,6 @@ class Tickets(commands.Cog):
                             ],
                         ),
                     ],
-                    pied="Tickets",
                 ),
                 ephemere=bool(ctx.interaction),
             )

@@ -67,12 +67,11 @@ class PublicationCard(discord.ui.LayoutView):
 
     def __init__(self, text: str):
         super().__init__(timeout=None)
-        title, body, family = publication_parts(text)
+        title, body, _family = publication_parts(text)
         container = discord.ui.Container()
         container.add_item(discord.ui.TextDisplay(f"## {title}"))
         container.add_item(discord.ui.Separator())
         container.add_item(discord.ui.TextDisplay(body))
-        container.add_item(discord.ui.TextDisplay(f"-# {family} · SentriX"))
         self.add_item(container)
 
 

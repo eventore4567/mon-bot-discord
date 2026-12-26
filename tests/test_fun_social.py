@@ -64,7 +64,8 @@ def test_hack_and_scan_are_clearly_fictional_and_do_not_expose_real_credentials(
     assert len(hacks) > 1
     fake_scan = fun._profile_embed("scan", member(8), 123)
     assert "scan fictif" in fake_scan.title.lower()
-    assert "fictif" in fake_scan.footer.text.lower() or "inventé" in fake_scan.footer.text.lower()
+    # 26/12/2026 (Jayden : « arrête de mettre des textes partout ») : le titre le dit déjà.
+    assert not fake_scan.footer.text
     assert "Profil détecté" in fake_scan.description and "imaginaire" not in fake_scan.description.lower()
 
 
@@ -73,7 +74,8 @@ def test_fun_menu_has_three_pages_and_discord_length_budget():
         e = fun.menu_embed(page)
         assert "SentriX Fun" in e.title
         assert len(e.description) <= 4096
-        assert "actions disponibles" in e.footer.text
+        # 26/12/2026 (Jayden : « arrête de mettre des textes partout ») : le pied décoratif est retiré.
+        assert not e.footer.text
 
 
 @pytest.mark.asyncio

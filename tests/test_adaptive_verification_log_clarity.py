@@ -29,7 +29,8 @@ def test_adaptive_result_explains_the_outcome_without_claiming_enforcement():
     assert "**Score de confiance :** 18.50/20" in body
     assert "**Seuil requis :** 16/20" in body
     assert "terminer le portail web et le CAPTCHA" in body
-    assert "aucune sanction automatique" in body
+    # 26/12/2026 (Jayden : « arrête de mettre des textes partout ») : la note finale est retirée.
+    assert "aucune sanction automatique" not in body
     assert "Une protection SentriX s'est déclenchée" not in body
     assert "Moteur" not in body
 
@@ -45,7 +46,8 @@ def test_review_log_explains_failed_signals_and_staff_action():
     assert "Invitation suspecte" in body
     assert "Compte potentiellement automatisé" in body
     assert "revue staff" in body
-    assert "aucune sanction automatique" in body
+    # 26/12/2026 (Jayden : « arrête de mettre des textes partout ») : la note finale est retirée.
+    assert "aucune sanction automatique" not in body
     assert body.count("Compte trop récent") == 1
 
 

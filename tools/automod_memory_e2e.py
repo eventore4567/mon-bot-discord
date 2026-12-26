@@ -65,7 +65,7 @@ async def main() -> int:
     # le pied de carte) disparaissent. Restent la sanction réelle, la règle et les infractions.
     check("### 🔗 Lien bloqué" in shown and "**Sanction :** Message supprimé" in shown
           and "**Motif :** " in shown and "**Règle :**" not in shown and "Infractions" not in shown
-          and "Protection" not in shown and "-# SentriX · AutoMod · " in shown,
+          and "Protection" not in shown and "-# AutoMod · " in shown,  # 26/12/2026 : sans la marque
           "titre, sanction réelle et motif affichés, sans redites", shown[-500:])
 
     shown = await post(INVITE, h.TARGET_ID)

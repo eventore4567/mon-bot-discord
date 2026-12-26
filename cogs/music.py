@@ -846,7 +846,7 @@ class Music(commands.Cog, name="Music"):
         if track:
             sections.append(panels.Section("Progression", texte=_music_progress_text(queue, track)))
         else:
-            sections.append(panels.Section("Prêt à écouter", texte="Rejoignez un vocal puis choisissez **➕ Ajouter un titre**, ou écrivez `+play <titre>`.\n-# Un nom approximatif suffit : SentriX trouve le titre le plus proche."))
+            sections.append(panels.Section("Prêt à écouter", texte="Rejoignez un vocal puis choisissez **➕ Ajouter un titre**, ou écrivez `+play <titre>`."))
 
         async def action(interaction, name):
             if name == "add":

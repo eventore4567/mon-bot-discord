@@ -36,7 +36,6 @@ class VoiceHistoryConfigView(discord.ui.LayoutView):
         container = discord.ui.Container()
         container.add_item(discord.ui.TextDisplay(
             "## 👁️ SentriX · Centre de surveillance\n"
-            "Suivi privé de l'activité vocale des membres et des sessions.\n"
             "-# Aucune conversation audio n'est enregistrée."
         ))
         container.add_item(discord.ui.Separator())
@@ -44,8 +43,7 @@ class VoiceHistoryConfigView(discord.ui.LayoutView):
             "**🎧 Surveillance vocale · Historique privé**\n"
             f"• Entrées et sorties : **{'Activées' if settings['enabled'] else 'Désactivées'}**\n"
             f"• Déplacements : **{'Activés' if settings['enabled'] and settings['track_moves'] else 'Désactivés'}**\n"
-            f"• Durées : **{'Activées' if settings['enabled'] and settings['track_duration'] else 'Désactivées'}**\n"
-            "-# Même sans salon de logs public, les sessions activées restent dans le dossier staff."
+            f"• Durées : **{'Activées' if settings['enabled'] and settings['track_duration'] else 'Désactivées'}**"
         ))
         enabled = discord.ui.Button(
             label="⏸ Arrêter le suivi" if settings["enabled"] else "▶ Activer le suivi",
@@ -81,8 +79,7 @@ class VoiceHistoryConfigView(discord.ui.LayoutView):
         container.add_item(discord.ui.TextDisplay(
             "**📨 Publication dans les salons de logs (facultative)**\n"
             f"• Salon : {channel.mention if channel else 'Non configuré'}\n"
-            f"• Publication dans le salon : **{'Activée' if route_on else 'Désactivée'}**\n"
-            "-# Indépendant du dossier privé : aucune notification automatique quand le suivi est activé."
+            f"• Publication dans le salon : **{'Activée' if route_on else 'Désactivée'}**"
         ))
         choose = discord.ui.ChannelSelect(
             placeholder="Choisir ou effacer le salon des logs vocaux",
@@ -97,10 +94,6 @@ class VoiceHistoryConfigView(discord.ui.LayoutView):
         )
         publish.callback = self.toggle_publishing
         container.add_item(discord.ui.ActionRow(publish))
-        container.add_item(discord.ui.TextDisplay(
-            "-# Centre Surveillance · Réservé au staff · Durées uniquement pour les sessions "
-            "réellement observées. Les connexions antérieures à l'activation ne sont pas reconstituées."
-        ))
         self.add_item(container)
 
     async def refresh(self, interaction):

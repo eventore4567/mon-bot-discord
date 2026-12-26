@@ -235,7 +235,7 @@ def test_ticket_ouvert_tient_en_quelques_lignes():
     vue = wide_logs.WideLogView(e, "", log_type="ticket_open", identity_id=MEMBRE, identity_name="uhqlol")
     assert _texte(vue).splitlines() == [
         "### Ticket ouvert · #103", f"<@{MEMBRE}> a ouvert un ticket.",
-        f"**Salon :** <#{SALON}>", "**Type :** Recrutement", "-# SentriX · TK-0103-84",
+        f"**Salon :** <#{SALON}>", "**Type :** Recrutement", "-# TK-0103-84",  # 26/12/2026 : sans la marque
     ]
 
 

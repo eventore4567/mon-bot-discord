@@ -125,7 +125,6 @@ class GiveawayCenter(commands.Cog, name="GiveawayCenter"):
             sous_titre=f"{len(rows)} concours actif{'s' if len(rows) > 1 else ''} sur ce serveur.",
             sections=(panels.Section("Concours", texte="\n".join(lines)[:3800]),),
             kind="events",
-            pied="+giveaway end <id> termine un concours · +giveaway reroll <id> retire un gagnant",
         ))
 
     @commands.group(name="giveaway", aliases=["giveaways"], invoke_without_command=True)

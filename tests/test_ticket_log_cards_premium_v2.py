@@ -84,7 +84,8 @@ def test_ticket_transcript_is_integrated_in_panel_as_real_file_component():
     assert any(isinstance(item, discord.ui.ActionRow) for item in children)
     text = contents(view)
     assert "Transcript complet" in text
-    assert "fichier TXT à ouvrir ou télécharger" in text
+    # 26/12/2026 (Jayden : « arrête de mettre des textes partout ») : le fichier est joint juste dessous.
+    assert "fichier TXT à ouvrir ou télécharger" not in text
     buttons = [item for item in children if isinstance(item, discord.ui.Button)]
     assert any(item.label == "Voir le ticket" for item in buttons)
     assert not any("transcript" in (item.label or "").casefold() for item in buttons)

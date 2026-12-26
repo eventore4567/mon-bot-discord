@@ -32,7 +32,8 @@ def test_link_notice_is_a_compact_colored_native_v2_card():
     assert isinstance(text, discord.ui.TextDisplay)
     assert "Lien supprimé" in text.content
     assert "<@123>" in text.content
-    assert "8 s" in text.content
+    # 26/12/2026 (Jayden : « arrête de mettre des textes partout ») : la ligne « Avertissement temporaire (8 s) » est retirée.
+    assert "8 s" not in text.content and "SentriX" not in text.content
     assert not any(isinstance(c, discord.ui.MediaGallery) for c in container.children)
 
 

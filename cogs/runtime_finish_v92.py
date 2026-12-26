@@ -323,7 +323,7 @@ def _patch_setup() -> None:
         lignes = [discord.ui.Section(discord.ui.TextDisplay(f"**Types de tickets**\n-# {resume}"), accessory=create)]
         if types:
             lignes.append(discord.ui.Section(
-                discord.ui.TextDisplay("**Modifier les types**\n-# Texte, formulaire, salon et rôles de chaque type"),
+                discord.ui.TextDisplay("**Modifier les types**"),
                 accessory=manage,
             ))
         box = next((c for c in reversed(self.children) if isinstance(c, discord.ui.Container)), None)
