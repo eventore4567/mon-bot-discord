@@ -743,8 +743,8 @@ class SentriXSetupV73(discord.ui.LayoutView):
         container.add_item(discord.ui.Separator())
         container.add_item(discord.ui.Section(
             discord.ui.TextDisplay(
-                "**Level-up card**\n-# A message and the member's card at each new level." if english else
-                "**Carte de passage de niveau**\n-# Un message et la carte du membre à chaque nouveau niveau."
+                "**Level-up card**" if english else
+                "**Carte de passage de niveau**"
             ),
             accessory=bouton,
         ))

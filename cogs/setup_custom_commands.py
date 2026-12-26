@@ -271,9 +271,8 @@ async def build_prefix_page(shell) -> None:
     v73.poser_banniere(box)
     box.add_item(discord.ui.TextDisplay(
         "# Préfixes de SentriX\n"
-        f"**Commandes officielles :** `{official}` (ex. `{official}help`)\n"
-        f"**Commandes personnalisées :** `{custom}` (uniquement les commandes créées)\n\n"
-        "Les commandes slash / restent indépendantes."
+        f"**Commandes officielles :** `{official}`\n"
+        f"**Commandes personnalisées :** `{custom}`"
     ))
     change = discord.ui.Button(label="Modifier le préfixe officiel", style=discord.ButtonStyle.primary)
     async def change_official(interaction):
@@ -458,7 +457,7 @@ async def build_page(shell) -> None:
             f"**Actions ({len(action_rows)}/10) :**\n{details[:1200]}"
         ))
     else:
-        container.add_item(discord.ui.TextDisplay("Aucune commande. Choisissez **Créer**."))
+        container.add_item(discord.ui.TextDisplay("Aucune commande"))
 
     create_button = discord.ui.Button(label="Créer", style=discord.ButtonStyle.primary)
     edit_button = discord.ui.Button(label="Modifier", style=discord.ButtonStyle.secondary,

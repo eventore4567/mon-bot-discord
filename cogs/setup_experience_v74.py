@@ -575,7 +575,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         v73.poser_banniere(container)
         container.add_item(discord.ui.Section(
             discord.ui.TextDisplay(
-                f"# {icons.titre('settings', 'Configuration')}\n-# SentriX · {self.guild.name}"
+                f"# {icons.titre('settings', 'Configuration')}"
             ),
             accessory=v73._thumbnail(self.bot),
         ))
@@ -583,7 +583,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         bouclier = icons.emoji("sentrix_bouclier")
         intro = (
             f"{bouclier if bouclier.startswith('<') else '🛡️'} **{protegees}/{total}** "
-            + t("protections actives", "protections on") + " · " + resume["verdict"]
+            + t("protections actives", "protections on") + (f" · {resume['verdict']}" if resume["bridees"] else "")
         )
         container.add_item(discord.ui.TextDisplay(intro))
 
@@ -629,7 +629,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
             configurer.callback = ouvrir
             container.add_item(discord.ui.Section(
-                discord.ui.TextDisplay(f"**{nom_en if english else nom_fr}**\n-# {etat_ligne}"),
+                discord.ui.TextDisplay(
+                    f"**{nom_en if english else nom_fr}**" + (f"\n-# {etat_ligne}" if etat_ligne else "")
+                ),
                 accessory=configurer,
             ))
         container.add_item(discord.ui.Separator())
@@ -670,8 +672,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         """La ligne d'état d'un réglage sur l'accueil, et s'il reste à faire."""
         t = (lambda fr, en: en) if english else (lambda fr, en: fr)
         if cible == "section:securite":
-            return (f"{resume['protegees']}/{resume['total']} " + t("actives", "on")
-                    + ("" if resume["protegees"] == resume["total"] else " · " + resume["verdict"]),
+            return (f"{resume['protegees']}/{resume['total']} " + t("actives", "on"),
                     resume["protegees"] < resume["total"])
         if cible == "rules_access":
             try:
@@ -695,10 +696,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             "empty": t("À configurer", "To set up"),
             "not_configured": t("À configurer", "To set up"),
         }.get(valeur, "")
-        if page in EXTRAS and not libelle and not reel:
-            reel = EXTRAS[page][3] if english else EXTRAS[page][1]
-        if not libelle and not reel:
-            reel = CATEGORY_META.get(page, ("", page, ""))[2]
+        # 26/12/2026 : « arrête de mettre des textes partout ». Sans état réel, le nom suffit.
         return " · ".join(x for x in (libelle, reel) if x), valeur in {"empty", "not_configured"}
 
     async def _resume_protection(self, english: bool) -> dict:
@@ -788,23 +786,17 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         container = discord.ui.Container(accent_colour=0x6C57CC)
         v73.poser_banniere(container)
         container.add_item(discord.ui.TextDisplay(
-            f"# {icons.titre(icone, nom_en if english else nom_fr)}\n"
-            + (desc_en if english else desc_fr)
+            f"# {icons.titre(icone, nom_en if english else nom_fr)}"
         ))
         container.add_item(discord.ui.Separator())
         for page in pages:
-            if page in EXTRAS:
-                description = EXTRAS[page][3] if english else EXTRAS[page][1]
-            else:
-                description = CATEGORY_META.get(page, ("", page, ""))[2]
-                if english:
-                    description = language_runtime.english_ui_text(description, setup=True) or description
             statut = etat(page)
             texte = f"**{self._nom_cle(page, english)}**" + (f" · {statut}" if statut else "")
             # 23/11/2026 : l'état RÉEL du réglage (salon, nombres…) quand on sait
-            # le lire ; la description fixe sinon.
+            # le lire ; rien sinon (26/12/2026).
             reel = await self._resume_page(page, english)
-            texte += f"\n-# {reel or description}"
+            if reel:
+                texte += f"\n-# {reel}"
             ouvrir = discord.ui.Button(label="Open" if english else "Ouvrir", style=discord.ButtonStyle.primary)
 
             async def aller(interaction: discord.Interaction, _page=page):
@@ -863,10 +855,6 @@ class SentriXSetupV74(v73.SentriXSetupV73):
                 "🔴 **Raid mode ARMED** — every new member is kicked." if english
                 else "🔴 **Mode raid ARMÉ** — chaque nouvel arrivant est expulsé."
             )
-        lignes.append(
-            "-# Green = on. One click turns it on or off." if english
-            else "-# Vert = active. Un clic l'allume ou la coupe."
-        )
         container.add_item(discord.ui.TextDisplay("\n".join(lignes)))
 
         boutons = []
@@ -1023,8 +1011,7 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         container = discord.ui.Container(accent_colour=0x6C57CC)
         v73.poser_banniere(container)
         container.add_item(discord.ui.TextDisplay(
-            f"# {icons.titre('mod', t('Modération', 'Moderation'))}\n"
-            + t("Sanctions, journaux et suivi des invitations.", "Sanctions, logs and invite tracking.")
+            f"# {icons.titre('mod', t('Modération', 'Moderation'))}"
         ))
 
         # — Modération
@@ -1129,10 +1116,6 @@ class SentriXSetupV74(v73.SentriXSetupV73):
                     }.get(action_ia, t("Active · supprime et exclut 10 min", "On · deletes and times out 10 min"))
                     if action_ia else t("⚪ Désactivée", "⚪ Off")
                 )
-                + "\n-# " + t(
-                    "L'IA relit les messages suspects (insultes, majuscules, mentions de masse…).",
-                    "The AI reviews suspicious messages (insults, caps, mass mentions…).",
-                )
             ),
             accessory=bouton_ia,
         ))
@@ -1162,26 +1145,16 @@ class SentriXSetupV74(v73.SentriXSetupV73):
                 discord.ui.TextDisplay(
                     f"### 📨 {t('Recours de bannissement', 'Ban appeals')}\n"
                     + (t("🟢 Actif", "🟢 On") if recours else t("⚪ Désactivé", "⚪ Off"))
-                    + "\n-# " + t(
-                        "Un membre banni reçoit en MP un lien pour contester ; le staff tranche sur le dashboard.",
-                        "A banned member gets a DM link to appeal; staff decides on the dashboard.",
-                    )
                 ),
                 accessory=bouton_recours,
             ))
             container.add_item(discord.ui.TextDisplay(
                 f"### 📬 {t('Modmail', 'Modmail')}\n"
                 + (f"🟢 {salon_modmail.mention}" if modmail else t("⚪ Désactivé", "⚪ Off"))
-                + "\n-# " + t(
-                    "Les MP envoyés à SentriX arrivent dans un fil de ce salon ; le staff répond dans le fil. "
-                    "Videz le choix pour désactiver.",
-                    "DMs sent to SentriX open a thread in this channel; staff replies in the thread. "
-                    "Clear the choice to turn it off.",
-                )
             ))
             salon_select = discord.ui.ChannelSelect(
                 channel_types=[discord.ChannelType.text], min_values=0, max_values=1,
-                placeholder=t("Salon du modmail", "Modmail channel"),
+                placeholder=t("Salon du modmail (vide = désactivé)", "Modmail channel (empty = off)"),
             )
 
             async def regler_modmail(interaction: discord.Interaction):
@@ -1986,8 +1959,6 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             + ("\n".join(lignes) if lignes else (
                 "-# No role has its own limit" if english else "-# Aucun rôle n'a de limite propre"
             ))
-            + (" · the highest one among a member's roles applies" if english and not lignes
-               else " · la plus haute parmi les rôles d'un membre s'applique" if not lignes else "")
         ))
         role_choisi = getattr(self, "_role_quota_ia", None)
         role_select = discord.ui.RoleSelect(
@@ -2048,11 +2019,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
             # Le réglage enregistré reste en base : il reprend tel quel si le serveur passe Premium.
             container.add_item(discord.ui.Section(
                 discord.ui.TextDisplay(
-                    "**🎙️ Voice**\n-# SentriX joins, talks and applies the insult filter in voice. "
-                    "Reserved for SentriX Premium, coming soon."
+                    "**🎙️ Voice**\n-# Coming soon"
                     if english else
-                    "**🎙️ Voix**\n-# SentriX vient en vocal, parle et applique l'anti-insultes. "
-                    "Réservé à SentriX Premium, bientôt disponible."
+                    "**🎙️ Voix**\n-# Bientôt disponible"
                 ),
                 accessory=discord.ui.Button(label="Premium", emoji="🔒", disabled=True),
             ))
@@ -2080,11 +2049,9 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         bouton.callback = basculer
         container.add_item(discord.ui.Section(
             discord.ui.TextDisplay(
-                "**🎙️ Voice**\n-# SentriX joins, answers when a sentence starts with “SentriX”, and applies the insult "
-                "filter if it is on. Members are told that their speech is transcribed by an AI."
+                "**🎙️ Voice**\n-# Speech is transcribed by an AI"
                 if english else
-                "**🎙️ Voix**\n-# SentriX vient en vocal, répond quand une phrase commence par « SentriX » et applique "
-                "l'anti-insultes s'il est activé. Les membres sont prévenus qu'une IA transcrit leurs paroles."
+                "**🎙️ Voix**\n-# Les paroles sont transcrites par une IA"
             ),
             accessory=bouton,
         ))

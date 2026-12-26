@@ -160,3 +160,12 @@ def test_un_site_tres_long_se_retire_en_entier():
         return lancer.await_args.args[2:]
 
     assert asyncio.run(scenario()) == ("unwhitelist-domain", site)
+
+
+@pytest.mark.parametrize("page", ["embeds", "suggestions"])
+def test_l_accueil_n_ajoute_pas_de_phrase_sous_un_reglage(page):
+    """« Arrête de mettre des textes partout » : sans état réel à dire, le nom suffit."""
+    from cogs import setup_experience_v74 as v74
+
+    vue = NS(_resume_page=AsyncMock(return_value=""))
+    assert asyncio.run(v74.SentriXSetupV74._etat_accueil(vue, page, False, {}, {})) == ("", False)
