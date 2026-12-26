@@ -192,7 +192,6 @@ class ReportReviewView(discord.ui.LayoutView):
         )
         tickets.callback = self.tickets
         card.add_item(discord.ui.ActionRow(claim, resolve, tickets))
-        card.add_item(discord.ui.TextDisplay("-# SentriX · Dossier de signalement privé"))
         self.add_item(card)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -352,11 +351,6 @@ class ReportSettingsView(discord.ui.LayoutView):
         )
         roles.callback = self.select_role
         c.add_item(discord.ui.ActionRow(roles))
-        c.add_item(discord.ui.TextDisplay(
-            "-# Après activation : clic droit sur un message → Applications → Signaler ce message. "
-            "10 minutes entre deux signalements par membre. "
-            "Aucune sanction ne part sans confirmation d'un modérateur."
-        ))
         self.add_item(c)
 
     async def toggle(self, interaction):

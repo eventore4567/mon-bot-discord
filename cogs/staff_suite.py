@@ -1420,7 +1420,6 @@ class WatchControlView(OwnedView):
                 panels.Section("Raison", texte=row["reason"]),
                 panels.Section("Chronologie", texte=body),
             ],
-            pied="Surveillance",
         )
         await panels.envoyer(interaction.response, report, ephemere=True)
 
@@ -3052,7 +3051,6 @@ class StaffSuite(commands.Cog, name="StaffSuite"):
                     ],
                 ),
             ],
-            pied="Audit non destructif",
         )
 
     async def _safe_count(self, query: str, params: tuple) -> int:

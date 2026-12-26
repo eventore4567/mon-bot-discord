@@ -585,7 +585,6 @@ def _sections_accueil(bot: commands.Bot, member=None) -> list[panels.Section]:
                 panels.Ligne(
                     categorie,
                     f"`{compte}` commande{'s' if compte > 1 else ''}",
-                    indice=CATEGORY_DESCRIPTIONS.get(categorie, "Commandes SentriX."),
                 )
                 for categorie, compte in groupes.items()
             ],
@@ -745,9 +744,6 @@ class VueAide(discord.ui.LayoutView):
                 conteneur.add_item(discord.ui.Separator())
                 conteneur.add_item(discord.ui.TextDisplay(rendu[:3800]))
 
-        conteneur.add_item(
-            discord.ui.TextDisplay("-# Centre d’aide")
-        )
         conteneur.add_item(discord.ui.Separator())
         conteneur.add_item(discord.ui.ActionRow(CategorySelect(self)))
         conteneur.add_item(discord.ui.ActionRow(*self._navigation()))

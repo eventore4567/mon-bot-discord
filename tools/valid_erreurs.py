@@ -1,12 +1,12 @@
 """Les onze chemins d'erreur, rendus pour de vrai.
 
 Une erreur est une interface comme une autre : elle a une banniere, un titre,
-des sections et un pied. Ces chemins sont les plus vus par les utilisateurs et
+des sections. Ces chemins sont les plus vus par les utilisateurs et
 les moins testes, parce qu'il faut provoquer la panne pour les voir.
 
 On construit donc chaque erreur et on demande au module canonique le panneau
 qu'il rendrait, puis on verifie ce que l'utilisateur verrait : banniere
-presente, couleur semantique correcte, sections reelles, pied d'identite.
+presente, couleur semantique correcte, sections reelles, aucun pied decoratif.
 """
 from __future__ import annotations
 
@@ -97,8 +97,9 @@ def _controler(libelle: str, panneau) -> list[str]:
         problemes.append(f"{libelle} : pas de titre de panneau")
     if "\n### " not in rendu:
         problemes.append(f"{libelle} : aucune section — l'erreur n'explique rien")
-    if "\n-# " not in rendu:
-        problemes.append(f"{libelle} : pas de pied d'identite")
+    # 26/12/2026 (Jayden : « arrête de mettre des textes partout ») : plus de pied décoratif.
+    if "\n-# " in rendu:
+        problemes.append(f"{libelle} : pied decoratif")
     return problemes
 
 

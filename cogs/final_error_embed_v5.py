@@ -137,7 +137,7 @@ def _aide(prefix: str, commande: str = "") -> panels.Section:
     cible = f"{prefix}help {commande}".strip()
     return panels.Section(
         "Besoin d'aide",
-        [panels.Ligne("Documentation", f"`{cible}`", indice="Syntaxe exacte, exemples et permissions requises.")],
+        [panels.Ligne("Documentation", f"`{cible}`")],
     )
 
 

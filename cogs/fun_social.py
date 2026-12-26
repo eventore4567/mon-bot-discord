@@ -190,8 +190,7 @@ def _ship_texte(guild_id: int, user: discord.Member, partner: discord.Member) ->
     return (
         f"{user.mention} 💞 {partner.mention}\n"
         f"Nom de couple : **{_nom_de_couple(user.display_name, partner.display_name)}**\n\n"
-        f"Compatibilité du jour : **{score} %**\n{coeurs}\n_{message}_\n\n"
-        "-# Simple jeu : le score change chaque jour, aucune vraie prédiction."
+        f"Compatibilité du jour : **{score} %**\n{coeurs}\n_{message}_"
     )
 
 
@@ -281,7 +280,6 @@ def menu_embed(page: str = "social") -> discord.Embed:
                     + " · ".join(f"`{name}`" for name in entries),
         colour=FUN_COLORS.get(page, FUN_COLORS["social"]),
     )
-    embed.set_footer(text=f"{len(ACTIONS)} actions disponibles • Aucun vrai scan ni piratage")
     return embed
 
 
@@ -349,7 +347,6 @@ def _scan_text() -> str:
         lignes.append(f"{trait} : **{valeur} %** {'▰' * (valeur // 20)}{'▱' * (5 - valeur // 20)}")
     if rng.random() < 0.1:
         lignes += ["", "✨ Résultat rare : profil jamais vu sur ce serveur."]
-    lignes += ["", "-# Scan fictif pour rire : rien n'est réellement analysé."]
     return "\n".join(lignes)
 
 
@@ -395,7 +392,6 @@ def _profile_embed(mode: str, user: discord.Member, guild_id: int, *,
         names = {"rate": "Note", "luck": "Chance", "vibe": "Bonnes vibes", "mood": "Bonne humeur",
                  "rizz": "Charisme", "brain": "Réflexes mentaux", "chaos": "Chaos"}
         e.description = f"✨ **{names.get(mode, 'Score')} : {score}%**\n" + "▰" * (score // 10) + "▱" * (10 - score // 10)
-    e.set_footer(text="SentriX Fun • 100 % inventé, pour rire")
     return e
 
 
@@ -587,7 +583,6 @@ class FunSocial(commands.Cog, name="FunSocial"):
             embed = discord.Embed(title=names.get(action, "🎉 Fun"), description=msg,
                                   colour=FUN_COLORS["fun"])
             embed.set_thumbnail(url=target.display_avatar.url)
-        embed.set_footer(text="SentriX Fun • bonne humeur, respect et animations adaptées")
         await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(name="fun", aliases=["social"], help="Centre Fun : +fun hug @membre, +fun aura @membre.")

@@ -160,7 +160,7 @@ def test_formatted_log_is_a_readable_card_without_quoted_bar_or_repeated_identit
     displays = [item.content for item in container.children if isinstance(item, discord.ui.TextDisplay)]
     combined = "\n".join(displays)
     # 14/12/2026 (refonte des cartes en fiche) : la famille passe dans le pied de carte, l'icône dans le titre.
-    assert "### 🔗 Invitation créée" in combined and "SentriX · Ressources" in combined
+    assert "### 🔗 Invitation créée" in combined and "-# Ressources" in combined  # 26/12/2026 : sans la marque
     # 04/11/2026 : nom en clair devant la mention (« @utilisateur-inconnu » sinon).
     # 14/12/2026 (refonte en fiche) : libellé « Nom : » au lieu de « Nom · ».
     # 14/12/2026 (« le nom puis le @ puis l'ID, ça sert à rien ») : mention seule hors arrivée/départ.

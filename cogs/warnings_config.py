@@ -110,11 +110,6 @@ class WarningSettingsView(discord.ui.LayoutView):
         )
         channel_select.callback = self.change_log
         card.add_item(discord.ui.ActionRow(channel_select))
-        card.add_item(discord.ui.TextDisplay(
-            "-# /warn dispose toujours de l'option notifier: true/false. "
-            "Le MP général peut être désactivé ici. "
-            "Les rôles, dossiers, logs et seuils réutilisent les réglages existants."
-        ))
         self.add_item(card)
 
     async def toggle_dm(self, interaction: discord.Interaction) -> None:

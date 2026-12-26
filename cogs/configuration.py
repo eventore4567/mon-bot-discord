@@ -233,7 +233,7 @@ async def _appliquer_reglage(cog, ctx: commands.Context, cle: str, valeur) -> No
     ]
     if ancienne != "Aucune":
         reglage.append(
-            panels.Ligne("Valeur précédente", ancienne, indice="Elle vient d'être remplacée.")
+            panels.Ligne("Valeur précédente", ancienne)
         )
 
     await panels.envoyer(
@@ -920,7 +920,6 @@ class Configuration(commands.Cog):
                             panels.Ligne(
                                 "Données des membres",
                                 "XP, niveaux, argent et sanctions",
-                                indice="Une réinitialisation de configuration n'efface aucune donnée de membre.",
                             ),
                             panels.Ligne("Tickets ouverts", "Ils restent accessibles"),
                         ],

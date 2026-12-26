@@ -395,7 +395,6 @@ def install(bot: commands.Bot) -> None:
                 inline=False,
             )
 
-        e.set_footer(text=f"Astuce : {prefix}help <commande> donne toujours une fiche comme celle-ci.")
         return await panels.envoyer(ctx, panels.depuis_embed(e))
 
     clearer_help_callback.__name__ = getattr(original_callback, "__name__", "help_cmd")

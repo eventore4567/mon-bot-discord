@@ -214,8 +214,7 @@ def _history_member_header(
     header = (
         "## 🛡️ SentriX · Dossier du membre\n"
         f"**{username}**  {mention}\n"
-        f"-# Pseudo du compte : {account_label} · ID : {id_label}\n"
-        "-# Historique privé · Consultation réservée à la modération"
+        f"-# Pseudo du compte : {account_label} · ID : {id_label}"
     )
     avatar = getattr(getattr(member, "display_avatar", None), "url", None)
     if avatar:
@@ -449,8 +448,7 @@ class MemberHistoryView(discord.ui.LayoutView):
                     f"• Déplacements : **{'Oui' if voice_summary['track_moves'] else 'Non'}**\n"
                     f"• Durées : **{'Oui' if voice_summary['track_duration'] else 'Non'}**\n"
                     f"• Salon de publication : {where}\n\n"
-                    "Configuration : " + chr(96) + "/config accueil → Surveillance" + chr(96) + "\n"
-                    "-# Aucun enregistrement audio. Les journaux de salon sont indépendants."
+                    "Configuration : " + chr(96) + "/config accueil → Surveillance" + chr(96)
                 ))
             else:
                 body.add_item(discord.ui.TextDisplay(
@@ -568,9 +566,6 @@ class MemberHistoryView(discord.ui.LayoutView):
                 f"-# Page {self.page + 1}/{pages} · {total} événement(s)"
             ))
             nav.add_item(discord.ui.ActionRow(previous, following))
-        nav.add_item(discord.ui.TextDisplay(
-            "-# Dossier privé réservé au staff · Aucun ping de notification"
-        ))
         self.add_item(nav)
 
     async def _change_target(self, interaction: discord.Interaction) -> None:

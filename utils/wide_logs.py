@@ -1036,7 +1036,6 @@ def narrative_body(
             lines.append("**Suite :** accès non vérifié conservé ; une revue staff est possible.")
         elif "vérifié" in decision.casefold():
             lines.append("**Suite :** vérification enregistrée.")
-        lines.append("-# Information de vérification : aucune sanction automatique liée à ce score.")
     elif (event_type in {"automod", "antiraid", "spam", "raid"} or event_type.startswith("automod_")) \
             and _field_value_exact(embed, "Statut"):
         # Carte d'incident complète (utils/automod_incident_card, 29/10/2026) :
@@ -1525,7 +1524,7 @@ def _trace_footer(event_type: str, footer: str = "") -> str:
     del event_type
     clean = safe_text(footer)
     clean = re.sub(r"^SentriX\s*(?:Trace)?\s*[•·]\s*", "", clean, flags=re.IGNORECASE).strip()
-    return f"SentriX · {clean}" if clean else "SentriX"
+    return "" if clean.casefold() == "sentrix" else clean
 
 
 #: Un rôle donné à un membre ou retiré d'un membre : l'événement porte sur le
@@ -1813,9 +1812,9 @@ def _add_ticket_log_content(
         if filename.startswith("sentrix-ticket-") and filename.endswith("-transcript.txt"):
             container.add_item(_sep())
             container.add_item(discord.ui.TextDisplay(
-                ("**📄  Full transcript**\n-# Ticket messages and actions · open or download the TXT file."
+                ("**📄  Full transcript**"
                  if language == "en" else
-                 "**📄  Transcript complet**\n-# Messages et actions du ticket · fichier TXT à ouvrir ou télécharger.")
+                 "**📄  Transcript complet**")
             ))
             file_cls = getattr(discord.ui, "File", None)
             if file_cls is not None:
@@ -2254,17 +2253,18 @@ class WideLogView(discord.ui.LayoutView):
         time_text = _trace_time_text(embed)
         footer_text = _trace_footer(event_type, footer)
         if time_text:
-            footer_text = f"{time_text} · {footer_text}"
+            footer_text = " · ".join(x for x in (time_text, footer_text) if x)
         if event_type.startswith("ticket_") and not _field_value_exact(embed, "Fermeture"):
             reference = _field_value_exact(embed, "Référence").strip("`")
-            footer_text = " · ".join(x for x in ("SentriX", reference, time_text) if x)
+            footer_text = " · ".join(x for x in (reference, time_text) if x)
         if fiche_mode:
             famille = CATEGORIES.get(category_for(event_type), "")
             heure = time_text or re.sub(r"^SentriX\s*[·•]?\s*", "", _trace_footer(event_type, footer))
-            footer_text = " · ".join(x for x in ("SentriX", famille, heure) if x)
+            footer_text = " · ".join(x for x in (famille, heure) if x)
         # Plus de référence technique SX/BAN dans les logs visibles.
         # Les numéros internes restent accessibles à la base de données.
-        container.add_item(discord.ui.TextDisplay(f"-# {footer_text}"))
+        if footer_text:
+            container.add_item(discord.ui.TextDisplay(f"-# {footer_text}"))
 
         rows = build_rows(old_view)
         if rows:

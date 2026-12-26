@@ -72,8 +72,8 @@ class PanneauDeComposant(unittest.TestCase):
         titre = texte.splitlines()[0]
         self.assertTrue(titre.startswith("### ") and titre.endswith("Action interrompue"), titre)  # titre aussi en « ### » depuis le 28/10/2026 (utils/titres_discrets)
         self.assertGreaterEqual(texte.count("### ") - 1, 2, "il faut au moins deux sections")
-        # Pied commun aux autres erreurs (« -# … »), sans publicité de marque.
-        self.assertIn("\n-# ", texte)
+        # 26/12/2026 (Jayden : « arrête de mettre des textes partout ») : plus de pied décoratif.
+        self.assertNotIn("\n-# ", texte)
         # Seule pièce jointe possible : la bande fine commune (7aea328).
         from utils.premium_log_banners import BANNER_FILENAME
 
