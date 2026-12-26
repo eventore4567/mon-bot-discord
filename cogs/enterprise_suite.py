@@ -25,6 +25,7 @@ import secrets
 import shutil
 import time
 from collections import defaultdict
+from weakref import WeakValueDictionary
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -306,17 +307,27 @@ class EnterpriseSuite(commands.Cog, name=_COG_NAME):
     async def ensure_settings(self, guild_id: int) -> None:
         # Une seule écriture par serveur et par démarrage : get_settings est relu
         # à chaque commande (automatisations) et à chaque MP.
+        guild_id = int(guild_id)
         connus = self.__dict__.setdefault("_reglages_assures", set())
-        if int(guild_id) in connus:
+        if guild_id in connus:
             return
-        connus.add(int(guild_id))
-        # 25/11/2026 : recours et modmail se choisissent dans /setup → Modération ;
-        # rien ne s'active tout seul sur un serveur.
-        await self.bot.db.execute(
-            "INSERT OR IGNORE INTO enterprise_guild_settings (guild_id, appeals_enabled, modmail_enabled, updated_at) "
-            "VALUES (?, 0, 0, ?)",
-            (guild_id, now()),
-        )
+        verrous = self.__dict__.get("_reglages_en_cours")
+        if verrous is None:
+            verrous = self._reglages_en_cours = WeakValueDictionary()
+        verrou = verrous.get(guild_id)
+        if verrou is None:
+            verrou = verrous[guild_id] = asyncio.Lock()
+        async with verrou:
+            if guild_id in connus:
+                return
+            # Ne mémoriser l'initialisation qu'après la réussite de l'écriture.
+            # Recours et modmail restent désactivés tant qu'ils ne sont pas configurés.
+            await self.bot.db.execute(
+                "INSERT OR IGNORE INTO enterprise_guild_settings (guild_id, appeals_enabled, modmail_enabled, updated_at) "
+                "VALUES (?, 0, 0, ?)",
+                (guild_id, now()),
+            )
+            connus.add(guild_id)
 
     async def get_settings(self, guild_id: int) -> dict[str, Any]:
         await self.ensure_settings(guild_id)
