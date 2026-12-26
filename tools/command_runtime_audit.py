@@ -135,7 +135,7 @@ async def run() -> int:
             errors.append("commandes directes normales absentes: " + ", ".join(missing_direct))
 
         hidden_direct = sorted(
-            name for name in expected_direct
+            name for name in expected_direct - command_catalog_cleanup.HIDDEN_FROM_HELP
             if (command := bot.get_command(name)) is not None and command.hidden
         )
         if hidden_direct:

@@ -695,6 +695,13 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
     async def before_maintenance(self):
         await self.bot.wait_until_ready()
 
+    def _lignes_pro(self) -> str:
+        """Les actions réellement chargées : une liste écrite à la main citait des commandes retirées."""
+        return "\n".join(
+            f"`+{c.qualified_name}` • {c.description}"
+            for c in sorted(self.sentrixpro.commands, key=lambda c: c.name) if c.name != "help"
+        )
+
     @commands.group(
         name="sentrixpro",
         aliases=["spro"],
@@ -704,13 +711,14 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
     @commands.guild_only()
     async def sentrixpro(self, ctx: commands.Context):
         e = _panneau('Outils avancés SentriX', '', kind="brand")
-        e.description = "Outils avancés dans un seul hub.\n\n`+sentrixpro live` • serveur en direct\n`+sentrixpro history @membre` • historique\n`+sentrixpro modules` • modules\n`+sentrixpro help` • toutes les actions"
+        e.description = "Outils avancés dans un seul hub."
+        e.add_field(name="Actions", value=self._lignes_pro()[:1024], inline=False)
         await panels.envoyer(ctx, panels.depuis_embed(e))
 
     @sentrixpro.command(name="help", description="Lister les outils avancés de SentriX.")
     async def pro_help(self, ctx: commands.Context):
         e = _panneau('Outils avancés — actions', '', kind="brand")
-        e.description = "**Sécurité**\n`lockdown on|off`, `quarantine-setup [heures]`, `history @membre`, `aimod on|off [alert|delete|timeout]`\n\n**Communauté**\n`badges [membre]`, `season [membre]`, `goal add|list|remove`\n\n**Automatisation**\n`digest #salon|off`\n\n**Système**\n`live`, `modules`, `module enable|disable <nom>`"
+        e.add_field(name="Actions", value=self._lignes_pro()[:1024], inline=False)
         await panels.envoyer(ctx, panels.depuis_embed(e))
 
     # AUTORISATION -> utils/access_matrix.py (matrice unique, "sentrixpro security"

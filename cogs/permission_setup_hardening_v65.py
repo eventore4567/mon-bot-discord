@@ -258,8 +258,14 @@ def secure_help_requirement(name: str | None) -> str:
     name = matrix.normalise(name)
     if not name:
         return "Sélectionnez une commande"
+    if name not in matrix.PUBLIC_COMMANDS:
+        # Une sous-commande suit son groupe, comme au garde : sinon « music play »
+        # était annoncée réservée aux administrateurs.
+        name = matrix.resolve_name(name)
     if name in matrix.PUBLIC_COMMANDS:
         return "Tout le monde"
+    if name in matrix.GUILD_OWNER_COMMANDS:
+        return "Propriétaire du serveur uniquement"
     if name in matrix.OWNER_ONLY_COMMANDS:
         return "Propriétaire global SentriX"
     if name in matrix.CUSTOM_PERMISSION_COMMANDS:
