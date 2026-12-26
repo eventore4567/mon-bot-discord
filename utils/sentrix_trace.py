@@ -1,7 +1,7 @@
 """Le fil SentriX : chaque action du staff porte une référence vérifiable.
 
 La même référence (« SX-7K4QF2M ») apparaît dans la réponse, dans la carte de
-log et en base ; ``/logs trace`` la reconstitue : qui, quoi, où, quand, avec
+log et en base ; ``/logs trace <membre>`` les liste : qui, quoi, quand, avec
 quel résultat. Elle naît UNE fois par invocation, dans ``Command.invoke`` — le
 point de passage commun du préfixe et du slash du catalogue — et se propage par
 ContextVar à tout ce que la commande produit, cartes de log comprises.
@@ -69,23 +69,6 @@ AUTOMATIC = "automatique"
 #: lit alors dans les deux sens, sans colonne supplémentaire.
 ORIGIN: contextvars.ContextVar[str | None] = contextvars.ContextVar("sentrix_origin", default=None)
 SUITE_MARK = "suite de "
-
-
-def origin_of(detail: str | None) -> str:
-    """« suite de SX-ABC1234 · CheckFailure » -> « SX-ABC1234 »."""
-    text = str(detail or "")
-    if not text.startswith(SUITE_MARK):
-        return ""
-    return text[len(SUITE_MARK):].split(" ", 1)[0]
-
-
-async def follow_ups(db: Any, guild_id: int, ref: str, limit: int = 5) -> list[Any]:
-    """Les actions lancées depuis les boutons de suite de ``ref``, les plus récentes d'abord."""
-    await ensure_schema(db)
-    return list(await db.fetchall(
-        "SELECT * FROM sentrix_traces WHERE guild_id = ? AND detail LIKE ? ORDER BY created_at DESC LIMIT ?",
-        (int(guild_id), f"{SUITE_MARK}{normalise_ref(ref)}%", int(limit)),
-    ))
 
 
 def make_ref(guild_id: int, invocation_id: int) -> str:
@@ -169,11 +152,14 @@ async def record(db: Any, trace: Trace) -> None:
     )
 
 
-async def lookup(db: Any, guild_id: int, ref: str) -> Any:
+async def of_member(db: Any, guild_id: int, user_id: int, limit: int = 10) -> list[Any]:
+    """Les dernières actions subies ou faites par ce membre (sans les consultations de trace)."""
     await ensure_schema(db)
-    return await db.fetchone(
-        "SELECT * FROM sentrix_traces WHERE guild_id = ? AND ref = ?", (int(guild_id), normalise_ref(ref)),
-    )
+    return list(await db.fetchall(
+        "SELECT * FROM sentrix_traces WHERE guild_id = ? AND (target_id = ? OR actor_id = ?) "
+        "AND command <> 'trace' ORDER BY created_at DESC LIMIT ?",
+        (int(guild_id), int(user_id), int(user_id), int(limit)),
+    ))
 
 
 async def purge(db: Any, now: int | None = None) -> None:
@@ -659,9 +645,8 @@ def target_of(ctx: Any) -> int | None:
 
 
 __all__ = [
-    "ACTOR", "CURRENT", "RETENTION_SECONDS", "Trace", "classify", "ensure_schema", "is_traced", "lookup",
+    "ACTOR", "CURRENT", "RETENTION_SECONDS", "Trace", "classify", "ensure_schema", "is_traced", "of_member",
     "SUITES", "SUITE_PREFIX", "current_command", "current_is_moderation", "current_target", "make_ref", "member_context", "normalise_ref", "purge",
     "active_ref", "economy_context", "memory_line", "parse_suite", "record", "ticket_memory", "suite_command", "suites_view", "target_of", "visible_ref",
-    "automod_memory", "join_memory", "levels_context", "XP_COMMANDS", "AUTOMATIC", "ORIGIN", "follow_ups",
-    "origin_of",
+    "automod_memory", "join_memory", "levels_context", "XP_COMMANDS", "AUTOMATIC", "ORIGIN",
 ]

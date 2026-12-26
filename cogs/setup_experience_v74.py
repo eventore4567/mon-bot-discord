@@ -324,6 +324,10 @@ def icone_section(cle: str) -> str:
 
 #: Réglages hors modules : nom, description, nom anglais, description anglaise.
 EXTRAS = {
+    "listes": ("Listes", "Sites, bots et membres autorisés ou bloqués",
+               "Lists", "Allowed or blocked sites, bots and members"),
+    "backup": ("Sauvegardes", "Sauvegarder et restaurer le serveur",
+               "Backups", "Back up and restore the server"),
     "rules_access": ("Règlement et vérification", "Règles, CAPTCHA, rôles et accès aux salons",
                      "Rules & verification", "Rules, CAPTCHA, roles and channel access"),
     "suggestions": ("Suggestions", "Salon, votes et modération des idées",
@@ -367,6 +371,7 @@ ONGLETS = (
     ("protection", "Protection", "Protection", "security", (
         ("section:securite", "Protections du serveur", "Server protections"),
         ("security", "Réglages avancés", "Advanced settings"),
+        ("listes", "Listes", "Lists"),
     )),
     ("moderation", "Modération", "Moderation", "mod", (
         ("section:moderation", "Sanctions", "Sanctions"),
@@ -388,6 +393,7 @@ ONGLETS = (
         ("recurring_messages", "Messages programmés", "Scheduled messages"),
         ("automation", "Automatisations", "Automations"),
         ("prefixes", "Préfixes", "Prefixes"),
+        ("backup", "Sauvegardes", "Backups"),
     )),
 )
 
@@ -1553,7 +1559,17 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         return ""
 
     async def _ouvrir_page(self, interaction: discord.Interaction, selected: str, english: bool) -> None:
-        """Ouvre un réglage, avec les deux cas particuliers de l'ancien menu."""
+        """Ouvre un réglage, avec les cas particuliers qui ont leur propre panneau."""
+        if selected in {"listes", "backup"}:
+            if selected == "backup":
+                if not interaction.user.guild_permissions.administrator:
+                    return await interaction.response.send_message(
+                        "Les sauvegardes nécessitent la permission Administrateur.", ephemeral=True,
+                    )
+                from .complete_backup_setup import BackupSetupView as Panneau
+            else:
+                from .setup_listes import ListesView as Panneau
+            return await Panneau(self.bot, self.guild, interaction.user.id).refresh(interaction)
         if selected == "embeds":
             return await self._open_embed_builder(interaction)
         if selected == "language":

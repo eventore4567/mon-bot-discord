@@ -467,7 +467,7 @@ CATALOG: tuple[SlashEntry, ...] = (
     _e("counter stop", "infinit stop", "Pause the counting game."),
     _e("counter resume", "infinit resume", "Resume the counting game."),
 
-    _e("logs trace", "trace", "Find a staff action by its reference."),
+    _e("logs trace", "trace", "Show what happened to a member, and what they did."),
     _e("logs status", "logs-status", "See which channel receives which logs."),
 
     # Fonctions de cogs/sentrix_plus.py : elles existaient, mais seulement en +,
@@ -980,7 +980,7 @@ OPTION_OVERRIDES: dict[tuple[str, str], str] = {
     ("translate", "text"): "The text to translate.",
     ("translate", "language"): "Target language, e.g. en, es, de.",
     ("remind cancel", "id"): "Reminder ID, from /remind list.",
-    ("logs trace", "reference"): "The reference shown on the response, e.g. SX-7K4QF2M.",
+    ("logs trace", "member"): "Whose history to show.",
     ("messages schedule-cancel", "id"): "Message ID, from /messages schedule-list.",
     ("starboard setup", "threshold"): "Reactions needed, from 2 to 25.",
     ("starboard setup", "channel"): "Where popular messages are reposted.",

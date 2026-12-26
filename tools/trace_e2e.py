@@ -102,21 +102,26 @@ async def main() -> int:
     check("sanction" not in reply,
           "+giverole : pas de compte de sanctions (ce n'est pas une sanction)", reply[-200:])
 
-    # 5 — +trace reconstitue l'action ; /logs trace accepte une saisie approximative.
-    since = await prefix(f"+trace {ref}", ADMIN)
+    # 5 — 26/12/2026 : +trace et /logs trace prennent un membre, plus une référence
+    # (demande de Jayden) : une ligne par action, reçue ou faite.
+    since = await prefix(f"+trace <@{h.SECOND_ID}>", ADMIN)
     shown = texts(since)
-    check(f"Trace {ref}" in shown and f"<@{h.SECOND_ID}>" in shown and "Exécutée" in shown and "+warn" in shown,
-          "+trace : qui, quoi, sur qui, résultat", shown[:240])
+    check(f"**warn** par <@{h.ADMIN_ID}>" in shown and "Détail" not in shown and "SX-" not in shown,
+          "+trace <membre> : qui a fait quoi, sans référence ni détail", shown[:240])
     since = len(h.CALLS)
     inter = h.build_interaction(bot, "logs", [{"name": "trace", "type": 1, "options": [
-        {"name": "reference", "type": 3, "value": ref.lower().replace("-", " ")}]}], **ADMIN)
+        {"name": "member", "type": 6, "value": str(h.TARGET_ID)}]}], **ADMIN)
     await asyncio.wait_for(bot.tree._call(inter), 15)
     await h.settle(idle=0.4, maximum=3)
-    check(f"Trace {ref}" in texts(since), "/logs trace : retrouve « sx 7k… » écrit en minuscules", texts(since)[:200])
+    shown = texts(since)
+    # Refusé avant la lecture des arguments : la cible n'est pas connue.
+    check(f"**ban** par <@{h.TARGET_ID}>" in shown and "Refusée (permission)" in shown
+          and "**trace**" not in shown,
+          "/logs trace membre : montre aussi ce que ce membre a tenté", shown[:240])
 
     # 6 — Un membre ne lit pas les traces.
-    since = await prefix(f"+trace {ref}", MEMBER)
-    check("Voir les logs du serveur" in texts(since) and f"Trace {ref}" not in texts(since),
+    since = await prefix(f"+trace <@{h.SECOND_ID}>", MEMBER)
+    check("Voir les logs du serveur" in texts(since) and "Historique de" not in texts(since),
           "membre : +trace refusé (Voir les logs du serveur)", texts(since)[:160])
 
     failed = [r for r in RESULTS if not r[0]]
