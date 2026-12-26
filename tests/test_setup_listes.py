@@ -135,3 +135,28 @@ def test_un_bot_absent_s_ajoute_par_son_identifiant(saisie, ajoute):
     assert lancer.await_count == int(ajoute)
     if ajoute:
         assert lancer.await_args.args[2:] == ("antibot-allow", compte)
+
+
+def test_un_site_tres_long_se_retire_en_entier():
+    """Revue Codex : l'option coupée à 100 caractères retirait un autre nom que celui enregistré."""
+    from cogs import setup_listes
+
+    site = ".".join(["a" * 60] * 3) + ".com"
+
+    async def fetchall(requete, _args):
+        return [(site,)] if "whitelist_domains" in requete else []
+
+    async def scenario():
+        bot = NS(db=NS(fetchall=fetchall), get_user=lambda _i: None)
+        vue = setup_listes.ListesView(bot, NS(id=1, owner_id=7, name="S", get_member=lambda _i: None), 7)
+        boite = discord.ui.Container()
+        await vue._liste(boite, "sites")
+        menu = next(i for i in boite.walk_children() if isinstance(i, discord.ui.Select))
+        assert len(menu.options[0].value) <= 100
+        menu._values = [menu.options[0].value]
+        vue.refresh = AsyncMock()
+        with patch.object(setup_listes, "lancer", AsyncMock()) as lancer:
+            await menu.callback(_clic(7))
+        return lancer.await_args.args[2:]
+
+    assert asyncio.run(scenario()) == ("unwhitelist-domain", site)

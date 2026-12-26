@@ -119,18 +119,19 @@ class ListesView(CompleteView):
         if not entrees:
             return
 
-        def option(valeur):
+        # La position sert de valeur : Discord limite une option à 100 caractères, un site peut en faire 253.
+        def option(position, valeur):
             if cle == "sites":
-                return discord.SelectOption(label=valeur[:100], value=valeur[:100])
+                return discord.SelectOption(label=valeur[:100], value=str(position))
             compte = self.guild.get_member(int(valeur)) or self.bot.get_user(int(valeur))
-            return discord.SelectOption(label=(compte.display_name if compte else valeur)[:100], value=valeur)
+            return discord.SelectOption(label=(compte.display_name if compte else valeur)[:100], value=str(position))
 
         # shortcut: 25 entrées retirables à la fois, les suivantes apparaissent après un retrait.
-        retirer = discord.ui.Select(placeholder="Retirer", options=[option(v) for v in entrees[:25]])
+        retirer = discord.ui.Select(placeholder="Retirer", options=[option(p, v) for p, v in enumerate(entrees[:25])])
 
         async def enlever(i):
             await i.response.defer()
-            valeur = retirer.values[0]
+            valeur = entrees[int(retirer.values[0])]
             if cle != "sites":
                 valeur = self.guild.get_member(int(valeur)) or await self.bot.fetch_user(int(valeur))
             await lancer(self.bot, i, retrait, valeur)
