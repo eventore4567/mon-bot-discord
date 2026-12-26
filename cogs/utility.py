@@ -1232,7 +1232,6 @@ class Utility(commands.Cog, name="Utility"):
                         ],
                     )
                 ],
-                pied="Aucune image de remplacement n'est affichée volontairement.",
             ),
             mentionner=self._cible_a_notifier(ctx, membre),
         )
@@ -1299,11 +1298,11 @@ class Utility(commands.Cog, name="Utility"):
             structure.append(panels.Ligne("Fils actifs", str(len(guild.threads))))
 
         # --- SÉCURITÉ : les réglages qui décident qui peut écrire --------------
-        niveau, explication = NIVEAUX_VERIFICATION.get(
+        niveau, _explication = NIVEAUX_VERIFICATION.get(
             guild.verification_level.name, (guild.verification_level.name, "")
         )
         securite = [
-            panels.Ligne("Vérification", f"**{niveau}**", indice=explication),
+            panels.Ligne("Vérification", f"**{niveau}**"),
             panels.Ligne(
                 "Filtre des médias",
                 FILTRES_CONTENU.get(
@@ -1396,7 +1395,6 @@ class Utility(commands.Cog, name="Utility"):
                 panels.Ligne(
                     "Compte récent",
                     f"**{anciennete} jour{'s' if anciennete > 1 else ''}**",
-                    indice="Les comptes très récents sont un signal de raid fréquent.",
                 )
             )
         if membre.bot:
@@ -1420,7 +1418,6 @@ class Utility(commands.Cog, name="Utility"):
                 panels.Ligne(
                     "Exclusion temporaire",
                     f"Jusqu'à <t:{int(timeout.timestamp())}:R>",
-                    indice="Ce membre ne peut ni écrire ni parler pendant ce délai.",
                 )
             )
         sections.append(panels.Section("Sur ce serveur", serveur))
@@ -1461,7 +1458,6 @@ class Utility(commands.Cog, name="Utility"):
                     panels.Ligne(
                         "Administrateur",
                         "**Toutes les permissions**",
-                        indice="Ce rôle contourne tous les réglages de salon.",
                     )
                 ],
             )
@@ -1544,7 +1540,6 @@ class Utility(commands.Cog, name="Utility"):
             rang.append(
                 panels.Ligne(
                     "Gestion", "Géré par une intégration",
-                    indice="Personne ne peut l'attribuer manuellement.",
                 )
             )
         else:
@@ -1584,7 +1579,6 @@ class Utility(commands.Cog, name="Utility"):
                     [
                         panels.Ligne(
                             "Administrateur", "**Toutes les permissions**",
-                            indice="Contourne chaque autre permission et tous les réglages de salon.",
                         )
                     ],
                 )

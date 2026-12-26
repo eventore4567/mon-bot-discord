@@ -842,8 +842,6 @@ def carte_securite_mp(titre: str, champs: dict, *, serveur: str = "", echec: boo
     ]
     if lignes:
         carte.add_item(discord.ui.TextDisplay("\n".join(lignes)[:3900]))
-    carte.add_item(discord.ui.Separator())
-    carte.add_item(discord.ui.TextDisplay("-# 🛡️ SentriX · Sécurité — rien à faire si c'était prévu."))
     vue.add_item(carte)
     try:
         from utils import sentrix_emojis
@@ -5868,9 +5866,8 @@ class AutoMod(commands.Cog, name="Automod"):
         box.add_item(
             discord.ui.TextDisplay(
                 f"### {title}\n"
-                f"{member_mention} · {explanation}\n"
-                + (f"**{suite}**\n" if suite else "")
-                + "-# **SentriX · Sécurité** · Avertissement temporaire (8 s)"
+                f"{member_mention} · {explanation}"
+                + (f"\n**{suite}**" if suite else "")
             )
         )
         view.add_item(box)

@@ -1316,10 +1316,6 @@ class Economy(commands.Cog, name="Economy"):
         lignes = [
             f"{'Déposé' if depot else 'Retiré'} : **{fmt(amount)}** 🪙",
             f"Portefeuille : **{fmt(cash)}** 🪙 · Banque : **{fmt(bank)}** 🪙 · Total : **{fmt(cash + bank)}** 🪙",
-            "",
-            # services/economy.atomic_rob ne prend que le portefeuille.
-            "-# L'argent en banque ne peut pas être volé avec rob."
-            if depot else "-# L'argent du portefeuille peut être volé : redéposez ce que vous ne dépensez pas.",
         ]
         return embeds.success("\n".join(lignes), title="Dépôt effectué" if depot else "Retrait effectué")
 

@@ -733,10 +733,6 @@ class SecurityCenterView(CompleteView):
 
                 membre_picker.callback = save_epargnes
                 box.add_item(discord.ui.ActionRow(membre_picker))
-                box.add_item(discord.ui.TextDisplay(
-                    "-# Le propriétaire du serveur et les propriétaires de SentriX sont "
-                    "épargnés d'office : inutile de les ajouter."
-                ))
             box.add_item(
                 discord.ui.ActionRow(
                     button(

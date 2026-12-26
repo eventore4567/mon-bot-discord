@@ -371,7 +371,6 @@ class NotificationRolePanels(commands.Cog):
                         )
                     ],
                     kind="configuration",
-                    pied="Rôles de notifications",
                 ),
             )
         if not roles:

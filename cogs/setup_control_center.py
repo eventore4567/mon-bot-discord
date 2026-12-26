@@ -2045,7 +2045,6 @@ class SetupView(discord.ui.LayoutView):
                         panels.Ligne(
                             "Si un membre part",
                             "XP, niveau, messages et argent sont conservés",
-                            indice="Rien n'est perdu s'il revient.",
                         )
                     ],
                 ),

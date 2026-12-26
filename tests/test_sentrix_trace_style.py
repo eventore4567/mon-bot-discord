@@ -38,7 +38,8 @@ def test_trace_footer_removes_internal_trace_code():
         "member_timeout",
         "SentriX • 02/10/2026 10:00",
     )
-    assert footer == "SentriX · 02/10/2026 10:00"
+    # 26/12/2026 (Jayden : « arrête de mettre des textes partout ») : sans la marque.
+    assert footer == "02/10/2026 10:00"
     assert "Trace" not in footer
     assert "MBR-TO" not in footer
 
