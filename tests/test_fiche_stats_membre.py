@@ -199,6 +199,35 @@ async def test_classement_de_la_periode(monde):
     assert fiche["rang_vocal"] is None
 
 
+@pytest.mark.asyncio
+async def test_classement_compte_ce_qui_attend_chez_les_autres(monde):
+    w = monde
+    await message(w, w.general)
+    for _ in range(3):
+        await message(w, w.general, AUTRE)
+    await vocal(w, None, w.vocal, membre(AUTRE))
+    w.horloge.t += 60
+    await vocal(w, None, w.vocal)
+    w.horloge.t += 60
+    fiche = await w.cog._activite().fiche(G, U, 1)  # rien n'est encore en base
+    assert (fiche["rang_messages"], fiche["rang_vocal"]) == (2, 2)
+
+
+@pytest.mark.asyncio
+async def test_serveur_quitte_le_vocal_s_arrete(monde):
+    w = monde
+    journal = w.cog._activite()
+    await vocal(w, None, w.vocal)
+    w.horloge.t += 100
+    journal.solder_tout()
+    w.bot.guilds.clear()
+    journal.solder_tout()
+    w.horloge.t += 5000
+    journal.solder_tout()
+    await ecrire(w)
+    assert await total_vocal(w) == 100
+
+
 def textes(panneau):
     return "\n".join(i.content for i in panneau.walk_children() if isinstance(i, discord.ui.TextDisplay))
 

@@ -154,9 +154,13 @@ class JournalActivite:
             except Exception:
                 logger.exception("Purge de l'activité impossible")
             await asyncio.sleep(INTERVALLE_SOLDE)
-            maintenant = time.time()
-            for cle in list(self._vocal):
-                self._solder(cle, maintenant)
+            self.solder_tout()
+
+    def solder_tout(self) -> None:
+        maintenant, servis = time.time(), {g.id for g in self.bot.guilds}
+        for cle in list(self._vocal):
+            # Serveur quitté : plus personne n'y est observé, le suivi s'arrête là.
+            (self._solder if cle[0] in servis else self._arreter)(cle, maintenant)
 
     async def purger(self) -> None:
         jour = jour_de(time.time())
@@ -239,22 +243,35 @@ class JournalActivite:
                 if jour > aujourdhui - periode:
                     salons.setdefault(salon_id, [0, 0])[i] += n
 
+        # Classement : ce qui attend en mémoire compte pour tout le monde, pas seulement ici.
         depuis = aujourdhui - periode + 1
-        rang = await db.fetchone(
-            "SELECT (SELECT COUNT(*) FROM (SELECT user_id FROM member_activity_daily WHERE guild_id=? AND day>=? "
-            "AND user_id<>? GROUP BY user_id HAVING SUM(messages)>?) AS a) AS m, "
-            "(SELECT COUNT(*) FROM (SELECT user_id FROM member_activity_daily WHERE guild_id=? AND day>=? "
-            "AND user_id<>? GROUP BY user_id HAVING SUM(voice_seconds)>?) AS b) AS v",
-            (guild_id, depuis, user_id, totaux[periode][0], guild_id, depuis, user_id, totaux[periode][1]),
-        )
+        scores: dict[int, list[int]] = {
+            int(r["user_id"]): [int(r["m"] or 0), int(r["v"] or 0)]
+            for r in await db.fetchall(
+                "SELECT user_id, SUM(messages) AS m, SUM(voice_seconds) AS v FROM member_activity_daily "
+                "WHERE guild_id=? AND day>=? GROUP BY user_id", (guild_id, depuis),
+            )
+        }
+        for (g, u, _, jour, mesure), n in self._jours.en_attente().items():
+            if g == guild_id and jour >= depuis:
+                scores.setdefault(u, [0, 0])[0 if mesure == "messages" else 1] += n
+        for (g, u), (_, arrivee) in self._vocal.items():
+            if g == guild_id:
+                scores.setdefault(u, [0, 0])[1] += sum(
+                    s for jour, s in decouper_par_jour(arrivee, maintenant) if jour >= depuis)
+
+        def rang(i: int) -> int | None:
+            mien = totaux[periode][i]
+            return 1 + sum(s[i] > mien for u, s in scores.items() if u != user_id) if mien else None
+
         debut = await db.fetchone("SELECT MIN(day) AS d FROM member_activity_daily WHERE guild_id=?", (guild_id,))
         return {
             "periode": periode,
             "totaux": totaux,
             "jours": [(date.fromordinal(j), *v) for j, v in sorted(jours.items())],
             "salons": salons,
-            "rang_messages": int(rang["m"]) + 1 if totaux[periode][0] else None,
-            "rang_vocal": int(rang["v"]) + 1 if totaux[periode][1] else None,
+            "rang_messages": rang(0),
+            "rang_vocal": rang(1),
             "suivi_depuis": date.fromordinal(int(debut["d"]) if debut and debut["d"] else aujourdhui),
             "complet": bool(debut and debut["d"] and int(debut["d"]) <= premier),
         }
