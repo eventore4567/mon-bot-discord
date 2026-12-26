@@ -557,12 +557,13 @@ class SentriXSetupV74(v73.SentriXSetupV73):
         self.avance = False
         self._section = None
 
-        states = await setup_ui.module_switch_states(self.bot, self.guild.id)
+        onglet = next((o for o in ONGLETS if o[0] == getattr(self, "_onglet", None)), ONGLETS[0])
+        self._onglet = onglet[0]
+        keys = {cible.removeprefix("section:") for cible, *_ in onglet[4]}
+        states = await setup_ui.module_switch_states(self.bot, self.guild.id, keys=keys)
         resume = await self._resume_protection(english)
         protegees, total = resume["protegees"], resume["total"]
 
-        onglet = next((o for o in ONGLETS if o[0] == getattr(self, "_onglet", None)), ONGLETS[0])
-        self._onglet = onglet[0]
         t = (lambda fr, en: en) if english else (lambda fr, en: fr)
 
         container = discord.ui.Container(accent_colour=0x6C57CC)
