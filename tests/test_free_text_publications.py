@@ -56,7 +56,8 @@ def test_native_card_has_a_single_actual_container_and_separator():
     displays = [x.content for x in container.children if isinstance(x, discord.ui.TextDisplay)]
     assert "## Règle n°4" in displays
     assert "Pas de spam." in displays
-    assert displays[-1].startswith("-# Règlement")
+    # 26/12/2026 (Jayden : « arrête de mettre des textes partout ») : plus de pied « Règlement · SentriX ».
+    assert not any(x.startswith("-# ") for x in displays)
 
 
 def _ctx():
