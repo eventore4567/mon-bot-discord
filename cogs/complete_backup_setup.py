@@ -100,7 +100,21 @@ class DeleteBackupView(CompleteView):
         return self.finish(box)
 
 
+async def _reserve_au_proprietaire(bot, i) -> bool:
+    """Même règle que +server-restore : un simple administrateur ne suffit pas."""
+    from utils import access_matrix
+
+    decision = await access_matrix.evaluate(bot, command_name="server-restore", author=i.user, guild=i.guild)
+    if not decision.allowed:
+        await i.response.send_message(
+            "Seul le propriétaire du serveur peut restaurer ou supprimer une sauvegarde.", ephemeral=True
+        )
+    return decision.allowed
+
+
 class BackupSetupView(CompleteView):
+    kind = "backup"
+
     async def interaction_check(self, i):
         from cogs.economy_setup import AdminView
 
@@ -174,6 +188,8 @@ class BackupSetupView(CompleteView):
                 return await i.response.send_message(
                     "Choisissez une sauvegarde.", ephemeral=True
                 )
+            if not await _reserve_au_proprietaire(self.bot, i):
+                return
             cog = self.bot.get_cog("Security")
             if cog is None:
                 return await i.response.send_message(
@@ -193,6 +209,8 @@ class BackupSetupView(CompleteView):
                 return await i.response.send_message(
                     "Choisissez une sauvegarde.", ephemeral=True
                 )
+            if not await _reserve_au_proprietaire(self.bot, i):
+                return
             confirmation = await DeleteBackupView(self, current).build()
             await i.response.edit_message(view=confirmation, attachments=confirmation.fichiers())
 

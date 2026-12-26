@@ -296,14 +296,6 @@ async def _statuts_suggestion(interaction: discord.Interaction, current: str):
     return _filtrer(current, [(noms.get(s, s), s) for s in svc.STATUSES])
 
 
-async def _references(interaction: discord.Interaction) -> list[tuple[str, str]]:
-    rows = await interaction.client.db.fetchall(
-        "SELECT ref, command FROM sentrix_traces WHERE guild_id=? ORDER BY created_at DESC LIMIT 25",
-        (interaction.guild.id,),
-    )
-    return [(f"{r['ref']} · {r['command']}", str(r["ref"])) for r in rows if r["ref"]]
-
-
 MONTANT_TOUT = _statique([("Tout (all)", "all")], garder_saisie=True)
 
 # Par (commande publiée, option) d'abord, puis par nom d'option.
@@ -320,7 +312,6 @@ PAR_COMMANDE: dict[tuple[str, str], Provider] = {
     ("suggestions status", "status"): _statuts_suggestion,
     ("economy deposit", "montant"): MONTANT_TOUT,
     ("economy withdraw", "montant"): MONTANT_TOUT,
-    ("logs trace", "reference"): _vivant("references", _references),
     ("moderation slowmode", "duree"): _durees(DUREES_MODE_LENT, UNITES_MODE_LENT),
     ("logs enable", "evenement"): _evenements_logs,
     ("logs disable", "evenement"): _evenements_logs,

@@ -177,7 +177,7 @@ def parse_role_input(guild: discord.Guild, value: str):
 # ou le verifier. Ces trois informations manquaient a la confirmation d'une ligne.
 REGLAGES = {
     "prefix": ("Préfixe des commandes", "Toutes les commandes préfixées répondent à ce caractère.", "`+setup`"),
-    "mod_role": ("Rôle staff", "Ce rôle peut utiliser les commandes de modération.", "`+setup` › Modération"),
+    "mod_role": ("Rôle staff", "Repère le staff (tickets, logs). Ses droits viennent de ses permissions Discord.", "`+setup` › Modération"),
     "log_channel": ("Salon des logs de sanctions", "Chaque sanction y sera consignée.", "`+setup` › Logs"),
     "welcome_channel": ("Salon de bienvenue", "Les arrivées y seront annoncées.", "`+setup` › Bienvenue"),
     "goodbye_channel": ("Salon de départ", "Les départs y seront annoncés.", "`+setup` › Bienvenue"),

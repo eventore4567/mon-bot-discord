@@ -6,7 +6,7 @@ Voir utils/sentrix_trace.py pour le principe. Ce cog :
   et du slash du catalogue (sentrix_v95_runtime._invoke_original appelle
   ``root.invoke(ctx)``, ``Bot.invoke`` appelle ``ctx.command.invoke(ctx)``) ;
 - enregistre chaque invocation tracée avec son résultat réel ;
-- répond à ``+trace <référence>`` ;
+- répond à ``+trace <membre>`` ;
 - purge les traces de plus de 90 jours.
 """
 from __future__ import annotations
@@ -336,61 +336,30 @@ class Trace(commands.Cog):
             boutons=config_journal.undo_buttons(list(entries), english=english),
         ))
 
-    @commands.command(name="trace", help="Retrouver une action du staff par sa référence (SX-…).")
+    @commands.command(name="trace", help="Voir ce qui est arrivé à un membre, et ce qu'il a fait.")
     @commands.guild_only()
-    async def trace_command(self, ctx: commands.Context, reference: str) -> None:
-        row = await trace.lookup(self.bot.db, ctx.guild.id, reference)
-        if row is None:
-            return await panels.envoyer(ctx, panels.Panneau(
-                titre="Référence introuvable",
-                sous_titre=f"Aucune action **{trace.normalise_ref(reference) or reference}** sur ce serveur "
-                           "(les références sont gardées 90 jours).",
-                kind="warning",
-            ))
-        transport = {"slash": "/", "prefix": "+"}.get(str(row["transport"]), "")
-        commande = f"`{transport}{row['command']}`" + (" (bouton)" if row["transport"] == "bouton" else "")
-        automatique = row["transport"] == trace.AUTOMATIC
-        if automatique:
-            commande = "AutoMod (action automatique de SentriX)"
-        lignes = [
-            panels.Ligne("Commande", commande),
-            panels.Ligne("Par", "SentriX" if automatique else f"<@{row['actor_id']}>"),
-            panels.Ligne("Quand", f"<t:{int(row['created_at'])}:F> · <t:{int(row['created_at'])}:R>"),
-            panels.Ligne("Où", f"<#{row['channel_id']}>" if row["channel_id"] else "—"),
-            panels.Ligne("Résultat", OUTCOME_LABELS.get(str(row["outcome"]), str(row["outcome"]))),
-        ]
-        if row["target_id"]:
-            lignes.insert(2, panels.Ligne("Visait", f"<@{row['target_id']}>"))
-        detail = str(row["detail"] or "")
-        origine = trace.origin_of(detail)
-        if origine:
-            # Le fil vers l'amont : l'action dont celle-ci est la suite.
-            lignes.append(panels.Ligne("Suite de", f"**{origine}**"))
-            detail = detail[len(trace.SUITE_MARK) + len(origine):].lstrip(" ·")
-        if detail:
-            lignes.append(panels.Ligne("Détail", f"`{detail}`"))
-        sections = [panels.Section("Action", lignes)]
-        # Le fil vers l'aval : ce que le staff a fait depuis les boutons de suite.
-        suites = await trace.follow_ups(self.bot.db, ctx.guild.id, row["ref"])
-        if suites:
-            prefixe = {"slash": "/", "prefix": "+"}
-            sections.append(panels.Section("Suites données", [
-                panels.Ligne(
-                    f"`{prefixe.get(str(s['transport']), '')}{s['command']}`"
-                    + (" (bouton)" if s["transport"] == "bouton" else ""),
-                    f"par <@{s['actor_id']}> · **{s['ref']}** · <t:{int(s['created_at'])}:R>"
-                    + ("" if s["outcome"] == "ok" else f" · {OUTCOME_LABELS.get(str(s['outcome']), s['outcome'])}"),
-                )
-                for s in suites
-            ]))
-        # Un relevé : « +warn » est ce qui a été tapé, pas une consigne à convertir en « / ».
-        with panels.commandes_litterales():
-            await panels.envoyer(ctx, panels.Panneau(
-                titre=f"Trace {row['ref']}",
-                sous_titre="La même référence figure sur la réponse et sur la carte de log.",
-                sections=sections,
-                kind="info",
-            ))
+    async def trace_command(self, ctx: commands.Context, *, membre: discord.User) -> None:
+        rows = await trace.of_member(self.bot.db, ctx.guild.id, membre.id)
+        lignes = []
+        for row in rows:
+            quand = f"<t:{int(row['created_at'])}:R>"
+            if row["transport"] == trace.AUTOMATIC:
+                # « antispam · Spam de messages détecté. » : seul le motif parle au staff.
+                motif = str(row["detail"] or "").split(" · ", 1)[-1] or "action automatique"
+                lignes.append(f"{quand} · **SentriX** · {motif}")
+                continue
+            texte = f"{quand} · **{row['command']}** par <@{row['actor_id']}>"
+            if row["target_id"] and int(row["target_id"]) != membre.id:
+                texte += f" sur <@{row['target_id']}>"
+            if row["outcome"] != "ok":
+                texte += f" · {OUTCOME_LABELS.get(str(row['outcome']), row['outcome'])}"
+            lignes.append(texte)
+        await panels.envoyer(ctx, panels.Panneau(
+            titre=f"Historique de {membre.display_name}",
+            sous_titre=None if lignes else "Rien depuis 90 jours.",
+            sections=[panels.Section("Dernières actions", texte="\n".join(lignes))] if lignes else [],
+            kind="info",
+        ))
 
 
 async def setup(bot: commands.Bot) -> None:

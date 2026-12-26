@@ -211,10 +211,19 @@ async def main():
     valid(backups)
     cog = bot.get_cog("Security")
     callback = AsyncMock()
+    # 26/12/2026 : restaurer suit la règle de +server-restore (propriétaire du
+    # serveur). Un simple administrateur, accepté jusqu'ici, est refusé.
+    proprietaire = await BackupSetupView(bot, guild, guild.owner_id).build()
+    proprietaire.selected = backups.selected
+    await proprietaire.build()
+    clic = interaction(bot)
+    clic.user = guild.owner
     with patch.object(cog.server_restore, "_callback", callback):
         await find_button(backups, "Préparer la restauration").callback(
             interaction(bot)
         )
+        assert callback.await_count == 0
+        await find_button(proprietaire, "Préparer la restauration").callback(clic)
     assert callback.await_count == 1 and callback.call_args.args[-1] == backups.selected
     confirmation = await DeleteBackupView(backups, rows[0]).build()
     assert await bot.db.fetchone(

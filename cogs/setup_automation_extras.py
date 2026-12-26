@@ -198,8 +198,7 @@ async def build_page(shell, page: str):
             chosen = str(rows[0]["name"]) if rows else ""
         shell.extra_snippet = chosen
         container.add_item(discord.ui.TextDisplay(
-            f"**{len(rows)}/50 messages enregistrés.**\n"
-            "Enregistrez un texte ici, puis publiez-le avec /snippet send."
+            f"**{len(rows)}/50 messages enregistrés**"
         ))
         if rows:
             picker = discord.ui.Select(
@@ -284,8 +283,7 @@ async def build_page(shell, page: str):
         ident = ident if ident in ids else (ids[0] if ids else 0)
         shell.extra_recurring_id = ident
         container.add_item(discord.ui.TextDisplay(
-            f"**{len(rows)}/20 publications.** Chaque nouveau message est créé **en pause**. "
-            "Intervalle : de 10 minutes à 30 jours. Aucun ping ni envoi dans les logs."
+            f"**{len(rows)}/20 publications**"
         ))
         channels = discord.ui.ChannelSelect(
             placeholder="Choisir le salon de publication",

@@ -1467,9 +1467,13 @@ class Utility(commands.Cog, name="Utility"):
             )
         else:
             actifs = [libelle for attribut, libelle in notables if getattr(perms, attribut, False)]
+            conf = await self.bot.db.get_guild_config(ctx.guild.id)
+            staff = int((conf["mod_role"] if conf else 0) or 0)
+            # Le rôle staff ne donne aucun droit : seules les permissions Discord comptent.
+            aucun = "Aucune (rôle sans permission Discord)" if staff and membre.get_role(staff) else "Aucune"
             pouvoirs = panels.Section(
                 "Pouvoirs",
-                [panels.Ligne("Modération", " · ".join(actifs) if actifs else "Aucune")],
+                [panels.Ligne("Modération", " · ".join(actifs) if actifs else aucun)],
             )
         sections.append(pouvoirs)
 

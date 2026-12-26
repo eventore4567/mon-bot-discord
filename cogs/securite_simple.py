@@ -258,15 +258,12 @@ async def ecran_simple(view) -> discord.ui.Container:
     manquantes = [cle for cle in RECOMMANDEES if not actuels[cle]]
     courts = dict(PROTECTION_COURTE)
     if not manquantes:
-        etat = (f"**Le serveur est protégé.** {len(actives)} protections actives.\n"
-                "-# " + ", ".join(courts[cle] for cle in actives) + ".")
+        etat = "**Le serveur est protégé.**"
     elif actives:
-        etat = (f"**{len(actives)} protections sur {len(RECOMMANDEES)}.** "
-                "« Activer la sécurité » met le reste en place.\n"
+        etat = (f"**{len(actives)} protections sur {len(RECOMMANDEES)}.**\n"
                 "-# Manquantes : " + ", ".join(courts[cle] for cle in manquantes) + ".")
     else:
-        etat = ("**Aucune protection active.** « Activer la sécurité » protège le serveur en un clic.\n"
-                "-# " + ", ".join(courts[cle] for cle in RECOMMANDEES) + ".")
+        etat = "**Aucune protection active.**"
     box = conteneur(view, icons.titre("security", "Sécurité"), etat)
     permissions = view.guild.me.guild_permissions if view.guild.me else discord.Permissions.none()
     inertes, degradees = diagnostic(permissions, set(actives))
