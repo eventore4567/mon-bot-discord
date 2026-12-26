@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 import discord
+from discord.ext import commands
 
 from cogs.complete_setup_common import CompleteView, button, heading, with_actor
 from utils import sentrix_emojis as icons
@@ -38,6 +39,14 @@ async def lancer(bot, i: discord.Interaction, commande: str, valeur) -> None:
     if command is None:
         return await i.followup.send("Cette action est indisponible.", ephemeral=True)
     ctx = ComponentContext(bot, i)
+    # callback() saute les verrous posés sur la commande (ex. sites : propriétaire du serveur seul).
+    try:
+        permis = all([await discord.utils.maybe_coroutine(check, ctx) for check in command.checks])
+        refus = "Vous n'avez pas accès à cette action."
+    except commands.CheckFailure as erreur:
+        permis, refus = False, str(erreur) or "Vous n'avez pas accès à cette action."
+    if not permis:
+        return await i.followup.send(refus, ephemeral=True)
     await command.callback(*((command.cog,) if command.cog else ()), ctx, valeur)
 
 

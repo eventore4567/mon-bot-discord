@@ -38,12 +38,34 @@ def test_les_listes_et_sauvegardes_sont_sur_l_accueil():
 def test_une_liste_respecte_les_droits_de_sa_commande(allowed):
     from cogs import setup_listes
 
-    commande = NS(cog=None, callback=AsyncMock())
+    commande = NS(cog=None, callback=AsyncMock(), checks=[])
     clic = _clic()
     with _regle(allowed):
         asyncio.run(setup_listes.lancer(NS(get_command=lambda nom: commande), clic, "whitelist", "x"))
     assert commande.callback.await_count == int(allowed)
     assert clic.followup.send.await_count == int(not allowed)
+
+
+@pytest.mark.parametrize("auteur, passe", [(42, False), (7, True)])
+def test_les_sites_restent_reserves_au_proprietaire(auteur, passe):
+    """Le verrou est posé sur la commande, pas dans la matrice : /setup doit l'appliquer aussi."""
+    from discord.ext import commands
+
+    from cogs import content_filter_policy, setup_listes
+
+    recu = []
+
+    @commands.command(name="whitelist-domain")
+    async def commande(ctx, domaine):
+        recu.append(domaine)
+
+    bot = NS(get_command=lambda nom: commande if nom == "whitelist-domain" else None)
+    content_filter_policy.install(bot)
+    clic = _clic(auteur)
+    with _regle(True):
+        asyncio.run(setup_listes.lancer(bot, clic, "whitelist-domain", "evil.com"))
+    assert recu == (["evil.com"] if passe else [])
+    assert clic.followup.send.await_count == int(not passe)
 
 
 @pytest.mark.parametrize("libelle", ["Préparer la restauration", "Supprimer la sauvegarde"])
