@@ -182,6 +182,11 @@ class JournalActivite:
             self._vocal[cle] = (self._vocal[cle][0], time.time())
         await self._jours.retirer(lambda c: c[:2] == cle)
         await self._totaux.retirer(lambda c: c == cle)
+        # Compteurs de messages de Levels et EngagementSuite, regroupés eux aussi.
+        for cog in getattr(self.bot, "cogs", {}).values():
+            compteur = vars(cog).get("_sentrix_compteur_messages")
+            if compteur is not None:
+                await compteur.retirer(lambda c: c == cle)
 
     # ------------------------------------------------------------ lecture
 

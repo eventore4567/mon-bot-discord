@@ -296,9 +296,13 @@ async def test_effacement_et_purge(monde):
     await ecrire(w)
     await w.cog._activite().purger()
     assert [r["user_id"] for r in await w.db.fetchall("SELECT user_id FROM member_activity_daily")] == [U]
+    await w.cog._compteur_messages().vider()
     await message(w, w.general)  # encore en mémoire
+    w.bot.cogs = {"Levels": w.cog}
     await _privacy_purge(w.bot, G, U)
     await ecrire(w)
+    await w.cog._compteur_messages().vider()
+    assert [r["user_id"] for r in await w.db.fetchall("SELECT user_id FROM message_counts")] == [AUTRE]
     assert await w.db.fetchall("SELECT * FROM member_activity_daily") == []
 
 
