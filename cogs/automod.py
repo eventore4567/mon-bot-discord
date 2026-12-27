@@ -7282,12 +7282,17 @@ class AutoMod(commands.Cog, name="Automod"):
             return int(objet_id) in connus
 
     async def _compter_suppression(self, guild: discord.Guild, actor, objet, action_creation, motif: str) -> None:
-        autorise = False
+        strict = True
         if getattr(actor, "bot", False) is True:
             if await self.cree_par_auteur(guild, actor.id, objet.id, action_creation):
-                return
-            autorise = await self._bot_is_allowlisted(guild.id, actor.id)
-        if await self.record_nuke_action(guild, actor.id, suppression=not autorise):
+                # Ticket ou vocal temporaire du jour : normal. Plus ancien, il compte au seuil
+                # commun : un bot qui a construit le serveur ne doit pas pouvoir le raser.
+                if time.time() - discord.utils.snowflake_time(int(objet.id)).timestamp() < 24 * 3600:
+                    return
+                strict = False
+            elif await self._bot_is_allowlisted(guild.id, actor.id):
+                strict = False
+        if await self.record_nuke_action(guild, actor.id, suppression=strict):
             await self.punish_nuker(guild, actor.id, motif)
 
     async def get_audit_actor(self, guild: discord.Guild, action: discord.AuditLogAction, target_id: int = None):

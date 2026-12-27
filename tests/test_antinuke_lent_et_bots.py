@@ -102,8 +102,12 @@ def test_bot_sanctionne_a_sa_deuxieme_suppression_avec_les_compteurs_de_producti
 
 
 def test_bot_de_tickets_qui_ferme_ses_propres_salons_n_est_pas_sanctionne():
-    siens = [_id(30 * JOUR, n) for n in range(8)]
+    siens = [_id(3600, n) for n in range(8)]
     assert _supprimer(_monde(bot=True, creations=siens), siens) == 0
+    # Mais un bot qui a construit le serveur ne peut pas le raser : seuil commun.
+    anciens = [_id(30 * JOUR, n) for n in range(3)]
+    assert _supprimer(_monde(bot=True, creations=anciens), anciens[:2]) == 0
+    assert _supprimer(_monde(bot=True, creations=anciens), anciens) == 1
 
 
 def test_pendant_un_raid_le_seuil_de_production_se_durcit():
@@ -150,6 +154,8 @@ def test_suppressions_une_par_minute_sanctionnees_a_la_cinquieme(action):
     # Le ménage normal n'est pas un nuke.
     assert _lent(_monde(), [_id(3600, n) for n in range(8)]).await_count == 0  # tickets du jour
     assert _lent(_monde(creations=vieux), vieux).await_count == 0  # ses propres salons
+    tous = [_id(30 * JOUR, n) for n in range(15)]
+    assert _lent(_monde(creations=tous), tous, pas=30).await_count == 1  # mais pas tout le serveur
     assert _lent(_monde(), vieux, pas=200).await_count == 0  # étalé sur plus de 10 min
     assert _lent(_monde(autorise=True), vieux).await_count == 0
     assert _lent(_monde(), vieux, action="role_delete", payload={"managed": True}).await_count == 0

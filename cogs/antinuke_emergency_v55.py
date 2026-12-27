@@ -65,6 +65,8 @@ SUPPRESSIONS_PARALLELES = 8
 #: Nuke lent (27/12/2026) : un salon toutes les 16 s n'atteignait jamais 3 actions en 30 s.
 SUPPRESSIONS_LENTES = 5
 SUPPRESSIONS_LENTES_S = 600
+#: Même règle quand l'auteur supprime aussi ce qu'il avait créé lui-même.
+SUPPRESSIONS_LENTES_SIENNES = 15
 #: Un salon plus jeune (ticket, vocal temporaire) se supprime normalement.
 AGE_MIN_SUPPRESSION_LENTE_S = 24 * 3600
 
@@ -711,15 +713,17 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     tuple(anciens),
                 )
             }
+            for ticket in tickets:
+                anciens.pop(ticket, None)
             comptes = 0
             for cible, action in anciens.items():
                 creation = (
                     discord.AuditLogAction.channel_create if action == "channel_delete"
                     else discord.AuditLogAction.role_create
                 )
-                if cible not in tickets and not await automod.cree_par_auteur(guild, actor_id, cible, creation):
+                if not await automod.cree_par_auteur(guild, actor_id, cible, creation):
                     comptes += 1
-            if comptes >= SUPPRESSIONS_LENTES:
+            if comptes >= SUPPRESSIONS_LENTES or len(anciens) >= SUPPRESSIONS_LENTES_SIENNES:
                 # La restauration remonte jusqu'à la première suppression, pas aux 3 dernières minutes.
                 await automod.punish_nuker(
                     guild, actor_id, "Suppressions répétées de salons ou de rôles", depuis=depuis
