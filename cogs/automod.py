@@ -7285,13 +7285,10 @@ class AutoMod(commands.Cog, name="Automod"):
         strict = True
         if getattr(actor, "bot", False) is True:
             if await self.cree_par_auteur(guild, actor.id, objet.id, action_creation):
-                # Ticket ou vocal temporaire du jour : normal. Plus ancien, il compte au seuil
-                # commun : un bot qui a construit le serveur ne doit pas pouvoir le raser.
-                if time.time() - discord.utils.snowflake_time(int(objet.id)).timestamp() < 24 * 3600:
-                    return
-                strict = False
-            elif await self._bot_is_allowlisted(guild.id, actor.id):
-                strict = False
+                # Bot de tickets : trois membres qui ferment leur ticket ne doivent pas le faire
+                # bannir. V55 le sanctionne s'il rase ce qu'il a créé (SUPPRESSIONS_LENTES_SIENNES).
+                return
+            strict = not await self._bot_is_allowlisted(guild.id, actor.id)
         if await self.record_nuke_action(guild, actor.id, suppression=strict):
             await self.punish_nuker(guild, actor.id, motif)
 

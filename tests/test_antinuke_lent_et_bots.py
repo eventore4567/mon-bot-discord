@@ -102,12 +102,11 @@ def test_bot_sanctionne_a_sa_deuxieme_suppression_avec_les_compteurs_de_producti
 
 
 def test_bot_de_tickets_qui_ferme_ses_propres_salons_n_est_pas_sanctionne():
-    siens = [_id(3600, n) for n in range(8)]
+    siens = [_id(30 * JOUR, n) for n in range(15)]
     assert _supprimer(_monde(bot=True, creations=siens), siens) == 0
-    # Mais un bot qui a construit le serveur ne peut pas le raser : seuil commun.
-    anciens = [_id(30 * JOUR, n) for n in range(3)]
-    assert _supprimer(_monde(bot=True, creations=anciens), anciens[:2]) == 0
-    assert _supprimer(_monde(bot=True, creations=anciens), anciens) == 1
+    # Mais un bot qui a construit le serveur ne peut pas le raser, même vite.
+    assert _lent(_monde(bot=True, creations=siens), siens[:14], pas=1).await_count == 0
+    assert _lent(_monde(bot=True, creations=siens), siens, pas=1).await_count == 1
 
 
 def test_pendant_un_raid_le_seuil_de_production_se_durcit():
