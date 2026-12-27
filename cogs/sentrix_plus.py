@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import weakref
 import re
 import time
 from typing import Any, Literal
@@ -99,6 +100,7 @@ class SentriXPlus(commands.Cog, name="SentriXPlus"):
     def __init__(self, bot: commands.Bot):
         # Cache negatif : la plupart des salons n'ont aucun sticky.
         self._no_sticky: dict[int, bool] = {}
+        self._starboard_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
         self.bot = bot
         self._sticky_locks: dict[int, asyncio.Lock] = {}
         # Une seule republication du sticky en attente par salon.
@@ -206,6 +208,13 @@ class SentriXPlus(commands.Cog, name="SentriXPlus"):
     async def _refresh_starboard(self, guild_id: int | None, channel_id: int, message_id: int, emoji: str) -> None:
         if guild_id is None or emoji != STAR_EMOJI:
             return
+        # Sérialiser les réactions et la suppression de cette même source.
+        # Les autres messages restent indépendants ; aucun verrou permanent.
+        lock = self._starboard_locks.setdefault(message_id, asyncio.Lock())
+        async with lock:
+            await self._refresh_starboard_locked(guild_id, channel_id, message_id)
+
+    async def _refresh_starboard_locked(self, guild_id: int, channel_id: int, message_id: int) -> None:
         config = await self.bot.db.fetchone(
             "SELECT channel_id,threshold FROM sentrix_starboard_config WHERE guild_id=?",
             (guild_id,),
@@ -286,10 +295,20 @@ class SentriXPlus(commands.Cog, name="SentriXPlus"):
             sent = await panels.envoyer(board_channel, panels.depuis_embed(embed))
         except (discord.Forbidden, discord.HTTPException):
             return
-        await self.bot.db.execute(
-            "INSERT OR REPLACE INTO sentrix_starboard_items(source_message_id,guild_id,source_channel_id,starboard_message_id) VALUES(?,?,?,?)",
+        # Une autre instance a pu publier pendant l'envoi. Ne pas écraser
+        # sa référence ; retirer uniquement notre propre carte sur refus certain.
+        receipt = await self.bot.db.execute(
+            "INSERT INTO sentrix_starboard_items(source_message_id,guild_id,source_channel_id,starboard_message_id) VALUES(?,?,?,?) "
+            "ON CONFLICT(source_message_id) DO NOTHING",
             (message.id, guild.id, source_channel.id, sent.id),
         )
+        if getattr(receipt, "rowcount", None) == 0:
+            try:
+                await sent.delete()
+            except discord.NotFound:
+                pass
+            except discord.HTTPException:
+                logger.warning("Carte Starboard concurrente non retirée dans %s", guild.id)
 
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
@@ -301,29 +320,31 @@ class SentriXPlus(commands.Cog, name="SentriXPlus"):
 
     @commands.Cog.listener()
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
-        row = await self.bot.db.fetchone(
-            "SELECT guild_id,starboard_message_id FROM sentrix_starboard_items WHERE source_message_id=?",
-            (payload.message_id,),
-        )
-        if not row:
-            return
-        config = await self.bot.db.fetchone(
-            "SELECT channel_id FROM sentrix_starboard_config WHERE guild_id=?",
-            (row["guild_id"],),
-        )
-        if config:
-            guild = self.bot.get_guild(int(row["guild_id"]))
-            channel = guild.get_channel(int(config["channel_id"])) if guild else None
-            if isinstance(channel, discord.TextChannel):
-                try:
-                    message = await channel.fetch_message(int(row["starboard_message_id"]))
-                    await message.delete()
-                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                    pass
-        await self.bot.db.execute(
-            "DELETE FROM sentrix_starboard_items WHERE source_message_id=?",
-            (payload.message_id,),
-        )
+        lock = self._starboard_locks.setdefault(payload.message_id, asyncio.Lock())
+        async with lock:
+            row = await self.bot.db.fetchone(
+                "SELECT guild_id,starboard_message_id FROM sentrix_starboard_items WHERE source_message_id=?",
+                (payload.message_id,),
+            )
+            if not row:
+                return
+            config = await self.bot.db.fetchone(
+                "SELECT channel_id FROM sentrix_starboard_config WHERE guild_id=?",
+                (row["guild_id"],),
+            )
+            if config:
+                guild = self.bot.get_guild(int(row["guild_id"]))
+                channel = guild.get_channel(int(config["channel_id"])) if guild else None
+                if isinstance(channel, discord.TextChannel):
+                    try:
+                        message = await channel.fetch_message(int(row["starboard_message_id"]))
+                        await message.delete()
+                    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                        pass
+            await self.bot.db.execute(
+                "DELETE FROM sentrix_starboard_items WHERE source_message_id=?",
+                (payload.message_id,),
+            )
 
     # ------------------------------------------------------------------
     # VOICE HUB
