@@ -587,10 +587,10 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
         return
     lock = asyncio.Lock()
 
-    async def dynamic_record(_self, guild: discord.Guild, actor_id: int) -> bool:
+    async def dynamic_record(_self, guild: discord.Guild, actor_id: int, *, suppression: bool = False) -> bool:
         try:
             policy = await get_policy(bot, guild.id)
-            threshold = policy["action_threshold"]
+            threshold = _self.seuil_nuke(guild, int(actor_id), policy["action_threshold"], suppression)
             window = policy["window_seconds"]
             now_ts = int(time.time())
             cutoff = now_ts - window
@@ -632,7 +632,7 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
                 return True
         except Exception:
             logger.exception("Security V2 : compteur dynamique indisponible, fallback précédent.")
-            return await current(guild, actor_id)
+            return await current(guild, actor_id, suppression=suppression)
 
     dynamic_record._sentrix_v2_dynamic_counter = True
     automod.record_nuke_action = MethodType(dynamic_record, automod)

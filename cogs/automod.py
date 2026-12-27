@@ -7225,16 +7225,70 @@ class AutoMod(commands.Cog, name="Automod"):
             return False
         return True
 
-    async def record_nuke_action(self, guild: discord.Guild, actor_id: int) -> bool:
-        """Retourne True si le seuil d'actions destructrices est dépassé pour cet auteur."""
-        # 07/11/2026 : pendant un raid (mode raid actif), l'anti-nuke se déclenche plus tôt.
+    @staticmethod
+    def seuil_nuke(guild: discord.Guild, actor_id: int, base: int, suppression: bool = False) -> int:
+        """Le seuil réel, commun aux trois compteurs (mémoire, SQLite, seuil par serveur).
+
+        27/12/2026 : il n'était calculé que dans le compteur mémoire, remplacé en
+        production par les deux autres ; ni la règle des bots ni le mode raid ne jouaient.
+        La règle des bots ne vise que les suppressions : un bot de tickets crée ou
+        règle normalement deux salons en 30 s.
+        """
         from cogs import raid_mode
 
-        seuil = NUKE_ACTION_THRESHOLD
-        # Un bot non autorisé est sanctionné dès sa 2e action destructrice (04/12/2026).
-        if getattr(guild.get_member(actor_id), "bot", False) is True:
-            seuil = 2
-        return self.nuke_tracker.ajouter((guild.id, actor_id)) >= raid_mode.seuil_nuke(guild.id, seuil)
+        if suppression and getattr(guild.get_member(actor_id), "bot", False) is True:
+            base = min(base, 2)
+        # 07/11/2026 : pendant un raid (mode raid actif), l'anti-nuke se déclenche plus tôt.
+        return raid_mode.seuil_nuke(guild.id, base)
+
+    async def record_nuke_action(self, guild: discord.Guild, actor_id: int, *, suppression: bool = False) -> bool:
+        """Retourne True si le seuil d'actions destructrices est dépassé pour cet auteur."""
+        return self.nuke_tracker.ajouter((guild.id, actor_id)) >= self.seuil_nuke(
+            guild, actor_id, NUKE_ACTION_THRESHOLD, suppression
+        )
+
+    async def cree_par_auteur(self, guild: discord.Guild, actor_id: int, objet_id: int, action) -> bool:
+        """L'auteur a-t-il créé lui-même ce salon ou ce rôle (ticket, vocal temporaire) ?
+
+        Au moindre doute (audit log illisible ou trop lent), False : la suppression compte.
+        shortcut: 300 dernières créations de l'auteur, à étendre si un très gros bot de tickets est sanctionné.
+        """
+        cle = (guild.id, int(actor_id), getattr(action, "value", action))
+        cache = self.__dict__.setdefault("_creations_auteurs", {})
+        verrou = self.__dict__.setdefault("_verrou_creations", {}).setdefault(cle, asyncio.Lock())
+        async with verrou:
+            expire, lue_a, connus = cache.get(cle, (0.0, 0.0, frozenset()))
+            cree_a = discord.utils.snowflake_time(int(objet_id)).timestamp()
+            if time.monotonic() < expire and (cree_a < lue_a or int(objet_id) in connus):
+                return int(objet_id) in connus
+
+            async def lire() -> frozenset:
+                return frozenset([
+                    audit_entries.cible_id(entree)
+                    async for entree in guild.audit_logs(
+                        limit=300, action=action, user=discord.Object(id=int(actor_id))
+                    )
+                ])
+
+            lue_a = time.time()
+            try:
+                connus, duree = await asyncio.wait_for(lire(), 1.5), 60.0
+            except (discord.HTTPException, asyncio.TimeoutError):
+                # Mis en cache aussi : une rafale ne doit pas attendre 1,5 s par salon.
+                connus, duree, lue_a = frozenset(), 10.0, time.time() + 10
+            if len(cache) > 500:
+                cache.clear()
+            cache[cle] = (time.monotonic() + duree, lue_a, connus)
+            return int(objet_id) in connus
+
+    async def _compter_suppression(self, guild: discord.Guild, actor, objet, action_creation, motif: str) -> None:
+        autorise = False
+        if getattr(actor, "bot", False) is True:
+            if await self.cree_par_auteur(guild, actor.id, objet.id, action_creation):
+                return
+            autorise = await self._bot_is_allowlisted(guild.id, actor.id)
+        if await self.record_nuke_action(guild, actor.id, suppression=not autorise):
+            await self.punish_nuker(guild, actor.id, motif)
 
     async def get_audit_actor(self, guild: discord.Guild, action: discord.AuditLogAction, target_id: int = None):
         """Retrouve l'auteur d'une action récente via les logs d'audit (nécessite la permission adéquate).
@@ -7366,8 +7420,10 @@ class AutoMod(commands.Cog, name="Automod"):
         except (discord.Forbidden, discord.HTTPException):
             logger.info("Alerte admin non sanctionné : MP du propriétaire fermé guild=%s", guild.id)
 
-    async def punish_nuker(self, guild: discord.Guild, actor_id: int, reason: str):
+    async def punish_nuker(self, guild: discord.Guild, actor_id: int, reason: str, *, depuis: int | None = None):
         """Réponse anti-nuke : UNE implémentation, en cinq temps.
+
+        ``depuis`` (epoch) : début de l'attaque quand elle dépasse la fenêtre de restauration habituelle.
 
         22/11/2026. Cinq modules remplaçaient cette méthode. Observé sur le bot
         booté, la chaîne réelle était :
@@ -7484,7 +7540,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 # finissaient en double. On attend qu'il soit banni ou expulsé.
                 # shortcut: l'attente vit en mémoire et se perd au redémarrage ; le filet empreinte V55 prend alors le relais.
                 if not retire and restaurateur is not None and guild.get_member(actor_id) is not None:
-                    restaurateur.differer_restauration(guild, actor_id)
+                    restaurateur.differer_restauration(guild, actor_id, depuis=depuis)
                     logger.warning(
                         "Anti-nuke : restauration différée, auteur encore présent guild=%s actor=%s.",
                         guild.id, actor_id,
@@ -7492,7 +7548,7 @@ class AutoMod(commands.Cog, name="Automod"):
                     return None
                 try:
                     if restaurateur is not None:
-                        await restaurateur.restore_burst(guild, actor_id, reason)
+                        await restaurateur.restore_burst(guild, actor_id, reason, depuis=depuis)
                     else:
                         rollback = self.bot.get_cog("AntiNukeRollback")
                         if rollback is not None:
@@ -7627,7 +7683,7 @@ class AutoMod(commands.Cog, name="Automod"):
                 bannis[cle] = time.monotonic()
             except (discord.Forbidden, discord.HTTPException):
                 logger.warning("Anti-nuke : ban par identifiant impossible guild=%s actor=%s.", guild.id, actor_id)
-        regle = f"Plus de {NUKE_ACTION_THRESHOLD - 1} actions destructrices en peu de temps"
+        regle = "Actions destructrices répétées"
         await self._journal_securite(
             guild, titre="Anti-nuke déclenché", auteur=member or actor_id, protection="Anti-nuke",
             regle=regle, motif=reason, action=f"Auteur {action_taken}", echec=echec,
@@ -7876,8 +7932,9 @@ class AutoMod(commands.Cog, name="Automod"):
         if await self.is_antinuke_exempt(channel.guild, actor):
             await self._noter_action_destructrice_admin(channel.guild, actor, f"salon `{_sans_accent_grave(channel.name)}`")
             return
-        if await self.record_nuke_action(channel.guild, actor.id):
-            await self.punish_nuker(channel.guild, actor.id, "Suppression massive de salons")
+        await self._compter_suppression(
+            channel.guild, actor, channel, discord.AuditLogAction.channel_create, "Suppression massive de salons"
+        )
 
     @commands.Cog.listener()
     async def on_guild_role_delete(self, role: discord.Role):
@@ -7888,8 +7945,9 @@ class AutoMod(commands.Cog, name="Automod"):
         if await self.is_antinuke_exempt(role.guild, actor):
             await self._noter_action_destructrice_admin(role.guild, actor, f"rôle `{_sans_accent_grave(role.name)}`")
             return
-        if await self.record_nuke_action(role.guild, actor.id):
-            await self.punish_nuker(role.guild, actor.id, "Suppression massive de rôles")
+        await self._compter_suppression(
+            role.guild, actor, role, discord.AuditLogAction.role_create, "Suppression massive de rôles"
+        )
 
     @commands.Cog.listener()
     async def on_guild_channel_update(self, before: discord.abc.GuildChannel, after: discord.abc.GuildChannel):

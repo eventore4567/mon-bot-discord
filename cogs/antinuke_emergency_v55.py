@@ -62,6 +62,11 @@ PUNISH_COOLDOWN_SECONDS = 20.0
 RAFALE_CREATIONS = 4
 RAFALE_CREATIONS_S = 3.0
 SUPPRESSIONS_PARALLELES = 8
+#: Nuke lent (27/12/2026) : un salon toutes les 16 s n'atteignait jamais 3 actions en 30 s.
+SUPPRESSIONS_LENTES = 5
+SUPPRESSIONS_LENTES_S = 600
+#: Un salon plus jeune (ticket, vocal temporaire) se supprime normalement.
+AGE_MIN_SUPPRESSION_LENTE_S = 24 * 3600
 
 #: Fréquence du tour de veille de la copie préventive. Le tour lui-même ne
 #: coûte presque rien : il saute les serveurs dont l'empreinte est récente
@@ -409,11 +414,11 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
 
     _ATTENTE_DEPART_S = 5.0
 
-    def differer_restauration(self, guild: discord.Guild, actor_id: int) -> None:
+    def differer_restauration(self, guild: discord.Guild, actor_id: int, *, depuis: int | None = None) -> None:
         cle = (int(guild.id), int(actor_id))
         if cle in self._restaurations_differees:
             return
-        self._restaurations_differees[cle] = int(time.time()) - DAMAGE_WINDOW_SECONDS
+        self._restaurations_differees[cle] = depuis or int(time.time()) - DAMAGE_WINDOW_SECONDS
         tache = asyncio.create_task(
             self._attendre_depart(guild, int(actor_id)), name=f"sentrix-v55-depart-{guild.id}"
         )
@@ -668,7 +673,59 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             return
         if action_type == "channel_create":
             self._surveiller_rafale_creations(guild, int(actor_id))
+        elif action_type in ("channel_delete", "role_delete"):
+            tache = asyncio.create_task(self._surveiller_suppressions_lentes(guild, int(actor_id)))
+            self._late_tasks.add(tache)
+            tache.add_done_callback(self._late_tasks.discard)
         self._rattraper_si_deja_restaure(guild, int(actor_id))
+
+    async def _surveiller_suppressions_lentes(self, guild: discord.Guild, actor_id: int) -> None:
+        """SUPPRESSIONS_LENTES salons ou rôles en SUPPRESSIONS_LENTES_S par le même auteur = nuke.
+
+        Compté en base : un redémarrage ou une bascule ne remet pas l'attaque à zéro.
+        """
+        automod = self.bot.get_cog("Automod")
+        if automod is None:
+            return
+        maintenant = int(time.time())
+        depuis = maintenant - SUPPRESSIONS_LENTES_S
+        try:
+            lignes = await self.bot.db.fetchall(
+                f"SELECT action_type, target_id, payload_json, created_at FROM {_TABLE} "
+                "WHERE guild_id = ? AND actor_id = ? AND handled = 0 AND created_at >= ? "
+                "AND action_type IN ('channel_delete', 'role_delete')",
+                (guild.id, actor_id, depuis),
+            )
+            anciens = {}
+            for ligne in lignes:
+                cible = int(ligne["target_id"] or 0)
+                if not cible or json.loads(ligne["payload_json"] or "{}").get("managed"):
+                    continue  # rôle d'un bot expulsé : supprimé par Discord
+                if int(ligne["created_at"]) - discord.utils.snowflake_time(cible).timestamp() >= AGE_MIN_SUPPRESSION_LENTE_S:
+                    anciens[cible] = ligne["action_type"]
+            if len(anciens) < SUPPRESSIONS_LENTES or await automod._bot_is_allowlisted(guild.id, actor_id):
+                return
+            tickets = {
+                int(t["channel_id"]) for t in await self.bot.db.fetchall(
+                    f"SELECT channel_id FROM tickets WHERE channel_id IN ({','.join('?' * len(anciens))})",
+                    tuple(anciens),
+                )
+            }
+            comptes = 0
+            for cible, action in anciens.items():
+                creation = (
+                    discord.AuditLogAction.channel_create if action == "channel_delete"
+                    else discord.AuditLogAction.role_create
+                )
+                if cible not in tickets and not await automod.cree_par_auteur(guild, actor_id, cible, creation):
+                    comptes += 1
+            if comptes >= SUPPRESSIONS_LENTES:
+                # La restauration remonte jusqu'à la première suppression, pas aux 3 dernières minutes.
+                await automod.punish_nuker(
+                    guild, actor_id, "Suppressions répétées de salons ou de rôles", depuis=depuis
+                )
+        except Exception:
+            logger.exception("Nuke lent : contrôle impossible guild=%s actor=%s.", guild.id, actor_id)
 
     def _surveiller_rafale_creations(self, guild: discord.Guild, actor_id: int) -> None:
         """07/12/2026 : un bot créait 300 salons en 10 s sans jamais être sanctionné :
