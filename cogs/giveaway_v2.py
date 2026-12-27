@@ -692,15 +692,18 @@ class GiveawayResultView(discord.ui.LayoutView):
             )
 
         await interaction.response.defer(ephemeral=True, thinking=True)
-        winners = await self.cog.finish(row, reroll=True)
-        await interaction.followup.send(
-            (
-                f"Nouveau tirage effectué : {len(winners)} gagnant(s)."
-                if winners
-                else "Nouveau tirage effectué, mais aucun participant n'est éligible."
-            ),
-            ephemeral=True,
-        )
+        receipt = {}
+        winners = await self.cog.finish(row, reroll=True, receipt=receipt)
+        if winners is None:
+            return await interaction.followup.send(
+                "Le tirage n'a pas pu être confirmé. Vérifiez l'état du giveaway avant de réessayer.",
+                ephemeral=True,
+            )
+        message = (f"Nouveau tirage effectué : {len(winners)} gagnant(s)."
+                   if winners else "Nouveau tirage effectué, mais aucun participant n'est éligible.")
+        if not receipt.get("annonce_confirmee"):
+            message += " L'annonce n'est pas confirmée ; ne relancez pas le tirage pour la réparer."
+        await interaction.followup.send(message, ephemeral=True)
 
 
 class GiveawayV2(commands.Cog, name="GiveawayV2"):
@@ -1132,27 +1135,57 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
         if channel is None or getattr(channel, "send", None) is None:
             return None
 
-        view = GiveawayResultView(self, row, winners)
-        result_message_id = row["result_message_id"]
-        if result_message_id:
-            try:
-                message = await channel.fetch_message(int(result_message_id))
-                await message.edit(view=view)
-                return message
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                pass
-
-        message = await channel.send(view=view)
-        await self.bot.db.execute(
-            "UPDATE giveaways_v2 SET result_message_id=? WHERE id=?",
-            (message.id, row["id"]),
+        # La référence et le résultat doivent encore appartenir au tirage courant.
+        # winners_json est un témoin de contenu, pas un numéro de génération (ABA possible).
+        portee = (row["id"], guild.id, row["channel_id"], json.dumps(winners))
+        ancien = int(row["result_message_id"] or 0)
+        selection = (
+            "SELECT result_message_id FROM giveaways_v2 "
+            "WHERE id=? AND guild_id=? AND channel_id=? AND status='termine' "
+            "AND winners_json=? AND COALESCE(result_message_id, 0)=?"
         )
-        return message
+        try:
+            if not await self.bot.db.fetchone(selection, (*portee, ancien)):
+                return None
+            view = GiveawayResultView(self, row, winners)
+            if ancien:
+                try:
+                    message = await channel.fetch_message(ancien)
+                    await message.edit(view=view)
+                except discord.NotFound:
+                    # Seule l'absence certaine autorise un remplacement.
+                    pass
+                else:
+                    return message if await self.bot.db.fetchone(selection, (*portee, ancien)) else None
 
-    async def finish(self, row, *, reroll: bool = False) -> list[int]:
+            # Revalider après l'éventuel appel asynchrone au salon.
+            if not await self.bot.db.fetchone(selection, (*portee, ancien)):
+                return None
+            message = await channel.send(view=view)
+            if not getattr(message, "id", None):
+                return None
+            confirme = await self.bot.db.execute(
+                "UPDATE giveaways_v2 SET result_message_id=? "
+                "WHERE id=? AND guild_id=? AND channel_id=? AND status='termine' "
+                "AND winners_json=? AND COALESCE(result_message_id, 0)=?",
+                (message.id, *portee, ancien),
+            )
+            if confirme.rowcount == 0:
+                return None
+            # Vérifier aussi un reçu inconnu après retour normal. Pas de lecture
+            # de confirmation sur une connexion dont le commit vient de lever.
+            return message if await self.bot.db.fetchone(selection, (*portee, message.id)) else None
+        except Exception as exc:
+            logger.warning("Annonce Giveaway V2 non confirmée guild=%s id=%s erreur=%s",
+                           guild.id, row["id"], type(exc).__name__)
+            return None
+
+    async def finish(self, row, *, reroll: bool = False, receipt: dict | None = None) -> list[int] | None:
+        if receipt is not None:
+            receipt["annonce_confirmee"] = False
         guild = self.bot.get_guild(int(row["guild_id"]))
         if guild is None:
-            return []
+            return None
 
         pool = await self._eligible_pool(row, guild)
         previous = _ids(row["winners_json"])
@@ -1162,48 +1195,59 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
                 pool = without_previous
 
         winners = _weighted_unique(pool, int(row["winners_count"] or 1))
-        if not reroll:
-            await self.bot.db.execute(
-                "UPDATE giveaways_v2 SET status='termine', winners_json=? WHERE id=?",
-                (json.dumps(winners), row["id"]),
-            )
-        else:
-            await self.bot.db.execute(
-                "UPDATE giveaways_v2 SET winners_json=? WHERE id=?",
-                (json.dumps(winners), row["id"]),
-            )
-
-        fresh = await self.bot.db.fetchone(
-            "SELECT * FROM giveaways_v2 WHERE id=?",
-            (row["id"],),
-        ) or row
-
-        channel = guild.get_channel(int(fresh["channel_id"]))
-        if channel and getattr(channel, "send", None):
-            try:
-                original = await channel.fetch_message(int(fresh["message_id"]))
-                finished_panel = await self.public_panel_from_row(
-                    guild,
-                    fresh,
-                    status="termine",
-                    winners=winners,
+        attendu = json.dumps(winners)
+        try:
+            if not reroll:
+                claimed = await self.bot.db.execute(
+                    "UPDATE giveaways_v2 SET status='termine', winners_json=? WHERE id=? AND guild_id=? AND status='actif'",
+                    (attendu, row["id"], row["guild_id"]),
                 )
-                if original.embeds:
-                    # Message historique : on retire seulement l'ancien bouton.
-                    await original.edit(view=None)
-                else:
-                    await panels.editer(original, finished_panel)
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
-                logger.info("Giveaway terminé, panneau introuvable ou bloqué guild=%s message=%s : %s",
-                            guild.id, fresh["message_id"], exc)
+            else:
+                claimed = await self.bot.db.execute(
+                    "UPDATE giveaways_v2 SET winners_json=? WHERE id=? AND guild_id=? AND status='termine' AND winners_json=?",
+                    (attendu, row["id"], row["guild_id"], row["winners_json"]),
+                )
+            if claimed.rowcount != 1:
+                return None
+        except Exception as exc:
+            logger.warning("Tirage Giveaway V2 non confirmé guild=%s id=%s erreur=%s",
+                           guild.id, row["id"], type(exc).__name__)
+            return None
 
-            # Une seule annonce "Félicitations" par giveaway. Un reroll met à
-            # jour ce même message au lieu d'en créer un nouveau.
-            fresh = await self.bot.db.fetchone(
-                "SELECT * FROM giveaways_v2 WHERE id=?",
-                (row["id"],),
-            ) or fresh
-            await self._upsert_result_announcement(guild, fresh, winners)
+        async def resultat_courant():
+            return await self.bot.db.fetchone(
+                "SELECT * FROM giveaways_v2 WHERE id=? AND guild_id=? AND status='termine' AND winners_json=?",
+                (row["id"], row["guild_id"], attendu),
+            )
+
+        try:
+            fresh = await resultat_courant()
+            if fresh is None:
+                return winners
+            channel = guild.get_channel(int(fresh["channel_id"]))
+            if channel and getattr(channel, "send", None):
+                try:
+                    original = await channel.fetch_message(int(fresh["message_id"]))
+                    finished_panel = await self.public_panel_from_row(
+                        guild, fresh, status="termine", winners=winners,
+                    )
+                    if original.embeds:
+                        await original.edit(view=None)
+                    else:
+                        await panels.editer(original, finished_panel)
+                except Exception as exc:
+                    logger.warning("Panneau Giveaway V2 non confirmé guild=%s id=%s erreur=%s",
+                                   guild.id, row["id"], type(exc).__name__)
+
+                fresh = await resultat_courant()
+                if fresh is not None:
+                    annonce = await self._upsert_result_announcement(guild, fresh, winners)
+                    if receipt is not None:
+                        receipt["annonce_confirmee"] = annonce is not None
+        except Exception as exc:
+            # Le tirage a été confirmé ; une erreur d'annonce ne le rejoue pas.
+            logger.warning("Publication Giveaway V2 non confirmée guild=%s id=%s erreur=%s",
+                           guild.id, row["id"], type(exc).__name__)
 
         return winners
 
@@ -1214,8 +1258,15 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
         if row["status"] != "actif":
             await ctx.send("Ce giveaway V2 est déjà terminé ou annulé.")
             return True
-        winners = await self.finish(row)
-        await ctx.send(f"Giveaway terminé. {len(winners)} gagnant(s) tiré(s).")
+        receipt = {}
+        winners = await self.finish(row, receipt=receipt)
+        if winners is None:
+            await ctx.send("Le tirage n'a pas pu être confirmé. Vérifiez l'état du giveaway avant de réessayer.")
+            return True
+        message = f"Giveaway terminé. {len(winners)} gagnant(s) tiré(s)."
+        if not receipt.get("annonce_confirmee"):
+            message += " L'annonce n'est pas confirmée ; ne relancez pas le tirage pour la réparer."
+        await ctx.send(message)
         return True
 
     async def handle_reroll(
@@ -1253,16 +1304,16 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
             )
             return True
 
-        winners = await self.finish(row, reroll=True)
-        await panels.texte_court(
-            ctx,
-            (
-                f"Tirage relancé : {len(winners)} gagnant(s)."
-                if winners
-                else "Tirage relancé : aucun participant éligible."
-            ),
-            ephemere=bool(ctx.interaction),
-        )
+        receipt = {}
+        winners = await self.finish(row, reroll=True, receipt=receipt)
+        if winners is None:
+            message = "Le tirage n'a pas pu être confirmé. Vérifiez l'état du giveaway avant de réessayer."
+        else:
+            message = (f"Tirage relancé : {len(winners)} gagnant(s)."
+                       if winners else "Tirage relancé : aucun participant éligible.")
+            if not receipt.get("annonce_confirmee"):
+                message += " L'annonce n'est pas confirmée ; ne relancez pas le tirage pour la réparer."
+        await panels.texte_court(ctx, message, ephemere=bool(ctx.interaction))
         return True
 
     async def handle_cancel(self, ctx: commands.Context, message_id: int) -> bool:
@@ -1272,7 +1323,13 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
         if row["status"] != "actif":
             await ctx.send("Aucun giveaway actif correspondant à cet ID.")
             return True
-        await self.bot.db.execute("UPDATE giveaways_v2 SET status='annule' WHERE id=?", (row["id"],))
+        claimed = await self.bot.db.execute(
+            "UPDATE giveaways_v2 SET status='annule' WHERE id=? AND guild_id=? AND status='actif'",
+            (row["id"], ctx.guild.id),
+        )
+        if claimed.rowcount != 1:
+            await ctx.send("L'annulation n'a pas pu être confirmée. Vérifiez l'état du giveaway.")
+            return True
         channel = ctx.guild.get_channel(int(row["channel_id"]))
         if channel:
             try:
@@ -1303,7 +1360,11 @@ class GiveawayV2(commands.Cog, name="GiveawayV2"):
         rows = await self.bot.db.fetchall("SELECT * FROM giveaways_v2 WHERE status='actif' AND end_at<=?", (int(time.time()),))
         for row in rows:
             try:
-                await self.finish(row)
+                receipt = {}
+                winners = await self.finish(row, receipt=receipt)
+                if winners is not None and not receipt.get("annonce_confirmee"):
+                    logger.warning("Tirage Giveaway V2 enregistré, annonce non confirmée guild=%s id=%s",
+                                   row["guild_id"], row["id"])
             except Exception:
                 # Avant le tirage, le prochain passage retentera ; après, seule l'annonce manque.
                 logger.exception("Clôture du giveaway %s impossible guild=%s", row["id"], row["guild_id"])
