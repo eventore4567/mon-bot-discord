@@ -9,6 +9,7 @@ import asyncio
 import logging
 import re
 import time
+from weakref import WeakValueDictionary
 from typing import Any, Literal
 
 import discord
@@ -101,6 +102,7 @@ class SentriXPlus(commands.Cog, name="SentriXPlus"):
         self._no_sticky: dict[int, bool] = {}
         self.bot = bot
         self._sticky_locks: dict[int, asyncio.Lock] = {}
+        self._voicehub_locks: WeakValueDictionary[tuple[int, int], asyncio.Lock] = WeakValueDictionary()
         # Une seule republication du sticky en attente par salon.
         self._sticky_pending: dict[int, asyncio.Task] = {}
 
@@ -476,7 +478,7 @@ class SentriXPlus(commands.Cog, name="SentriXPlus"):
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
-        if member.bot:
+        if member.bot or before.channel == after.channel:
             return
 
         if after.channel is not None:
@@ -485,44 +487,75 @@ class SentriXPlus(commands.Cog, name="SentriXPlus"):
                 (member.guild.id,),
             )
             if config and int(config["lobby_channel_id"]) == int(after.channel.id):
-                existing = await self.bot.db.fetchone(
-                    "SELECT channel_id FROM sentrix_temp_voice WHERE guild_id=? AND owner_id=?",
-                    (member.guild.id, member.id),
-                )
-                if existing:
-                    current = member.guild.get_channel(int(existing["channel_id"]))
-                    if isinstance(current, discord.VoiceChannel):
-                        try:
-                            await member.move_to(current)
-                            return
-                        except (discord.Forbidden, discord.HTTPException):
-                            pass
-                    await self.bot.db.execute(
-                        "DELETE FROM sentrix_temp_voice WHERE channel_id=?",
-                        (existing["channel_id"],),
-                    )
+                def still_in_lobby() -> bool:
+                    current_voice = getattr(member, "voice", None)
+                    return getattr(getattr(current_voice, "channel", None), "id", None) == after.channel.id
 
-                category = member.guild.get_channel(int(config["category_id"]))
-                if not isinstance(category, discord.CategoryChannel):
-                    return
-                try:
-                    channel = await member.guild.create_voice_channel(
-                        f"{member.display_name} • vocal"[:100],
-                        category=category,
-                        reason="SentriX VoiceHub",
+                # Un seul traitement de création/réutilisation par propriétaire
+                # dans cette instance ; la référence faible ne retient pas les
+                # membres qui ont quitté le traitement.
+                lock = self._voicehub_locks.setdefault((member.guild.id, member.id), asyncio.Lock())
+                async with lock:
+                    if not still_in_lobby():
+                        return
+                    existing = await self.bot.db.fetchone(
+                        "SELECT channel_id FROM sentrix_temp_voice WHERE guild_id=? AND owner_id=?",
+                        (member.guild.id, member.id),
                     )
-                    owner_overwrite = channel.overwrites_for(member)
-                    owner_overwrite.connect = True
-                    owner_overwrite.manage_channels = True
-                    owner_overwrite.move_members = True
-                    await channel.set_permissions(member, overwrite=owner_overwrite, reason="SentriX VoiceHub")
-                    await self.bot.db.execute(
-                        "INSERT OR REPLACE INTO sentrix_temp_voice(channel_id,guild_id,owner_id) VALUES(?,?,?)",
-                        (channel.id, member.guild.id, member.id),
-                    )
-                    await member.move_to(channel)
-                except (discord.Forbidden, discord.HTTPException):
-                    logger.warning("Création VoiceHub impossible dans %s", member.guild.id, exc_info=True)
+                    if not still_in_lobby():
+                        return
+                    if existing:
+                        channel_id = int(existing["channel_id"])
+                        current = member.guild.get_channel(channel_id)
+                        if current is None:
+                            # Un cache froid ne prouve pas que le salon a disparu.
+                            try:
+                                current = await member.guild.fetch_channel(channel_id)
+                            except discord.NotFound:
+                                pass
+                            except discord.HTTPException:
+                                logger.warning("Salon VoiceHub non vérifiable dans %s", member.guild.id)
+                                return
+                        if not still_in_lobby():
+                            return
+                        if isinstance(current, discord.VoiceChannel):
+                            try:
+                                await member.move_to(current)
+                            except discord.HTTPException:
+                                logger.warning("Déplacement VoiceHub impossible dans %s", member.guild.id)
+                            # Un déplacement refusé ne rend pas le salon inexistant.
+                            return
+                        if current is not None:
+                            return
+                        await self.bot.db.execute(
+                            "DELETE FROM sentrix_temp_voice WHERE channel_id=?",
+                            (channel_id,),
+                        )
+
+                    if not still_in_lobby():
+                        return
+                    category = member.guild.get_channel(int(config["category_id"]))
+                    if not isinstance(category, discord.CategoryChannel):
+                        return
+                    try:
+                        channel = await member.guild.create_voice_channel(
+                            f"{member.display_name} • vocal"[:100],
+                            category=category,
+                            reason="SentriX VoiceHub",
+                        )
+                        owner_overwrite = channel.overwrites_for(member)
+                        owner_overwrite.connect = True
+                        owner_overwrite.manage_channels = True
+                        owner_overwrite.move_members = True
+                        await channel.set_permissions(member, overwrite=owner_overwrite, reason="SentriX VoiceHub")
+                        await self.bot.db.execute(
+                            "INSERT OR REPLACE INTO sentrix_temp_voice(channel_id,guild_id,owner_id) VALUES(?,?,?)",
+                            (channel.id, member.guild.id, member.id),
+                        )
+                        if still_in_lobby():
+                            await member.move_to(channel)
+                    except (discord.Forbidden, discord.HTTPException):
+                        logger.warning("Création VoiceHub impossible dans %s", member.guild.id, exc_info=True)
 
         if before.channel is not None:
             row = await self.bot.db.fetchone(
@@ -532,8 +565,12 @@ class SentriXPlus(commands.Cog, name="SentriXPlus"):
             if row and len(before.channel.members) == 0:
                 try:
                     await before.channel.delete(reason="SentriX VoiceHub : salon vide")
-                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                except discord.NotFound:
                     pass
+                except discord.HTTPException:
+                    # Conserver le suivi des salons dont le retrait n'est pas confirmé.
+                    logger.warning("Retrait VoiceHub non confirmé dans %s", member.guild.id)
+                    return
                 await self.bot.db.execute(
                     "DELETE FROM sentrix_temp_voice WHERE channel_id=?",
                     (before.channel.id,),
