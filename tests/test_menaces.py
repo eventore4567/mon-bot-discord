@@ -89,19 +89,23 @@ def test_la_normalisation_couvre_leet_et_repetitions():
 
 
 def test_le_jeu_de_donnees_seul_ratait_tout():
-    """La preuve du défaut, figée : sans ce module, rien n'était détecté."""
+    """La preuve du défaut, figée : sans ce module, rien n'était détecté.
+
+    29/12/2026 : « Vsy veski pas ou jte bz » est sorti de la liste, le jeu de données
+    connaît maintenant « baise » (demande de Jayden) ; la menace, elle, reste vérifiée.
+    """
     from utils.moderation_dataset import MultilingualModerationDataset
 
     dataset = MultilingualModerationDataset()
     for message in (
         "Tu veut jte viol ta grand mère sale trdc?",
         "J'te d0x bb",
-        "Vsy veski pas ou jte bz",
     ):
         assert dataset.match(message) is None, (
             f"si le jeu de données attrape enfin « {message} », ce test peut sauter"
         )
         assert menaces.menace_probable(message) is not None
+    assert menaces.menace_probable("Vsy veski pas ou jte bz") is not None
 
 
 def test_l_ia_peut_desormais_accuser_et_pas_seulement_disculper():

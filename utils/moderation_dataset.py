@@ -12,6 +12,8 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
+from utils import insultes_complementaires as complements
+
 logger = logging.getLogger("bot")
 
 DATASET_PATH = (
@@ -272,6 +274,7 @@ ABREVIATIONS = {
     # 07/11/2026 : « fpd » et « vas te fair enculer » passaient (faute de frappe).
     "fpd": "fils de pute", "fdep": "fils de pute", "vas": "va", "fair": "faire",
     "fer": "faire", "enculer": "encule", "enculé": "encule",
+    **complements.ABREVIATIONS,
 }
 
 
@@ -291,7 +294,7 @@ PHRASES_COMPLEMENTAIRES = (
 )
 
 #: « je te baise au foot / à FIFA / en 1v1 » = je te bats : pas une insulte (07/11/2026).
-_BAISE_JEU_RE = re.compile(r"\b(?:je|j|on)\s+(?:te|t|vous|v)\s+(?:baise|bz|nique|ez)\s+(?:au|a|aux|en|sur|dans)\b")
+_BAISE_JEU_RE = re.compile(r"\b(?:(?:je|j|on)\s+(?:te|t|vous|v)|jte|jt)\s+(?:baise|bz|nique|ez)\s+(?:au|a|aux|en|sur|dans)\b")
 
 
 def developper_abreviations(normalized: str) -> str:
@@ -311,6 +314,28 @@ def est_expression_de_jeu(texte: str) -> bool:
     )
 
 
+_ETIREMENTS_MAX = 6
+
+
+def _formes_etirees(token: str) -> list[str]:
+    """« connaaaard » -> « connard » : chaque série de lettres lue simple ET double.
+
+    ``_compacter_repetitions`` réduit TOUTES les séries : elle détruisait le « nn »
+    et rendait « conard ». Seulement si l'étirement est manifeste (une série de trois
+    lettres, ou trois séries) : « tête », « pelle » et « bonne » ne bougent pas.
+    """
+    series = list(_REPETITIONS_RE.finditer(token))
+    if not series or len(series) > _ETIREMENTS_MAX or (
+        len(series) < 3 and max(len(s.group(0)) for s in series) < 3
+    ):
+        return []
+    formes, curseur = [""], 0
+    for serie in series:
+        avant, curseur = token[curseur:serie.start()], serie.end()
+        formes = [f + avant + serie.group(1) * n for f in formes for n in (1, 2)]
+    return [f + token[curseur:] for f in formes]
+
+
 class MultilingualModerationDataset:
     """Index en mémoire optimisé pour les messages Discord courts."""
 
@@ -324,6 +349,7 @@ class MultilingualModerationDataset:
         self._phrases_by_first: dict[str, set[tuple[str, ...]]] = {}
         self._substrings_by_first: dict[str, set[str]] = {}
         self._groups: list[tuple[int, tuple[str, ...], bool]] = []
+        self._vocabulaire: set[str] = set()
         self._load()
 
     def _add_phrase(self, value: str):
@@ -377,6 +403,11 @@ class MultilingualModerationDataset:
                 self._add_phrase(phrase)
             for phrase in PHRASES_COMPLEMENTAIRES:
                 self._add_phrase(phrase)
+            for mot in complements.MOTS:
+                self._terms.add(normalize_message(mot))
+            for phrase in complements.EXPRESSIONS:
+                # Le message est développé avant l'analyse (« nik » -> « nique ») : l'index aussi.
+                self._add_phrase(developper_abreviations(normalize_message(phrase)))
             for ecart, mots in GROUPES_COMPLEMENTAIRES:
                 self._groups.append((ecart, tuple(mots), False))
 
@@ -394,6 +425,9 @@ class MultilingualModerationDataset:
                         any(_uses_no_space_script(token) for token in tokens),
                     ))
 
+            self._vocabulaire = set(self._terms) | set(ABREVIATIONS) | {
+                mot for phrases_ in self._phrases_by_first.values() for phrase in phrases_ for mot in phrase
+            }
             self.loaded = True
             logger.info(
                 "Dataset AutoMod chargé : %s termes, %s phrases, %s groupes, %s langues",
@@ -404,6 +438,48 @@ class MultilingualModerationDataset:
             )
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
             logger.exception("Impossible de charger le dataset multilingue AutoMod : %s", self.path)
+
+    def _corriger(self, normalized: str) -> str:
+        """Ramène les mots étirés, collés ou épelés à la forme que l'index connaît."""
+        mots: list[str] = []
+        suite: list[str] = []
+        for mot in (*normalized.split(), ""):
+            if len(mot) == 1:
+                suite.append(mot)
+                continue
+            if suite:
+                # « f.d.p », « n t m », « t g » : recollé seulement si le tout est connu.
+                colle = "".join(suite)
+                connu = colle == "tg" or (len(suite) >= 3 and colle in self._vocabulaire)
+                mots.extend([colle] if connu else suite)
+                suite = []
+            if not mot:
+                break
+            if mot not in self._vocabulaire:
+                mot = next((f for f in _formes_etirees(mot) if f in self._vocabulaire), mot)
+            if mot not in self._vocabulaire and len(mot) > 5:
+                lu = mot.translate(_LEET_TOKEN)
+                if not any(e in lu for e in complements.RACINES_EXCEPTIONS):
+                    mot = next((r for r in complements.RACINES if r in lu), mot)
+            mots.append(mot)
+        return " ".join(self._recoller(mots))
+
+    @staticmethod
+    def _recoller(mots: list[str]) -> list[str]:
+        """« ta gueu le » -> « ta gueule » : un mot coupé par des espaces reste le même mot."""
+        sortie: list[str] = []
+        i = 0
+        while i < len(mots):
+            for n in range(min(8, len(mots) - i), 1, -1):
+                morceaux = tuple(mots[i:i + n])
+                if "".join(morceaux) in complements.MOTS_COUPES and morceaux not in complements.COUPES_ORDINAIRES:
+                    sortie.append("".join(morceaux))
+                    i += n
+                    break
+            else:
+                sortie.append(mots[i])
+                i += 1
+        return sortie
 
     @staticmethod
     def _ordered_token_group(
@@ -449,11 +525,31 @@ class MultilingualModerationDataset:
         normalized = normalize_message(text)
         if not normalized:
             return None
-        normalized = developper_abreviations(normalized)
+        normalized = developper_abreviations(self._corriger(normalized))
         if est_expression_de_jeu(text):
             return None
         tokens = tuple(normalized.split())
 
+        analyse = self._analyser(text, normalized, tokens)
+        if analyse is not None and analyse.confidence > 0.70:
+            return analyse
+        return self._mot_vulgaire(text, tokens) or analyse
+
+    @staticmethod
+    def _mot_vulgaire(text: str, tokens: tuple[str, ...]) -> ModerationMatch | None:
+        if should_downgrade_dataset_match(text, "mot"):
+            return None
+        for index, token in enumerate(tokens):
+            # Lettres étirées seulement : « bitte » est « s'il vous plaît » en allemand.
+            formes = {token, token.translate(_LEET_TOKEN), *_formes_etirees(token)}
+            if formes.isdisjoint(complements.MOTS_VULGAIRES):
+                continue
+            autour = tokens[max(0, index - 3):index] + tokens[index + 1:index + 4]
+            if not set(autour) & complements.ANGLAIS:
+                return ModerationMatch("mot_vulgaire", 0.70, False, "mot vulgaire")
+        return None
+
+    def _analyser(self, text: str, normalized: str, tokens: tuple[str, ...]) -> ModerationMatch | None:
         # Les motifs les plus précis passent avant le mot isolé. Cela permet aux logs
         # de distinguer réellement une phrase ou un groupe avec des mots intercalés.
         for index, token in enumerate(tokens):
@@ -499,7 +595,9 @@ class MultilingualModerationDataset:
                 compacte = _compacter_repetitions(brut)
                 variantes |= {compacte, brut.translate(_LEET_TOKEN), compacte.translate(_LEET_TOKEN)}
             for token in variantes:
-                if token not in self._terms or len(token) < _MIN_STANDALONE_LENGTH:
+                if token not in self._terms or (
+                    len(token) < _MIN_STANDALONE_LENGTH and not _uses_no_space_script(token)
+                ):
                     continue
                 if token in _AMBIGUOUS_STANDALONE_TERMS:
                     continue

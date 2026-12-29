@@ -723,11 +723,16 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 )
                 if not await automod.cree_par_auteur(guild, actor_id, cible, creation):
                     comptes += 1
-            if comptes >= SUPPRESSIONS_LENTES or len(anciens) >= SUPPRESSIONS_LENTES_SIENNES:
+            # Petit serveur : la moitié des salons supprimés suffit, même créés par l'auteur (tickets exclus).
+            salons = sum(a == "channel_delete" for a in anciens.values())
+            rase = salons >= SUPPRESSIONS_LENTES and salons >= len(guild.channels)
+            if comptes >= SUPPRESSIONS_LENTES or rase or len(anciens) >= SUPPRESSIONS_LENTES_SIENNES:
                 # La restauration remonte jusqu'à la première suppression, pas aux 3 dernières minutes.
-                await automod.punish_nuker(
-                    guild, actor_id, "Suppressions répétées de salons ou de rôles", depuis=depuis
-                )
+                motif = "Suppressions répétées de salons ou de rôles"
+                if maintenant - min(int(ligne["created_at"]) for ligne in lignes) <= 30:
+                    # Rafale rapide : ce contrôle a seulement devancé le compteur court.
+                    motif = "Suppression massive de salons" if salons else "Suppression massive de rôles"
+                await automod.punish_nuker(guild, actor_id, motif, depuis=depuis)
         except Exception:
             logger.exception("Nuke lent : contrôle impossible guild=%s actor=%s.", guild.id, actor_id)
 

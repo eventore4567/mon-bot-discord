@@ -4947,7 +4947,14 @@ class AutoMod(commands.Cog, name="Automod"):
                     detection_kind=menace,
                 )
 
-            dataset_match = self.moderation_dataset.match(message.content)
+            # « +bite @membre » est une commande amusante (mordre) : seul ce qui la suit compte.
+            commande, _, suite = message.content.partition(" ")
+            if commande.lower().endswith("bite") and commande.lower() in {
+                f"{p}bite" for p in await self._prefixes_commandes(message.guild.id)
+            }:
+                dataset_match = self.moderation_dataset.match(suite)
+            else:
+                dataset_match = self.moderation_dataset.match(message.content)
             # 06/11/2026 : « analyse le contexte : rien de grave, rien ; insultant,
             # sanction ». « je te baise au foot mdr » n'est pas une insulte.
             if (
@@ -5345,6 +5352,9 @@ class AutoMod(commands.Cog, name="Automod"):
                 "Un appel à tuer, massacrer ou « purger » un groupe (enfants…) est OFFENSANT, "
                 "sauf si la conversation montre clairement qu'il s'agit d'exclure ou bannir "
                 "des membres du serveur.\n"
+                "Un mot sexuel cru (bite, zgeg, teub, chibre, baise…), même seul ou coupé par des "
+                "espaces, est OFFENSANT, sauf autre sens évident : anglais (« dog bite »), faute "
+                "(« le prix baise »), citation ou question sur le mot.\n"
                 "Réponds par un seul mot : OFFENSANT ou ANODIN."
             )
             entree = (

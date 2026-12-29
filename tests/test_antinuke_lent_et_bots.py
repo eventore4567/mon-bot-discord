@@ -67,7 +67,7 @@ def _monde(*, bot=False, creations=(), autorise=False):
         for cible in creations:
             yield SimpleNamespace(_target_id=cible, target=None)
 
-    guild = SimpleNamespace(id=10, name="Serveur", get_member=lambda _i: auteur, audit_logs=Mock(side_effect=audit))
+    guild = SimpleNamespace(id=10, channels=[None] * 40, name="Serveur", get_member=lambda _i: auteur, audit_logs=Mock(side_effect=audit))
     automod.get_automod_cached = AsyncMock(return_value={"antinuke": 1})
     automod.get_audit_actor = AsyncMock(return_value=auteur)
     automod.is_antinuke_exempt = AsyncMock(return_value=False)
@@ -107,6 +107,10 @@ def test_bot_de_tickets_qui_ferme_ses_propres_salons_n_est_pas_sanctionne():
     # Mais un bot qui a construit le serveur ne peut pas le raser, même vite.
     assert _lent(_monde(bot=True, creations=siens), siens[:14], pas=1).await_count == 0
     assert _lent(_monde(bot=True, creations=siens), siens, pas=1).await_count == 1
+    # Petit serveur : 6 salons sur 12 suffisent.
+    petit = _monde(bot=True, creations=siens)
+    petit[3].channels = [None] * 6
+    assert _lent(petit, siens[:6], pas=1).await_count == 1
 
 
 def test_pendant_un_raid_le_seuil_de_production_se_durcit():
