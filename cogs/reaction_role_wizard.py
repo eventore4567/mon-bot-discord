@@ -194,7 +194,7 @@ class ReactionRoleWizard(AdminView):
             ping = discord.ui.Select(
                 placeholder="Ghost ping à la publication",
                 options=[
-                    discord.SelectOption(label="Aucun ping", value="", default=not self.ping),
+                    discord.SelectOption(label="Aucun ping", value="none", default=not self.ping),
                     discord.SelectOption(
                         label="Ghost ping @everyone", value="everyone",
                         description="Mention envoyée puis supprimée aussitôt",
@@ -209,7 +209,7 @@ class ReactionRoleWizard(AdminView):
             )
 
             async def choose_ping(i):
-                self.ping = ping.values[0]
+                self.ping = "" if ping.values[0] == "none" else ping.values[0]
                 await self.refresh(i)
 
             ping.callback = choose_ping
