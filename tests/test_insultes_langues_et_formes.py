@@ -82,11 +82,12 @@ def test_bite_est_bloque_selon_le_contexte():
         return cog._delete_and_warn.await_count == 1
 
     async def scenario():
-        for texte in ("bite", "ma bite", "BITE", "b1te", "b.i.t.e", "biiiite", "un zgeg", "+bite ma bite", "ma bite dog", "the zgeg"):
+        for texte in ("bite", "ma bite", "BITE", "b1te", "b.i.t.e", "biiiite", "un zgeg", "+bite ma bite", "+fun bite ma bite", "+social bites", "ma bite dog", "the zgeg"):
             assert await supprime(texte), texte
             assert await supprime(texte, avis=True), texte
         assert not await supprime("le prix baise encore", avis=False)
-        for texte in ("j'habite ici", "the dog bite", "want a bite to eat?", "mosquito bite", "+bite <@123456789012345678>"):
+        for texte in ("j'habite ici", "the dog bite", "want a bite to eat?", "mosquito bite", "+bite <@123456789012345678>",
+                      "+fun bite <@123456789012345678>", "+Social bite <@123456789012345678>"):
             assert not await supprime(texte), texte
 
     asyncio.run(scenario())
@@ -108,3 +109,10 @@ def test_une_expression_de_jeu_n_excuse_qu_elle_meme():
     asyncio.run(cog.on_message(_message(_member(), "je te baise au foot https://discord.gg/abcdef")))
     assert cog._delete_and_warn.await_count == 1
     assert cog._delete_and_warn.await_args.args[2] != "blacklist_word"
+
+
+def test_parler_de_la_mere_de_quelqu_un_en_hindi_n_est_pas_une_insulte():
+    """Codex (PR 831) : « quel est le nom de ta mère ? » valait un mute."""
+    assert DATASET.match("teri maa ka naam kya hai") is None
+    assert DATASET.match("teri maa ka birthday kab hai") is None
+    assert DATASET.match("teri maa ka bhosda").confidence >= 0.92

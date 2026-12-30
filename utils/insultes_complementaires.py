@@ -78,7 +78,7 @@ EXPRESSIONS = (
     "ould el kahba", "ya zamel", "suce mon zebi", "mange mon zebi", "sir t9awed", "sir tqawed",
     "ibn el sharmouta", "ibn sharmouta",
     # hindi, ourdou, vietnamien
-    "मादरचोद", "बहनचोद", "teri maa ki chut", "teri maa ka", "địt mẹ", "đụ má", "dit me may", "du ma may",
+    "मादरचोद", "बहनचोद", "teri maa ki chut", "teri maa ka bhosda", "teri maa ka bhosra", "địt mẹ", "đụ má", "dit me may", "du ma may",
     # grec, japonais, coréen, chinois
     "γαμω τη μανα σου", "αντε γαμησου", "死ねよ", "お前死ね", "クソ野郎", "니 애미", "니애미", "꺼져 병신",
     "你妈死了", "去死吧", "他妈的傻", "狗娘养的",

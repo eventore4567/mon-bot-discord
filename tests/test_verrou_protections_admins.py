@@ -10,6 +10,7 @@ os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
 
 import pytest  # noqa: E402
 
+from cogs import security_verification_v71  # noqa: E402
 from cogs.automod import AutoMod  # noqa: E402
 from database.db import Database  # noqa: E402
 from utils.checks import BotPermissionError  # noqa: E402
@@ -47,6 +48,9 @@ def test_un_admin_ne_coupe_plus_les_protections_en_mode_strict(tmp_path):
                 "INSERT OR IGNORE INTO antinuke_whitelist (guild_id, user_id) VALUES (?, ?)", (SERVEUR, ADMIN)
             ),
             lambda: automod.definir_admins_soumis(SERVEUR, False, ADMIN),
+            # Codex (PR 831) : intensité anti-raid, honeypot et seuil de vérification passaient encore.
+            lambda: security_verification_v71.update_setting(bot, SERVEUR, "raid_intensity", "low", ADMIN),
+            lambda: db.execute("DELETE FROM sentrix_spam_thresholds WHERE guild_id = ?", (SERVEUR,)),
             lambda: db.execute("DELETE FROM blacklist_words WHERE guild_id = ? AND word = ?", (SERVEUR, "x")),
             lambda: db.execute("UPDATE module_settings SET enabled=0 WHERE guild_id=? AND module=?", (SERVEUR, "security")),
         )
@@ -66,6 +70,7 @@ def test_un_admin_ne_coupe_plus_les_protections_en_mode_strict(tmp_path):
 
             # Lecture, SentriX lui-même et propriétaire : rien ne change.
             await agir(ADMIN, lambda: db.get_automod(SERVEUR))
+            await agir(ADMIN, lambda: security_verification_v71.settings(bot, SERVEUR))
             # Durcir la liste de mots reste permis à un admin.
             await agir(ADMIN, lambda: db.execute(
                 "INSERT INTO blacklist_words (guild_id, word) VALUES (?, ?)", (SERVEUR, "x")
