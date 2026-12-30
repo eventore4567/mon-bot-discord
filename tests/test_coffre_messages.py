@@ -110,7 +110,7 @@ def test_reglement_reposte_apres_le_raid_sans_celui_du_raideur(tmp_path):
         bot, guild = await _monde(tmp_path, messages)
         etat = {}
         await coffre_messages.capturer(bot, guild, etat)
-        assert await bot.db.fetchone("SELECT COUNT(*) AS n FROM sentrix_coffre_messages") != 0
+        assert (await bot.db.fetchone("SELECT COUNT(*) AS n FROM sentrix_coffre_messages"))["n"] == 3
         nouveaux = await coffre_messages.republier(
             bot, guild, {REGLEMENT: NEUF}, roles={ROLE: ROLE_NEUF}, avant=time.time() - 60
         )
@@ -199,7 +199,7 @@ def test_panneau_de_tickets_d_un_autre_bot_refait_par_sentrix(tmp_path, tickets_
         bot.get_cog = {"Tickets": cog, "PanelsRefresh": rafraichir}.get
         await coffre_messages.capturer(bot, guild, {})
         # Le bot attaquant n'est jamais refait.
-        assert await coffre_messages.republier(bot, guild, {REGLEMENT: NEUF}, avant=time.time(), auteur=AUTRE_BOT) == {}
+        assert await coffre_messages.republier(bot, guild, {REGLEMENT: NEUF}, avant=time.time(), auteurs={AUTRE_BOT}) == {}
         nouveaux = await coffre_messages.republier(bot, guild, {REGLEMENT: NEUF}, avant=time.time())
         panneaux = await bot.db.fetchall("SELECT * FROM ticket_panels_v2")
         types = await bot.db.fetchall("SELECT * FROM ticket_types ORDER BY position")
@@ -232,3 +232,76 @@ def test_panneau_de_tickets_sentrix_laisse_a_son_module(tmp_path):
         await bot.db.close()
 
     asyncio.run(scenario())
+
+
+def test_ce_que_le_raid_ou_le_staff_a_touche_ne_revient_pas(tmp_path):
+    """Revue de sécurité du 30/12/2026."""
+    async def scenario():
+        vieux, efface, vide, admin, raideur, webhook = (_id(9e5 - n * 1000) for n in range(6))
+        recent, recent_wh = _id(7000), _id(7001)
+        maintenant = discord.utils.utcnow().isoformat()
+        messages = {REGLEMENT: [
+            _msg(vieux, content="v1"), _msg(efface, content="retiré par le staff"), _msg(vide, content="vidé par le raideur"),
+            _msg(admin, 50, content="règlement d'un admin piraté"), _msg(recent, 50, content="piège du raideur"),
+            _msg(recent_wh, 60, content="piège par webhook", webhook_id="60"),
+        ]}
+        bot, guild = await _monde(tmp_path, messages)
+        await coffre_messages.capturer(bot, guild, {})
+        # Vieux message modifié à l'instant : la copie d'avant reste.
+        messages[REGLEMENT][0] = _msg(vieux, content="RAID", edited_timestamp=maintenant)
+        await coffre_messages.capturer(bot, guild, {})
+        await bot.db.execute("UPDATE sentrix_coffre_messages SET supprime_le=? WHERE message_id=?", (int(time.time()) - 5000, efface))
+        await coffre_messages.marquer_supprimes(bot.db, [efface, vide])
+        await coffre_messages.republier(bot, guild, {REGLEMENT: NEUF}, avant=time.time() - 180, auteurs={50})
+        assert [e["content"] for _c, e in bot.http.envois] == ["v1", "vidé par le raideur", "règlement d'un admin piraté"]
+        await bot.db.close()
+
+    asyncio.run(scenario())
+
+
+def test_quinze_messages_de_raid_ne_vident_pas_le_coffre(tmp_path):
+    async def scenario():
+        messages = {REGLEMENT: [_msg(_id(9000), content="Règle 1")]}
+        bot, guild = await _monde(tmp_path, messages)
+        await coffre_messages.capturer(bot, guild, {})
+        messages[REGLEMENT] = [_msg(_id(60, n), content="RAID") for n in range(15)]
+        await coffre_messages.capturer(bot, guild, {})
+        ligne = await bot.db.fetchone("SELECT supprime_le FROM sentrix_coffre_messages")
+        assert ligne["supprime_le"] == 0
+        # Page relue sans lui alors qu'il devrait y être : il a été supprimé.
+        messages[REGLEMENT] = [_msg(_id(99000), content="plus ancien")]
+        await coffre_messages.capturer(bot, guild, {})
+        assert (await bot.db.fetchone("SELECT COUNT(*) AS n FROM sentrix_coffre_messages WHERE supprime_le>0"))["n"] == 1
+        await bot.db.close()
+
+    asyncio.run(scenario())
+
+
+def _role(nom, membres, *, voir, ecrire, staff=False):
+    role = Mock(spec=discord.Role)
+    role.name, role.managed, role.members = nom, False, [None] * membres
+    role.permissions = discord.Permissions(manage_messages=staff)
+    role.droits = discord.Permissions(view_channel=voir, send_messages=ecrire)
+    return role
+
+
+@pytest.mark.parametrize("roles, attendu", [
+    # Règlement réservé aux vérifiés, publié par une petite équipe.
+    ([("Vérifié", 80, True, False, False), ("Rédacteur", 3, True, True, False)], True),
+    # Discussion des vérifiés.
+    ([("Vérifié", 80, True, True, False)], False),
+    # Salon du staff, avec ou sans droits de modération.
+    ([("Staff", 5, True, True, True)], False),
+    ([("Équipe", 5, True, True, False)], False),
+    # Un gros rôle écrit, un autre lit : c'est une discussion.
+    ([("Vérifié", 80, True, True, False), ("Muet", 2, True, False, False)], False),
+])
+def test_seuls_les_salons_vitrine_sont_copies(roles, attendu):
+    everyone = _role("@everyone", 100, voir=False, ecrire=False)
+    crees = [_role(n, m, voir=v, ecrire=e, staff=s) for n, m, v, e, s in roles]
+    salon = Mock(spec=discord.TextChannel)
+    salon.guild = SimpleNamespace(default_role=everyone, chunked=True, member_count=100)
+    salon.overwrites = {r: None for r in crees}
+    salon.overwrites_for.return_value = discord.PermissionOverwrite(view_channel=False)
+    salon.permissions_for.side_effect = lambda r: r.droits
+    assert coffre_messages.est_vitrine(salon) is attendu

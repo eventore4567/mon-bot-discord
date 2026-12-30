@@ -541,14 +541,17 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
     async def _tour_coffre(self) -> None:
         """Copie des messages vitrine, dans sa propre boucle : elle attend beaucoup Discord."""
         automod = self.bot.get_cog("Automod")
+        copies = 0
         for guild in list(self.bot.guilds) if automod is not None else ():
             try:
                 conf = await automod.get_automod_cached(guild.id)
                 if conf and conf.get("antinuke"):
-                    await coffre_messages.capturer(self.bot, guild, self._etat_coffre)
+                    copies += await coffre_messages.capturer(self.bot, guild, self._etat_coffre)
             except Exception:
                 logger.warning("Coffre à messages ignoré sur %s.", guild.id, exc_info=True)
         await coffre_messages.purger(self.bot.db)
+        if copies:
+            logger.info("Coffre à messages : %s messages copiés.", copies)
 
     async def _boucle_coffre(self) -> None:
         await self.bot.wait_until_ready()
@@ -1638,10 +1641,23 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 bilan["failed"] += 1
         return bilan
 
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
+        if payload.channel_id in self._etat_coffre or payload.message_id in self._etat_coffre:
+            await coffre_messages.marquer_supprimes(self.bot.db, [payload.message_id])
+
+    @commands.Cog.listener()
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
+        if payload.channel_id in self._etat_coffre:
+            await coffre_messages.marquer_supprimes(self.bot.db, payload.message_ids)
+
     async def _republier_messages(self, guild, salons, roles, avant: float, auteur: int) -> None:
         """Règlement, annonces et panneaux : repostés, réenregistrés, puis rebranchés."""
         nouveaux = await coffre_messages.republier(
-            self.bot, guild, salons, roles=roles, avant=avant, auteur=auteur
+            self.bot, guild, salons, roles=roles, avant=avant,
+            # Tous les sanctionnés du moment, pas seulement celui de cette restauration.
+            auteurs={auteur} | {a for (g, a), t in self._restaures_recemment.items()
+                                if g == guild.id and time.monotonic() - t < _CARTE_INCIDENT_S},
         )
         if nouveaux:
             await remapper_salons_config(self.bot.db, guild.id, nouveaux, suffixes=("message_id",))

@@ -32,7 +32,8 @@ SCHEMA = f"""CREATE TABLE IF NOT EXISTS {TABLE} (
     channel_id INTEGER NOT NULL,
     contenu_json TEXT NOT NULL,
     ecrit_le INTEGER NOT NULL,
-    vu_le INTEGER NOT NULL
+    vu_le INTEGER NOT NULL,
+    supprime_le INTEGER NOT NULL DEFAULT 0
 )"""
 
 MESSAGES_PAR_SALON = 15
@@ -44,6 +45,9 @@ AGE_MIN_S = 600
 RELECTURE_S = 24 * 3600
 #: Salon supprimé pour de bon ou serveur quitté : plus relu, donc effacé (même durée que l'empreinte).
 CONSERVATION_S = 7 * 24 * 3600
+#: Ce qu'un membre sanctionné (ou un webhook) a publié la veille du raid n'est pas reposté.
+#: Plus ancien, c'est souvent le règlement écrit par un admin dont le compte a été volé.
+SUSPECT_S = 24 * 3600
 V2, SILENCIEUX = 1 << 15, 1 << 12
 
 #: Panneaux SentriX (guild_id, channel_id, message_id), et ce qui les rend actifs.
@@ -204,7 +208,10 @@ def copier(message: dict[str, Any], bot_id: int) -> dict[str, Any] | None:
     auteur = message.get("author") or {}
     sien = int(auteur.get("id") or 0) == int(bot_id)
     copie: dict[str, Any] = {}
-    # Un membre n'est pas nommé : son annonce est gardée, pas son identité.
+    if not sien:
+        copie["auteur"] = int(auteur.get("id") or 0)
+        if message.get("webhook_id"):
+            copie["webhook"] = 1
     if auteur.get("bot") and not sien:
         copie["bot"] = int(auteur["id"])
         ticket = _panneau_ticket(message)
@@ -234,7 +241,20 @@ def copier(message: dict[str, Any], bot_id: int) -> dict[str, Any] | None:
     return copie
 
 
+def _ecrit_le(message: dict[str, Any], bot_id: int) -> float:
+    """Date du CONTENU : un vieux message modifié pendant le raid n'est plus un vieux message."""
+    cree = discord.utils.snowflake_time(int(message["id"])).timestamp()
+    modifie = discord.utils.parse_time(message.get("edited_timestamp"))
+    # SentriX retouche ses propres panneaux en continu (compteurs) : seule leur création compte.
+    if modifie is None or int((message.get("author") or {}).get("id") or 0) == int(bot_id):
+        return cree
+    return max(cree, modifie.timestamp())
+
+
 async def _garder(db, guild_id: int, channel_id: int, message: dict[str, Any], bot_id: int) -> bool:
+    ecrit = _ecrit_le(message, bot_id)
+    if ecrit > time.time() - AGE_MIN_S:
+        return False  # la copie précédente, s'il y en a une, reste en place
     copie = copier(message, bot_id)
     texte = json.dumps(copie, ensure_ascii=False) if copie else ""
     if not copie or len(texte) > TAILLE_MAX:
@@ -243,8 +263,7 @@ async def _garder(db, guild_id: int, channel_id: int, message: dict[str, Any], b
     await db.execute(
         f"INSERT INTO {TABLE}(message_id,guild_id,channel_id,contenu_json,ecrit_le,vu_le) VALUES(?,?,?,?,?,?) "
         "ON CONFLICT(message_id) DO UPDATE SET contenu_json=excluded.contenu_json, vu_le=excluded.vu_le",
-        (int(message["id"]), guild_id, channel_id, texte,
-         int(discord.utils.snowflake_time(int(message["id"])).timestamp()), int(time.time())),
+        (int(message["id"]), guild_id, channel_id, texte, int(ecrit), int(time.time())),
     )
     return True
 
@@ -275,15 +294,21 @@ async def capturer(bot, guild: discord.Guild, etat: dict[int, tuple]) -> int:
             messages = await bot.http.logs_from(channel.id, MESSAGES_PAR_SALON)
         except discord.HTTPException:
             continue
-        vieux = [m for m in messages if _assez_vieux(m["id"], maintenant - AGE_MIN_S)]
-        ids = [int(m["id"]) for m in vieux if await _garder(db, guild.id, channel.id, m, bot_id)]
-        gardes += len(ids)
-        if len(vieux) == len(messages):
-            await db.execute(
-                f"DELETE FROM {TABLE} WHERE guild_id=? AND channel_id=?"
-                + (f" AND message_id NOT IN ({','.join('?' * len(ids))})" if ids else ""),
-                (guild.id, channel.id, *ids),
-            )
+        for message in messages:
+            gardes += await _garder(db, guild.id, channel.id, message, bot_id)
+        ids = [int(m["id"]) for m in messages]
+        # Absent alors qu'il devrait être dans la page : supprimé pendant que SentriX ne regardait pas.
+        absents = [
+            int(r["message_id"]) for r in await db.fetchall(
+                f"SELECT message_id FROM {TABLE} WHERE channel_id=? AND supprime_le=0", (channel.id,)
+            ) if int(r["message_id"]) not in ids and int(r["message_id"]) > min(ids, default=0)
+        ]
+        await marquer_supprimes(db, absents)
+        if all(_ecrit_le(m, bot_id) <= maintenant - AGE_MIN_S for m in messages):
+            # Trop anciens pour la page. Pas tant qu'elle contient du neuf : quinze messages de
+            # raid pousseraient le règlement hors du coffre.
+            if ids:
+                await db.execute(f"DELETE FROM {TABLE} WHERE channel_id=? AND message_id<?", (channel.id, min(ids)))
             etat[channel.id] = (channel.last_message_id, maintenant)
         await asyncio.sleep(0.5)
     return gardes + await _capturer_panneaux(bot, guild, etat, {c.id for c in vitrines}, maintenant)
@@ -310,13 +335,24 @@ async def _capturer_panneaux(bot, guild, etat, deja: set[int], maintenant: float
             try:
                 message = await bot.http.get_message(salon, message_id)
             except discord.NotFound:
-                await bot.db.execute(f"DELETE FROM {TABLE} WHERE message_id=?", (message_id,))
+                await marquer_supprimes(bot.db, [message_id])
                 continue
             except discord.HTTPException:
                 continue
             gardes += await _garder(bot.db, guild.id, salon, message, bot.user.id)
             await asyncio.sleep(0.5)
     return gardes
+
+
+async def marquer_supprimes(db, message_ids) -> None:
+    """Un message retiré par le staff ne doit pas revenir après un raid.
+
+    Marqué, pas effacé : si le raideur vide le salon juste avant de le supprimer, il est restauré.
+    """
+    for message_id in message_ids:
+        await db.execute(
+            f"UPDATE {TABLE} SET supprime_le=? WHERE message_id=? AND supprime_le=0", (int(time.time()), int(message_id))
+        )
 
 
 async def purger(db) -> None:
@@ -387,12 +423,12 @@ async def _regeneres(db, guild_id: int) -> set[int]:
 
 
 async def republier(
-    bot, guild, salons: dict[int, int], *, avant: float, roles: dict[int, int] | None = None, auteur: int = 0
+    bot, guild, salons: dict[int, int], *, avant: float, roles: dict[int, int] | None = None, auteurs=()
 ) -> dict[int, int]:
     """Reposte dans les salons recréés les messages d'avant le raid : {ancien id: nouvel id}.
 
-    ``avant`` (epoch) écarte ce qui a été posté pendant l'attaque, ``auteur`` ce que le bot
-    attaquant avait posté avant. Une copie repostée change de salon dans le coffre : une
+    ``avant`` (epoch) écarte ce qui a été posté pendant l'attaque. ``auteurs`` (sanctionnés) :
+    rien d'un bot attaquant, rien de récent d'un membre. Une copie repostée change de salon dans le coffre : une
     seconde restauration du même incident ne la reposte pas.
     """
     ids = {str(a): str(b) for a, b in {**(roles or {}), **salons}.items()}
@@ -403,9 +439,9 @@ async def republier(
         if channel is None:
             continue
         for ligne in await bot.db.fetchall(
-            f"SELECT message_id, contenu_json FROM {TABLE} "
-            "WHERE guild_id=? AND channel_id=? AND ecrit_le<=? ORDER BY message_id",
-            (guild.id, int(ancien), int(avant)),
+            f"SELECT message_id, contenu_json, ecrit_le FROM {TABLE} WHERE guild_id=? AND channel_id=? "
+            "AND ecrit_le<=? AND (supprime_le=0 OR supprime_le>=?) ORDER BY message_id",
+            (guild.id, int(ancien), int(avant), int(avant)),
         ):
             message_id = int(ligne["message_id"])
             if message_id in regeneres:
@@ -414,7 +450,8 @@ async def republier(
             try:
                 # « Allez dans #règlement » doit mener au salon recréé, pas à l'ancien.
                 copie = json.loads(_ID_RE.sub(lambda m: ids.get(m[0], m[0]), ligne["contenu_json"]))
-                if auteur and copie.get("bot") == int(auteur):
+                recent = int(ligne["ecrit_le"]) > avant - SUSPECT_S
+                if copie.get("auteur") in auteurs and (copie.get("bot") or recent) or copie.get("webhook") and recent:
                     continue
                 envoye = await _creer_panneau_ticket(bot, guild, channel, copie["ticket"]) if copie.get("ticket") else None
                 if envoye is None and copie.get("envoi"):
@@ -423,7 +460,7 @@ async def republier(
                     continue
                 nouveaux[message_id] = envoye
                 await bot.db.execute(
-                    f"UPDATE {TABLE} SET message_id=?, channel_id=? WHERE message_id=?",
+                    f"UPDATE {TABLE} SET message_id=?, channel_id=?, supprime_le=0 WHERE message_id=?",
                     (envoye, channel.id, message_id),
                 )
             except Exception:  # noqa: BLE001 — un message refusé ne bloque pas les suivants
