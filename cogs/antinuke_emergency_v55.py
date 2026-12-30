@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -1874,28 +1873,14 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             return total
 
 
-SALONS = ("channel_id", "category_id", "_channel", "_category")
-#: Panneaux de rôles : leurs rôles sont rangés en JSON.
-_ROLES_EN_JSON = (
-    ("notification_role_panels", "role_ids_json"), ("sentrix_role_panels", "role_ids_json"),
-    ("sentrix_role_panels", "mappings_json"), ("sentrix_reaction_role_panels", "mappings_json"),
-)
+#: Fin du nom des colonnes à faire suivre. ``_ids`` et ``_json`` : une liste rangée en texte.
+SALONS = ("channel_id", "category_id", "_channel", "_category", "channel_ids", "channel_ids_json")
+ROLES = ("role_id", "_role", "autorole", "role_ids", "role_ids_json", "roles_json", "mappings_json")
 
 
 async def remapper_roles_config(db, guild_id: int, correspondances: dict[int, int]) -> None:
     """30/12/2026 : réglages et panneaux suivent aussi les RÔLES recréés après un raid."""
-    corr = {int(a): int(b) for a, b in correspondances.items() if int(a) != int(b)}
-    if not corr:
-        return
-    await remapper_salons_config(db, guild_id, corr, suffixes=("role_id", "_role", "autorole"), sans_serveur=True)
-    for table, colonne in _ROLES_EN_JSON:
-        try:
-            for ligne in await db.fetchall(f"SELECT message_id, {colonne} AS j FROM {table} WHERE guild_id=?", (guild_id,)):
-                neuf = re.sub(r"\d{17,20}", lambda m: str(corr.get(int(m[0]), m[0])), str(ligne["j"] or ""))
-                if neuf != str(ligne["j"] or ""):
-                    await db.execute(f"UPDATE {table} SET {colonne}=? WHERE message_id=?", (neuf, ligne["message_id"]))
-        except Exception:
-            logger.warning("Rôles de %s non suivis sur %s.", table, guild_id, exc_info=True)
+    await remapper_salons_config(db, guild_id, correspondances, suffixes=ROLES, sans_serveur=True)
 
 
 async def remapper_salons_config(
@@ -1907,20 +1892,10 @@ async def remapper_salons_config(
     Toute colonne ``*channel_id`` / ``*category_id`` (ou ``*_channel`` / ``*_category``,
     anciens réglages comme ``welcome_channel`` — Codex, PR 761) d'une table qui a ``guild_id``
     passe de l'ancien ID au nouveau : panels, logs, bienvenue, etc. retrouvent leur salon.
-    shortcut: les IDs rangés dans du JSON ne sont pas suivis, et l'historique (anciens
-    logs) suit aussi le nouveau salon ; à affiner si un module range ses salons en JSON.
+    shortcut: l'historique (anciens logs) suit aussi le nouveau salon, et un objet JSON de
+    réglages (``config_json``) n'est pas suivi ; à affiner si un module y range ses salons.
     """
-    brut = {int(a): int(b) for a, b in correspondances.items() if int(a) != int(b)}
-    # Un salon recréé puis supprimé de nouveau pendant le raid donne A → B → C :
-    # chaque ancien ID va directement au dernier salon (Codex, PR 761).
-    corr = {}
-    for ancien, nouveau in brut.items():
-        vus = {ancien}
-        while nouveau in brut and nouveau not in vus:
-            vus.add(nouveau)
-            nouveau = brut[nouveau]
-        if nouveau != ancien:
-            corr[ancien] = nouveau
+    corr = coffre_messages.destinations(correspondances)
     if not corr:
         return 0
     colonnes = 0
@@ -1938,6 +1913,20 @@ async def remapper_salons_config(
             if not col.isidentifier() or not col.endswith(suffixes):
                 continue
             c = conv(col)
+            if col.endswith(("_ids", "_json")):
+                if c is int:
+                    continue
+                filtre, serveur = ("guild_id = ? AND ", (conv("guild_id")(guild_id),)) if "guild_id" in types else ("", ())
+                try:
+                    for ancien, nouveau in corr.items():
+                        await db.execute(
+                            f"UPDATE {nom} SET {col} = REPLACE({col}, ?, ?) WHERE {filtre}{col} LIKE ?",
+                            (str(ancien), str(nouveau), *serveur, f"%{ancien}%"),
+                        )
+                    colonnes += 1
+                except Exception:
+                    logger.warning("Liste %s.%s non suivie après le raid sur %s.", nom, col, guild_id, exc_info=True)
+                continue
             cas = " ".join("WHEN ? THEN ?" for _ in corr)
             params = [v for a, b in corr.items() for v in (c(a), c(b))]
             filtre = ""

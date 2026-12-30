@@ -304,7 +304,8 @@ async def capturer(bot, guild: discord.Guild, etat: dict[int, tuple]) -> int:
     gardes = 0
     for channel in vitrines:
         connu = etat.setdefault(channel.id, (None, 0))  # dès maintenant : ses suppressions sont suivies
-        if connu[0] == channel.last_message_id and maintenant - connu[1] < RELECTURE_S:
+        dernier = channel.last_message_id  # avant la lecture : une annonce peut arriver pendant
+        if connu[0] == dernier and maintenant - connu[1] < RELECTURE_S:
             continue
         try:
             messages = await bot.http.logs_from(channel.id, MESSAGES_PAR_SALON)
@@ -328,7 +329,7 @@ async def capturer(bot, guild: discord.Guild, etat: dict[int, tuple]) -> int:
                     f"DELETE FROM {TABLE} WHERE channel_id=? AND message_id<? AND message_id NOT IN ({a_garder})",
                     (channel.id, min(ids)),
                 )
-            etat[channel.id] = (channel.last_message_id, maintenant)
+            etat[channel.id] = (dernier, maintenant)
         await asyncio.sleep(0.5)
     return gardes + await _capturer_panneaux(bot, guild, etat, panneaux, maintenant)
 
@@ -436,6 +437,20 @@ async def _regeneres(db, guild_id: int) -> set[int]:
     return ids
 
 
+def destinations(correspondances: dict[int, int]) -> dict[int, int]:
+    """Un salon recréé puis supprimé de nouveau donne A → B → C : chaque ancien ID va au dernier (Codex, PR 761)."""
+    brut = {int(a): int(b) for a, b in correspondances.items() if int(a) != int(b)}
+    corr = {}
+    for ancien, nouveau in brut.items():
+        vus = {ancien}
+        while nouveau in brut and nouveau not in vus:
+            vus.add(nouveau)
+            nouveau = brut[nouveau]
+        if nouveau != ancien:
+            corr[ancien] = nouveau
+    return corr
+
+
 def _suivre(texte: str, ids: dict[str, str]) -> str:
     """« Allez dans #règlement » doit mener au salon recréé, pas à l'ancien."""
     return _ID_RE.sub(lambda m: ids.get(m[0], m[0]), texte)
@@ -443,7 +458,7 @@ def _suivre(texte: str, ids: dict[str, str]) -> str:
 
 async def suivre_panneaux(bot, guild, ids: dict[int, int], deja=()) -> int:
     """Panneaux SentriX restés en place : leurs menus et boutons portent encore les anciens rôles."""
-    corr = {str(a): str(b) for a, b in ids.items()}
+    corr = {str(a): str(b) for a, b in destinations(ids).items()}
     modifies = 0
     for salon, message_id in await _panneaux(bot.db, guild):
         if message_id in deja:
@@ -479,7 +494,8 @@ async def republier(
     rien d'un bot attaquant, rien de récent d'un membre. Une copie repostée change de salon dans le coffre : une
     seconde restauration du même incident ne la reposte pas.
     """
-    ids = {str(a): str(b) for a, b in {**(roles or {}), **salons}.items()}
+    salons = destinations(salons)
+    ids = {str(a): str(b) for a, b in {**destinations(roles or {}), **salons}.items()}
     # Tout le coffre suit, pas seulement ce qui est reposté : au raid suivant, seuls les
     # identifiants d'aujourd'hui seront connus.
     for ligne in await bot.db.fetchall(f"SELECT message_id, contenu_json FROM {TABLE} WHERE guild_id=?", (guild.id,)):

@@ -386,3 +386,58 @@ def test_panneau_enregistre_garde_malgre_quinze_messages_plus_recents(tmp_path):
         await bot.db.close()
 
     asyncio.run(scenario())
+
+
+def test_salon_recree_deux_fois_recoit_quand_meme_ses_messages(tmp_path):
+    """Codex (PR 833) : A → B → C pendant la restauration laissait C vide, B n'existant plus."""
+    async def scenario():
+        bot, guild = await _monde(tmp_path, {REGLEMENT: [_msg(_id(9000), content=f"Lire <#{REGLEMENT}>")]})
+        await coffre_messages.capturer(bot, guild, {})
+        disparu = _id(6, 3)
+        nouveaux = await coffre_messages.republier(bot, guild, {REGLEMENT: disparu, disparu: NEUF}, avant=time.time() - 60)
+        assert len(nouveaux) == 1
+        assert bot.http.envois[0][0] == str(NEUF) and bot.http.envois[0][1]["content"] == f"Lire <#{NEUF}>"
+        await bot.db.close()
+
+    asyncio.run(scenario())
+
+
+def test_annonce_arrivee_pendant_la_lecture_est_copiee_au_tour_suivant(tmp_path):
+    """Codex (PR 833) : notée comme déjà lue, elle attendait 24 h."""
+    async def scenario():
+        bot, guild = await _monde(tmp_path, {REGLEMENT: [_msg(_id(9000), content="Règle 1")]})
+        salon, lire = guild.text_channels[0], bot.http.logs_from
+
+        async def lire_puis_annonce(*args):
+            page = await lire(*args)
+            salon.last_message_id = 2
+            return page
+
+        bot.http.logs_from = lire_puis_annonce
+        etat = {}
+        await coffre_messages.capturer(bot, guild, etat)
+        bot.http.messages[REGLEMENT].insert(0, _msg(_id(8000), content="Annonce"))
+        assert await coffre_messages.capturer(bot, guild, etat) == 2
+        await bot.db.close()
+
+    asyncio.run(scenario())
+
+
+def test_les_listes_de_roles_et_de_salons_suivent_aussi(tmp_path):
+    """Codex (PR 833) : un giveaway réservé à un rôle recréé refusait tout le monde."""
+    async def scenario():
+        bot, _guild = await _monde(tmp_path, {})
+        db = bot.db
+        await db.execute("CREATE TABLE liste_test (guild_id INTEGER, required_roles_json TEXT, bonus_roles_json TEXT, "
+                         "access_role_ids_json TEXT, allowed_channel_ids TEXT)")
+        for serveur in (SERVEUR, 5):
+            await db.execute("INSERT INTO liste_test VALUES (?,?,?,?,?)", (
+                serveur, f"[{ROLE}, 7]", f'{{"{ROLE}": 2}}', f'["{ROLE}"]', f"[{REGLEMENT}]"))
+        await v55.remapper_roles_config(db, SERVEUR, {ROLE: ROLE_NEUF})
+        await v55.remapper_salons_config(db, SERVEUR, {REGLEMENT: NEUF})
+        ici, ailleurs = [tuple(r) for r in await db.fetchall("SELECT * FROM liste_test ORDER BY guild_id DESC")]
+        assert ici == (SERVEUR, f"[{ROLE_NEUF}, 7]", f'{{"{ROLE_NEUF}": 2}}', f'["{ROLE_NEUF}"]', f"[{NEUF}]")
+        assert ailleurs[1] == f"[{ROLE}, 7]"
+        await db.close()
+
+    asyncio.run(scenario())
