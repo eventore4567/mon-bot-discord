@@ -23,6 +23,17 @@ MEMOIRE_S = 18.0
 #: L'entrée arrive juste avant ou juste après l'événement qu'elle explique.
 ATTENTE_S = 0.5
 
+#: Seules actions qu'une même cible ne subit qu'une fois : l'entrée gardée est forcément la
+#: bonne. Un rôle ou un salon se modifie plusieurs fois de suite, et l'entrée précédente
+#: ferait porter la modification du raideur à un membre exempté.
+_UNE_FOIS = frozenset({
+    discord.AuditLogAction.channel_create,
+    discord.AuditLogAction.channel_delete,
+    discord.AuditLogAction.role_create,
+    discord.AuditLogAction.role_delete,
+    discord.AuditLogAction.ban,  # jusqu'au débannissement, voir ``noter``
+})
+
 _recues: dict[tuple[int, Any, int], tuple[float, Any]] = {}
 _attentes: dict[tuple[int, Any, int], asyncio.Future] = {}
 
@@ -48,6 +59,10 @@ def cible_id(entry: Any) -> int | None:
 def noter(entry: Any) -> None:
     """Garde une entrée reçue en direct et réveille ceux qui l'attendent."""
     visee = cible_id(entry)
+    if entry.action is discord.AuditLogAction.unban and visee is not None:
+        _recues.pop((int(entry.guild.id), discord.AuditLogAction.ban, visee), None)
+    if entry.action not in _UNE_FOIS:
+        return
     # Auteur hors du cache : seule la lecture HTTP donne son compte.
     if visee is None or getattr(entry, "user", None) is None:
         return
@@ -73,7 +88,7 @@ def recue(guild_id: int, action: Any, visee: int) -> Any | None:
 async def attendre(guild_id: int, action: Any, visee: int) -> Any | None:
     """L'entrée reçue en direct pour cette action et cette cible, ou ``None`` après ATTENTE_S."""
     entree = recue(guild_id, action, visee)
-    if entree is not None:
+    if entree is not None or action not in _UNE_FOIS:
         return entree
     cle = (int(guild_id), action, int(visee))
     boucle = asyncio.get_running_loop()
@@ -89,32 +104,27 @@ async def attendre(guild_id: int, action: Any, visee: int) -> Any | None:
     return recue(guild_id, action, visee)
 
 
-_WEBHOOKS = (
-    discord.AuditLogAction.webhook_create,
-    discord.AuditLogAction.webhook_update,
-    discord.AuditLogAction.webhook_delete,
-)
+_lectures: dict[tuple[int, Any], asyncio.Task] = {}
 
 
 async def webhooks(guild: Any, action: Any, limit: int):
-    """Comme ``guild.audit_logs`` pour les webhooks, dont l'événement ne dit pas lequel a changé.
+    """``guild.audit_logs`` pour les webhooks, lu une fois pour tous ceux qui le demandent.
 
-    Trois modules lisaient le journal à chaque salon : jusqu'à 7 requêtes par webhook du raid.
+    Trois modules lisaient le journal à chaque webhook du raid. L'entrée reçue en direct ne
+    dit pas dans quel salon est le webhook : la lecture reste nécessaire, mais partagée.
     """
-    def recentes() -> list[Any]:
-        limite = time.monotonic() - MEMOIRE_S
-        return [
-            entree for (serveur, type_, _), (recue_a, entree) in reversed(_recues.items())
-            if serveur == int(guild.id) and type_ in _WEBHOOKS and recue_a >= limite
-        ]
+    async def lire() -> list[Any]:
+        await asyncio.sleep(ATTENTE_S / 2)
+        # Retirée AVANT de lire : qui arrive ensuite a droit à une lecture plus récente.
+        if _lectures.get(cle) is asyncio.current_task():
+            del _lectures[cle]
+        return [entree async for entree in guild.audit_logs(limit=25, action=action)]
 
-    await asyncio.sleep(ATTENTE_S / 2)  # l'entrée suit l'événement de peu
-    directes = recentes()
-    if directes:
-        for entree in [e for e in directes if e.action == action][:limit]:
-            yield entree
-        return
-    async for entree in guild.audit_logs(limit=limit, action=action):
+    cle = (int(guild.id), action)
+    tache = _lectures.get(cle)
+    if tache is None or tache.done() or tache.get_loop() is not asyncio.get_running_loop():
+        tache = _lectures[cle] = asyncio.create_task(lire())
+    for entree in (await asyncio.shield(tache))[:limit]:
         yield entree
 
 

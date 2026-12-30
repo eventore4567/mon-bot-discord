@@ -49,8 +49,7 @@ async def correlate_audit_entry(
         return AuditCorrelation(None, None, "permission_manquante")
 
     wanted = int(target_id) if target_id is not None else None
-    # Les rôles d'un membre changent plusieurs fois de suite : l'entrée en mémoire peut être la précédente.
-    if wanted is not None and action is not discord.AuditLogAction.member_role_update:
+    if wanted is not None:
         entry = await audit_entries.attendre(guild.id, action, wanted)
         if (
             entry is not None

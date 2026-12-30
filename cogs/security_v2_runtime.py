@@ -619,6 +619,12 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
         except Exception:
             logger.warning("Déclenchement anti-nuke non consigné guild=%s.", guild_id, exc_info=True)
 
+    async def consigner_apres(*details) -> None:
+        # Verrou servi dans l'ordre : les actions déjà comptées finissent d'écrire, puis
+        # sont effacées. Sans lui, leurs lignes comptaient pour la sanction suivante.
+        async with lock:
+            await consigner(*details)
+
     async def dynamic_record(_self, guild: discord.Guild, actor_id: int, *, suppression: bool = False) -> bool:
         try:
             policy = await _policy_en_cache(bot, guild.id)
@@ -629,7 +635,7 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
             vus = memoire.compter(cle, fenetre=window)
             if vus >= threshold:
                 memoire.reinitialiser(cle)
-                tache = asyncio.create_task(consigner(*cle, vus, threshold, window))
+                tache = asyncio.create_task(consigner_apres(*cle, vus, threshold, window))
                 taches.add(tache)
                 tache.add_done_callback(taches.discard)
                 return True

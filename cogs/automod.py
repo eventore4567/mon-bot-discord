@@ -5155,6 +5155,12 @@ class AutoMod(commands.Cog, name="Automod"):
                 ]
                 if len(ordinaires) >= seuils.messages + 1:
                     soutenu, fenetre_longue = True, fenetre_moyenne
+            if not rafale and not soutenu and commande and (
+                self.spam_tracker.compter(key, maintenant=instant, fenetre=fenetre_moyenne) >= seuils.messages
+            ):
+                # 30/12/2026 (Jayden) : « qu'il détecte le spam de commandes / ». À la main, on
+                # n'en lance presque jamais 5 en 6 s ; 5 en 10 s suffisent.
+                soutenu, fenetre_longue = True, fenetre_moyenne
             suite = None
             if not rafale and not soutenu and not commande:
                 suite = await self._suite_sans_reponse(message, instant)

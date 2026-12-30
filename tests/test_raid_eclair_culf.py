@@ -132,21 +132,43 @@ def test_logs_et_entrees_directes(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_webhooks_du_raid_lus_en_direct(monkeypatch):
-    monkeypatch.setattr(audit_entries, "ATTENTE_S", 0.02)
-    _automod, guild, raideur, lectures = _monde()
-    creation, retrait = discord.AuditLogAction.webhook_create, discord.AuditLogAction.webhook_delete
+def test_webhooks_du_raid_une_lecture_pour_tous():
+    creation, lectures = discord.AuditLogAction.webhook_create, []
 
-    async def lire(action, limite=2):
-        return [e._target_id async for e in audit_entries.webhooks(guild, action, limite)]
+    async def journal(**k):
+        lectures.append(k)
+        for n in (3, 2, 1):
+            yield SimpleNamespace(id=n)
+
+    guild = SimpleNamespace(id=10, audit_logs=journal)
+
+    async def lire(limite):
+        return [e.id async for e in audit_entries.webhooks(guild, creation, limite)]
 
     async def scenario():
-        with pytest.raises(discord.HTTPException):
-            await lire(creation)  # rien reçu en direct : le journal, comme avant
-        lectures.clear()
-        for cible in (1, 2, 3):
-            audit_entries.noter(_entree(guild, raideur, cible, creation))
-        assert await lire(creation) == [3, 2] and await lire(retrait) == [] and not lectures
+        assert await asyncio.gather(*(lire(2) for _ in range(20)), lire(25)) == [[3, 2]] * 20 + [[3, 2, 1]]
+        assert len(lectures) == 1
+        await lire(2)  # un webhook créé après a sa propre lecture
+        assert len(lectures) == 2
+
+    asyncio.run(scenario())
+
+
+def test_entree_precedente_jamais_reutilisee_pour_une_modification():
+    """Alerte de sécurité : un rôle modifié par SentriX, puis par le raideur dans la foulée."""
+    _automod, guild, raideur, _lectures = _monde()
+    sentrix = SimpleNamespace(id=SENTRIX, bot=True, name="SentriX")
+    ban, unban = discord.AuditLogAction.ban, discord.AuditLogAction.unban
+
+    async def scenario():
+        for action in (discord.AuditLogAction.role_update, discord.AuditLogAction.channel_update):
+            audit_entries.noter(_entree(guild, sentrix, 5, action))
+            assert await audit_entries.attendre(10, action, 5) is None
+        # Même membre banni, débanni, puis rebanni par un autre.
+        audit_entries.noter(_entree(guild, sentrix, 6, ban))
+        assert audit_entries.recue(10, ban, 6).user is sentrix
+        audit_entries.noter(_entree(guild, raideur, 6, unban))
+        assert audit_entries.recue(10, ban, 6) is None
 
     asyncio.run(scenario())
 
@@ -276,3 +298,86 @@ def test_table_deja_creee_plus_retraduite(monkeypatch):
     connexion._tx, connexion._ddl_idempotents = None, {"CREATE TABLE IF NOT EXISTS t (a INTEGER)"}
     monkeypatch.setattr("database.pg_dialect.translate", Mock(side_effect=AssertionError("retraduite")))
     asyncio.run(connexion.execute("CREATE TABLE IF NOT EXISTS t (a INTEGER)"))
+
+
+def test_un_webhook_compte_une_fois_et_pour_son_auteur():
+    """La lecture partagée ne doit pas compter dix fois la dernière entrée, celle d'un innocent."""
+    from cogs import bot_mastery_runtime as mastery
+
+    innocent = SimpleNamespace(id=7, bot=False)
+    raideur = SimpleNamespace(id=AUTEUR, bot=True)
+
+    def entree(n, auteur, salon):
+        return SimpleNamespace(
+            id=n, user=auteur, created_at=discord.utils.utcnow(), target=SimpleNamespace(id=n, channel_id=salon)
+        )
+
+    async def journal(*, action, **_k):
+        if action is discord.AuditLogAction.webhook_create:
+            for e in (entree(9, innocent, 99), *(entree(n, raideur, 50) for n in (3, 2, 1))):
+                yield e
+
+    guild = SimpleNamespace(id=10, audit_logs=journal, get_member=lambda _i: None)
+    automod = SimpleNamespace(
+        get_automod_cached=AsyncMock(return_value={"antinuke": 1}), is_antinuke_exempt=AsyncMock(return_value=False)
+    )
+    cog = SimpleNamespace(
+        bot=SimpleNamespace(get_cog=lambda _n: automod), _webhooks_comptes=__import__("collections").deque(maxlen=500),
+        _record_nuke=AsyncMock(return_value=False), _trigger_nuke=AsyncMock(), _record_runtime_error=AsyncMock(),
+    )
+    ecouteur = next(
+        c for c in vars(mastery).values() if isinstance(c, type) and "on_webhooks_update" in vars(c)
+    ).on_webhooks_update
+
+    async def scenario():
+        await asyncio.gather(*(ecouteur(cog, SimpleNamespace(id=50, guild=guild)) for _ in range(5)))
+
+    asyncio.run(scenario())
+    cog._record_runtime_error.assert_not_awaited()
+    assert sorted(a.args[1:4:2] for a in cog._record_nuke.await_args_list) == [(AUTEUR, 1), (AUTEUR, 2), (AUTEUR, 3)]
+
+
+def test_actions_deja_comptees_ne_comptent_pas_deux_fois():
+    """Codex, PR 834 : écrites après la remise à zéro, elles relançaient une sanction."""
+    automod, guild, _raideur, _lectures = _monde()
+
+    async def scenario():
+        trois = await asyncio.gather(*(automod.record_nuke_action(guild, 77) for _ in range(3)))
+        await asyncio.sleep(1)
+        assert sorted(trois) == [False, False, True]
+        assert automod.bot.db.c.execute("SELECT COUNT(*) FROM antinuke_events").fetchone()[0] == 0
+        assert await automod.record_nuke_action(guild, 77) is False
+
+    asyncio.run(scenario())
+
+
+def test_seuil_change_depuis_le_dashboard_pris_en_compte_aussitot(monkeypatch):
+    """Codex, PR 834 : le dashboard écrivait à côté, l'ancien seuil restait 30 s en mémoire."""
+    from aiohttp import web
+
+    from web import setup_center_security_v2 as page
+
+    monkeypatch.setattr(page, "_INSTALLED", False)
+    proprietaire = SimpleNamespace(owner_id=1)
+    tableau = SimpleNamespace(
+        build_app=lambda _bot: web.Application(), _require_csrf=lambda *_a: None,
+        _manageable_guild=AsyncMock(return_value=({"user": {"id": "1"}}, proprietaire, None)),
+        _json_error=lambda message, code: web.json_response({"erreur": message}, status=code),
+    )
+    page.install(tableau, SimpleNamespace(SETUP_CENTER_HTML="", SETUP_CENTER_JS=""))
+    app = tableau.build_app(None)
+    modifier = next(r.handler for r in app.router.routes() if r.method == "PUT")
+    lien = SimpleNamespace(db=Base())
+    lien.db.c.execute("DROP TABLE antinuke_policy")
+    requete = SimpleNamespace(
+        app={"bot": lien}, match_info={"guild_id": "10"},
+        json=AsyncMock(return_value={"action_threshold": 9, "window_seconds": 20}),
+    )
+
+    async def scenario():
+        await page._ensure_dashboard_tables(lien)
+        assert (await security_v2_runtime._policy_en_cache(lien, 10))["action_threshold"] == 3
+        assert (await modifier(requete)).status == 200
+        assert (await security_v2_runtime._policy_en_cache(lien, 10))["action_threshold"] == 9
+
+    asyncio.run(scenario())

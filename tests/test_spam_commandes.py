@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -18,7 +19,7 @@ os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
 
 import discord  # noqa: E402
 
-from cogs import automod as automod_module  # noqa: E402
+from cogs import automod as automod_module, command_hardening_v41 as garde  # noqa: E402
 from tests.test_automod_external_app_raid import _cog_complet  # noqa: E402
 from utils import sentrix_panels as panels  # noqa: E402
 
@@ -106,3 +107,57 @@ def test_le_proprietaire_du_serveur_n_est_pas_vise():
     guild.owner_id = membre.id
     _envoyer(cog, [_reponse(guild, membre, i) for i in range(12)])
     assert (guild.id, membre.id) not in cog.incidents
+
+
+def _etaler(messages, ecart):
+    fin = discord.utils.utcnow()
+    for rang, message in enumerate(reversed(messages)):
+        message.created_at = fin - timedelta(seconds=rang * ecart)
+    return messages
+
+
+def test_commandes_tapees_a_la_main_sans_arret():
+    """30/12/2026 : une commande toutes les 2 s n'atteignait jamais « 5 en 6 s »."""
+    cog, guild, membre = _cog_complet({"antispam": 1})
+    _envoyer(cog, _etaler([_reponse(guild, membre, i, contenu=f"Réponse numéro {i}") for i in range(5)], 2))
+    assert cog.incidents[(guild.id, membre.id)].filter_name == "antispam"
+
+
+def test_commandes_a_un_rythme_normal():
+    cog, guild, membre = _cog_complet({"antispam": 1})
+    _envoyer(cog, _etaler([_reponse(guild, membre, i, contenu=f"Réponse numéro {i}") for i in range(6)], 3.5))
+    assert (guild.id, membre.id) not in cog.incidents
+
+
+def test_commandes_refusees_par_sentrix_comptees():
+    """Au-delà de 3 en 5 s, SentriX répond en privé : l'anti-spam ne voyait plus rien."""
+    cog, guild, membre = _cog_complet({"antispam": 1})
+
+    async def accepte(_i):
+        return True
+
+    bot = SimpleNamespace(
+        tree=SimpleNamespace(interaction_check=accepte), get_cog={"Automod": cog}.get,
+        add_check=Mock(), add_listener=Mock(),
+    )
+    with patch.object(garde, "_audit_registry", Mock()):
+        garde.install(bot)
+
+    async def scenario():
+        for n in range(6):
+            interaction = SimpleNamespace(
+                id=n, type=discord.InteractionType.application_command, user=membre, guild_id=guild.id,
+                command=SimpleNamespace(name=f"c{n}", qualified_name=f"c{n}", root_parent=None, parent=None),
+                data={"name": f"c{n}"}, extras={},
+                response=SimpleNamespace(is_done=lambda: False, send_message=AsyncMock()),
+                followup=SimpleNamespace(send=AsyncMock()),
+            )
+            if await bot.tree.interaction_check(interaction):
+                garde.release_slash(interaction)
+                await cog.on_message(_reponse(guild, membre, n))
+        assert (guild.id, membre.id) not in cog.incidents  # 3 réponses visibles seulement
+        await cog.on_message(_reponse(guild, membre, 50))
+
+    with patch.object(panels, "texte_court", AsyncMock()):
+        asyncio.run(scenario())
+    assert cog.incidents[(guild.id, membre.id)].filter_name == "antispam"
