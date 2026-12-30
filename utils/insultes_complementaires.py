@@ -105,7 +105,10 @@ ANGLAIS = frozenset(
     "if when who one more another back".split()
 )
 #: Un mot anglais glissé dans une phrase française n'excuse rien : « ma bite dog ».
-AUTOUR_FRANCAIS = frozenset("ma ta sa mon ton son la le les une un des de du je tu il suce grosse petite".split())
+AUTOUR_FRANCAIS = {
+    "ma", "ta", "sa", "mon", "ton", "son", "la", "le", "les", "une", "un", "des", "de", "du",
+    "je", "tu", "il", "suce", "grosse", "petite",
+}
 
 #: Formes courtes et fautes, remplacées avant l'analyse.
 ABREVIATIONS = {
