@@ -125,6 +125,8 @@ def test_reglement_reposte_apres_le_raid_sans_celui_du_raideur(tmp_path):
         # Même incident rejoué : rien en double. Salon recréé supprimé à son tour : tout revient.
         assert await coffre_messages.republier(bot, guild, {REGLEMENT: NEUF}, avant=time.time() - 60) == {}
         assert len(await coffre_messages.republier(bot, guild, {NEUF: NEUF_NOTIFS}, avant=time.time() - 60)) == 3
+        # Codex (PR 833) : le coffre gardait les identifiants du premier raid, et ces liens étaient morts.
+        assert bot.http.envois[-1][1]["content"] == f"Règle 2 : lire <#{NEUF_NOTIFS}> <@&{ROLE_NEUF}>"
         await bot.db.close()
 
     asyncio.run(scenario())
@@ -310,3 +312,50 @@ def test_seuls_les_salons_vitrine_sont_copies(roles, attendu):
     salon.overwrites_for.return_value = discord.PermissionOverwrite(view_channel=False)
     salon.permissions_for.side_effect = lambda r: r.droits
     assert coffre_messages.est_vitrine(salon) is attendu
+
+
+async def _panneau_dans_un_salon_ouvert(tmp_path, ident):
+    message = _msg(ident, SENTRIX, True, content=f"Rôle <@&{ROLE}>", components=[{"type": 1, "components": [
+        {"type": 3, "custom_id": "menu", "options": [{"label": "Notifs", "value": str(ROLE)}]}]}])
+    bot, guild = await _monde(tmp_path, {NOTIFS: [message]}, salons=((NOTIFS, "général", True),))
+    await bot.db.execute("CREATE TABLE IF NOT EXISTS sentrix_role_panels (message_id INTEGER, guild_id INTEGER, channel_id INTEGER)")
+    await bot.db.execute("INSERT INTO sentrix_role_panels VALUES(?,?,?)", (ident, SERVEUR, NOTIFS))
+    return bot, guild
+
+
+def test_panneau_reste_en_place_suit_les_roles_recrees(tmp_path):
+    """Codex (PR 833) : salon intact, rôle recréé ; le menu envoyait encore l'ancien rôle."""
+    async def scenario():
+        panneau = _id(9000)
+        bot, guild = await _panneau_dans_un_salon_ouvert(tmp_path, panneau)
+        assert await coffre_messages.suivre_panneaux(bot, guild, {ROLE: ROLE_NEUF}, {panneau}) == 0
+        assert await coffre_messages.suivre_panneaux(bot, guild, {5: 6}) == 0 and not bot.http.envois
+        assert await coffre_messages.suivre_panneaux(bot, guild, {ROLE: ROLE_NEUF}) == 1
+        [(salon, envoi)] = bot.http.envois
+        assert salon == str(NOTIFS) and envoi["content"] == f"Rôle <@&{ROLE_NEUF}>" and "embeds" not in envoi
+        assert envoi["components"][0]["components"][0]["options"][0]["value"] == str(ROLE_NEUF)
+        await bot.db.close()
+
+    asyncio.run(scenario())
+
+
+def test_panneau_tout_neuf_copie_au_tour_suivant_et_suppression_groupee_suivie(tmp_path, monkeypatch):
+    """Codex (PR 833) : il attendait 24 h, et /clear sur ce panneau n'était pas vu."""
+    async def scenario():
+        panneau = _id(300)
+        bot, guild = await _panneau_dans_un_salon_ouvert(tmp_path, panneau)
+        etat = {}
+        assert await coffre_messages.capturer(bot, guild, etat) == 0
+        dans_dix_minutes = time.time() + 600
+        monkeypatch.setattr(coffre_messages, "time", SimpleNamespace(time=lambda: dans_dix_minutes))
+        assert await coffre_messages.capturer(bot, guild, etat) == 1
+
+        cog = SimpleNamespace(bot=bot, _etat_coffre=etat)
+        await v55.AntiNukeEmergencyV55.on_raw_bulk_message_delete(
+            cog, SimpleNamespace(channel_id=NOTIFS, message_ids={panneau, 12})
+        )
+        ligne = await bot.db.fetchone("SELECT supprime_le FROM sentrix_coffre_messages WHERE message_id=?", (panneau,))
+        assert ligne["supprime_le"] > 0
+        await bot.db.close()
+
+    asyncio.run(scenario())

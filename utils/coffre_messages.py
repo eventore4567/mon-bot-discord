@@ -339,8 +339,13 @@ async def _capturer_panneaux(bot, guild, etat, deja: set[int], maintenant: float
             except discord.NotFound:
                 await marquer_supprimes(bot.db, [message_id])
                 continue
-            except discord.HTTPException:
+            except discord.Forbidden:
                 continue
+            except discord.HTTPException:
+                etat[message_id] = (None, 0)
+                continue
+            if _ecrit_le(message, bot.user.id) > maintenant - AGE_MIN_S:
+                etat[message_id] = (None, 0)  # trop récent : au tour suivant, pas demain
             gardes += await _garder(bot.db, guild.id, salon, message, bot.user.id)
             await asyncio.sleep(0.5)
     return gardes
@@ -424,6 +429,48 @@ async def _regeneres(db, guild_id: int) -> set[int]:
     return ids
 
 
+def _suivre(texte: str, ids: dict[str, str]) -> str:
+    """« Allez dans #règlement » doit mener au salon recréé, pas à l'ancien."""
+    return _ID_RE.sub(lambda m: ids.get(m[0], m[0]), texte)
+
+
+async def suivre_panneaux(bot, guild, ids: dict[int, int], deja=()) -> int:
+    """Panneaux SentriX restés en place : leurs menus et boutons portent encore les anciens rôles."""
+    corr = {str(a): str(b) for a, b in ids.items()}
+    modifies = 0
+    for table, actif in PANNEAUX.items():
+        try:
+            lignes = await bot.db.fetchall(
+                f"SELECT channel_id, message_id FROM {table} WHERE guild_id=?{actif}", (guild.id,)
+            )
+        except Exception:  # noqa: BLE001 — module jamais utilisé : sa table n'existe pas
+            continue
+        for ligne in lignes:
+            salon, message_id = int(ligne["channel_id"] or 0), int(ligne["message_id"] or 0)
+            if not message_id or message_id in deja or guild.get_channel(salon) is None:
+                continue
+            try:
+                message = await bot.http.get_message(salon, message_id)
+                if int(message["author"]["id"]) != bot.user.id:
+                    continue
+                neuf = {}
+                # Renvoyer un embed illustré par une pièce jointe l'afficherait en double.
+                for cle in ("content", "components") + (() if message.get("attachments") else ("embeds",)):
+                    texte = json.dumps(message.get(cle) or [])
+                    if _suivre(texte, corr) != texte:
+                        neuf[cle] = json.loads(_suivre(texte, corr))
+                if neuf:
+                    await bot.http.request(
+                        Route("PATCH", "/channels/{channel_id}/messages/{message_id}", channel_id=salon, message_id=message_id),
+                        json={**neuf, "allowed_mentions": {"parse": []}},
+                    )
+                    modifies += 1
+            except discord.HTTPException:
+                logger.warning("Panneau %s non mis à jour sur %s.", message_id, guild.id, exc_info=True)
+            await asyncio.sleep(0.5)
+    return modifies
+
+
 async def republier(
     bot, guild, salons: dict[int, int], *, avant: float, roles: dict[int, int] | None = None, auteurs=()
 ) -> dict[int, int]:
@@ -434,6 +481,12 @@ async def republier(
     seconde restauration du même incident ne la reposte pas.
     """
     ids = {str(a): str(b) for a, b in {**(roles or {}), **salons}.items()}
+    # Tout le coffre suit, pas seulement ce qui est reposté : au raid suivant, seuls les
+    # identifiants d'aujourd'hui seront connus.
+    for ligne in await bot.db.fetchall(f"SELECT message_id, contenu_json FROM {TABLE} WHERE guild_id=?", (guild.id,)):
+        texte = _suivre(ligne["contenu_json"], ids)
+        if texte != ligne["contenu_json"]:
+            await bot.db.execute(f"UPDATE {TABLE} SET contenu_json=? WHERE message_id=?", (texte, ligne["message_id"]))
     regeneres = await _regeneres(bot.db, guild.id)
     nouveaux: dict[int, int] = {}
     for ancien, nouveau in salons.items():
@@ -450,8 +503,7 @@ async def republier(
                 await bot.db.execute(f"DELETE FROM {TABLE} WHERE message_id=?", (message_id,))
                 continue
             try:
-                # « Allez dans #règlement » doit mener au salon recréé, pas à l'ancien.
-                copie = json.loads(_ID_RE.sub(lambda m: ids.get(m[0], m[0]), ligne["contenu_json"]))
+                copie = json.loads(ligne["contenu_json"])
                 recent = int(ligne["ecrit_le"]) > avant - SUSPECT_S
                 if copie.get("auteur") in auteurs and (copie.get("bot") or recent) or copie.get("webhook") and recent:
                     continue

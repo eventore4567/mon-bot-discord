@@ -1655,8 +1655,10 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
 
     @commands.Cog.listener()
     async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
-        if payload.channel_id in self._etat_coffre:
-            await coffre_messages.marquer_supprimes(self.bot.db, payload.message_ids)
+        suivi = payload.channel_id in self._etat_coffre
+        await coffre_messages.marquer_supprimes(
+            self.bot.db, [m for m in payload.message_ids if suivi or m in self._etat_coffre]
+        )
 
     async def _republier_messages(self, guild, salons, roles, avant: float, auteur: int) -> None:
         """Règlement, annonces et panneaux : repostés, réenregistrés, puis rebranchés."""
@@ -1682,6 +1684,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         if plateforme is not None:
             plateforme._ready_views = False
             await plateforme._restore_persistent_views()
+        await coffre_messages.suivre_panneaux(self.bot, guild, {**roles, **salons}, set(nouveaux.values()))
 
     async def _reconfigurer_apres_raid(
         self, guild: discord.Guild, salons_recrees: dict[int, int], *,
