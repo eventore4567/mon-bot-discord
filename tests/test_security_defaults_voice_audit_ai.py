@@ -116,6 +116,7 @@ async def test_audit_correlation_requires_action_target_and_recent_timestamp():
         target=SimpleNamespace(id=42), created_at=now - timedelta(seconds=2), user=SimpleNamespace(id=3)
     )
     guild = SimpleNamespace(
+        id=10,  # 30/12/2026 : les entrées reçues en direct sont rangées par serveur
         me=SimpleNamespace(guild_permissions=SimpleNamespace(view_audit_log=True)),
         audit_logs=lambda **_kwargs: _AuditIterator([wrong, stale, correct]),
     )

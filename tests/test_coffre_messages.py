@@ -209,10 +209,9 @@ def test_panneau_de_tickets_d_un_autre_bot_refait_par_sentrix(tmp_path, tickets_
         panneaux = await bot.db.fetchall("SELECT * FROM ticket_panels_v2")
         types = await bot.db.fetchall("SELECT * FROM ticket_types ORDER BY position")
         if tickets_coupes:
-            # Choix du propriétaire respecté : le texte seul, sans bouton mort.
-            assert not panneaux and not types
-            assert bot.http.envois[0][1]["embeds"][0]["title"] == "Besoin d'aide ?"
-            assert "components" not in bot.http.envois[0][1]
+            # Choix du propriétaire respecté. 30/12/2026 (Jayden) : « s'il ne peut pas refaire
+            # les autres bots, enlève » ; plus de texte reposté sans ses boutons.
+            assert not panneaux and not types and not bot.http.envois
         else:
             assert list(nouveaux.values()) == [77] and not bot.http.envois
             assert [(p["title"], p["channel_id"]) for p in panneaux] == [("Besoin d'aide ?", NEUF)]
@@ -439,5 +438,27 @@ def test_les_listes_de_roles_et_de_salons_suivent_aussi(tmp_path):
         assert ici == (SERVEUR, f"[{ROLE_NEUF}, 7]", f'{{"{ROLE_NEUF}": 2}}', f'["{ROLE_NEUF}"]', f"[{NEUF}]")
         assert ailleurs[1] == f"[{ROLE}, 7]"
         await db.close()
+
+    asyncio.run(scenario())
+
+
+def test_panneau_d_un_autre_bot_sans_equivalent_n_est_pas_reposte(tmp_path):
+    """30/12/2026 (Jayden) : un texte sans ses boutons ne sert à rien. Le règlement d'un bot, si."""
+    async def scenario():
+        bouton = [{"type": 1, "components": [{"type": 2, "style": 1, "label": "Jouer", "custom_id": "x:1"}]}]
+        lien = [{"type": 1, "components": [{"type": 2, "style": 5, "label": "Site", "url": "https://exemple.fr"}]}]
+        bot, guild = await _monde(tmp_path, {REGLEMENT: [
+            _msg(_id(8000), AUTRE_BOT, True, content="Règlement", components=lien),
+            _msg(_id(9000), AUTRE_BOT, True, content="Menu", components=bouton),
+        ]})
+        # Une copie faite par l'ancienne version disparaît aussi.
+        await bot.db.execute(
+            f"INSERT INTO {coffre_messages.TABLE}(message_id,guild_id,channel_id,contenu_json,ecrit_le,vu_le) "
+            "VALUES(?,?,?,?,1,1)", (int(bot.http.messages[REGLEMENT][1]["id"]), SERVEUR, REGLEMENT, '{"envoi":{"content":"Menu"}}'),
+        )
+        await coffre_messages.capturer(bot, guild, {})
+        await coffre_messages.republier(bot, guild, {REGLEMENT: NEUF}, avant=time.time())
+        assert [e[1]["content"] for e in bot.http.envois] == ["Règlement"]
+        await bot.db.close()
 
     asyncio.run(scenario())

@@ -540,7 +540,7 @@ class SecurityHardening(commands.Cog):
                 discord.AuditLogAction.webhook_update,
             ):
                 try:
-                    async for entry in guild.audit_logs(limit=10, action=action):
+                    async for entry in audit_entries.webhooks(guild, action, 10):
                         age = (now - entry.created_at).total_seconds()
                         if age > 20:
                             break

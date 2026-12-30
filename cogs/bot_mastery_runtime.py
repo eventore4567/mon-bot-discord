@@ -1586,7 +1586,7 @@ class BotMasteryRuntime(commands.Cog, name=_COG_NAME):
                 return
             for action in (discord.AuditLogAction.webhook_create, discord.AuditLogAction.webhook_update, discord.AuditLogAction.webhook_delete):
                 entry = None
-                async for candidate in guild.audit_logs(limit=2, action=action):
+                async for candidate in audit_entries.webhooks(guild, action, 2):
                     if (datetime.now(timezone.utc) - candidate.created_at).total_seconds() <= 8:
                         entry = candidate; break
                 if not entry or not entry.user:

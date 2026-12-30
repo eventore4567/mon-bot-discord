@@ -1,7 +1,8 @@
 """Coffre des messages « vitrine » : règlement, annonces, panneaux.
 
 30/12/2026 (Jayden) : « SentriX refait les messages des salons config et restaure bien
-tout », y compris les panneaux des autres bots, refaits avec ses propres fonctions.
+tout ». Le même jour : un panneau d'un autre bot n'est refait que si SentriX sait le
+faire marcher (tickets) ; sinon rien, plutôt qu'un texte sans ses boutons.
 Un salon supprimé emporte ses messages : il faut les avoir copiés AVANT. La copie se
 prend avec l'empreinte du serveur ; après un raid, chaque message est reposté par
 SentriX dans le salon recréé.
@@ -216,7 +217,9 @@ def copier(message: dict[str, Any], bot_id: int) -> dict[str, Any] | None:
         copie["bot"] = int(auteur["id"])
         ticket = _panneau_ticket(message)
         if ticket:
-            copie["ticket"] = ticket
+            return {**copie, "ticket": ticket}
+        if any(c.get("custom_id") for c in _parcourir(message.get("components"))):
+            return None  # SentriX ne peut pas faire marcher ces boutons
     composants = _composants(message.get("components"), sien)
     if int(message.get("flags") or 0) & V2:
         envoi: dict[str, Any] = {"flags": V2, "components": composants} if composants else {}
@@ -230,7 +233,7 @@ def copier(message: dict[str, Any], bot_id: int) -> dict[str, Any] | None:
             envoi = {"flags": V2, "components": [{"type": 10, "content": envoi["content"][:4000]}]}
     if envoi:
         copie["envoi"] = {**envoi, "flags": envoi.get("flags", 0) | SILENCIEUX}
-    elif "ticket" not in copie:
+    else:
         return None
     reactions = [
         f"{e['name']}:{e['id']}" if e.get("id") else e.get("name")
@@ -258,6 +261,8 @@ async def _garder(db, guild_id: int, channel_id: int, message: dict[str, Any], b
     copie = copier(message, bot_id)
     texte = json.dumps(copie, ensure_ascii=False) if copie else ""
     if not copie or len(texte) > TAILLE_MAX:
+        # Copie d'avant cette règle, ou message devenu illisible : elle ne doit plus revenir.
+        await db.execute(f"DELETE FROM {TABLE} WHERE message_id=?", (int(message["id"]),))
         return False
     # Message d'un autre modifié depuis : sa date suit. Celle d'un message de SentriX reste, sinon
     # un règlement reposté après un raid paraîtrait trop récent pour être restauré au suivant.

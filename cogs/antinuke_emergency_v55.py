@@ -62,6 +62,8 @@ PUNISH_COOLDOWN_SECONDS = 20.0
 RAFALE_CREATIONS = 4
 RAFALE_CREATIONS_S = 3.0
 SUPPRESSIONS_PARALLELES = 8
+#: Marge avant la limite Discord de 500 salons par serveur.
+SALONS_AVANT_PLEIN = 400
 #: Nuke lent (27/12/2026) : un salon toutes les 16 s n'atteignait jamais 3 actions en 30 s.
 SUPPRESSIONS_LENTES = 5
 SUPPRESSIONS_LENTES_S = 600
@@ -284,6 +286,10 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
             return cached[1]
         if cached:
             cache.pop(lookup_key, None)
+        if target_id is not None and not jamais_en_cache:
+            directe = await audit_entries.attendre(guild.id, action, int(target_id))
+            if directe is not None:
+                return directe.user
 
         # 12/12/2026 (raid Saturn) : 41 salons supprimés, et chaque écouteur
         # attendait le verrou PUIS refaisait ses 5 essais, attentes comprises,
@@ -305,6 +311,9 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
                 cached = None if jamais_en_cache else cache.get(lookup_key)
                 if cached and cached[0] > now:
                     return cached[1]
+                directe = None if jamais_en_cache or target_id is None else audit_entries.recue(guild.id, action, int(target_id))
+                if directe is not None:
+                    return directe.user
                 if bloque_jusqu_a.get(guild.id, 0.0) > now:
                     continue  # un autre appelant vient de prendre un 429 : on attend sa fin
                 lue_recemment = derniere_lecture.get(cle_verrou, -1e9)
@@ -635,7 +644,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 bilan["roles_restored"] += 1
             else:
                 bilan["failed"] += 1
-        for instantane in salons:
+        async def recreer(instantane):
             ancien = int(instantane.get("id") or 0)
             if await self._restore_deleted_channel(
                 guild, instantane, channel_map, role_map
@@ -645,6 +654,12 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 channel_snapshots.setdefault(ancien, instantane)
             else:
                 bilan["failed"] += 1
+
+        # Les catégories d'abord : chaque salon doit trouver la sienne.
+        for groupe in (True, False):
+            await asyncio.gather(*(
+                recreer(s) for s in salons if (str(s.get("kind")) == "category") is groupe
+            ))
         if bilan["channels_restored"] or bilan["roles_restored"]:
             # Parent et permissions réappliqués une fois les correspondances
             # complètes : c'est la seule passe qui peut encore corriger un salon
@@ -687,6 +702,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         target_id: int | None,
         payload: dict[str, Any] | None = None,
     ) -> None:
+        if action_type == "channel_create":
+            # Compté avant la base : pendant un raid, l'écriture attendait jusqu'à 3 s (30/12/2026).
+            self._surveiller_rafale_creations(guild, int(actor_id))
         now_ts = int(time.time())
         try:
             await self.bot.db.execute(
@@ -709,9 +727,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         except Exception:
             logger.exception("Anti-nuke V55: impossible d'enregistrer un dégât sur %s.", guild.id)
             return
-        if action_type == "channel_create":
-            self._surveiller_rafale_creations(guild, int(actor_id))
-        elif action_type in ("channel_delete", "role_delete"):
+        if action_type in ("channel_delete", "role_delete"):
             tache = asyncio.create_task(self._surveiller_suppressions_lentes(guild, int(actor_id)))
             self._late_tasks.add(tache)
             tache.add_done_callback(self._late_tasks.discard)
@@ -1557,6 +1573,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         # suivantes ne doivent pas remettre un nom intermédiaire (Codex, PR 755).
         noms = noms_audit if noms_audit is not None else {}
         raison = f"SentriX anti-nuke V55 : action du nuker {actor_id}"
+        crees: list[discord.abc.GuildChannel] = []
         try:
             # Avec ``after``, du plus ancien au plus récent : le premier renommage porte le nom d'origine.
             async for entry in guild.audit_logs(limit=300, user=discord.Object(id=actor_id), after=apres):
@@ -1565,13 +1582,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     continue
                 if entry.action == discord.AuditLogAction.channel_create:
                     salon = guild.get_channel(cible)
-                    if salon is None:
-                        continue
-                    try:
-                        await salon.delete(reason=raison)
-                        bilan["channels_deleted"] += 1
-                    except discord.HTTPException:
-                        bilan["failed"] += 1
+                    if salon is not None:
+                        crees.append(salon)
                 elif entry.action == discord.AuditLogAction.channel_update:
                     nom = getattr(entry.before, "name", None)
                     if nom:
@@ -1604,6 +1616,18 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                             plan[champ] = (quand, valeur)
         except discord.HTTPException:
             logger.warning("Anti-nuke V55 : audit log illisible après sanction sur %s.", guild.id, exc_info=True)
+        # 30/12/2026 : un par un, près de 30 s passaient avant de recréer les vrais salons.
+        limite = asyncio.Semaphore(SUPPRESSIONS_PARALLELES)
+
+        async def supprimer(salon):
+            async with limite:
+                try:
+                    await salon.delete(reason=raison)
+                    bilan["channels_deleted"] += 1
+                except discord.HTTPException:
+                    bilan["failed"] += 1
+
+        await asyncio.gather(*map(supprimer, crees))
         for cible, nom in noms.items():
             salon = guild.get_channel(cible)
             if salon is None or salon.name == nom:
@@ -1614,6 +1638,19 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             except discord.HTTPException:
                 bilan["failed"] += 1
         return bilan
+
+    async def _supprimer_evenements(self, guild: discord.Guild, actor_id: int, depuis: int) -> None:
+        """30/12/2026 : l'événement « wrecked by… » du raideur restait affiché après le raid."""
+        for evenement in list(guild.scheduled_events):
+            if evenement.creator_id != actor_id:
+                continue
+            # Compte volé d'un vrai admin : ses événements d'avant l'attaque restent.
+            if not getattr(evenement.creator, "bot", False) and evenement.created_at.timestamp() < depuis:
+                continue
+            try:
+                await evenement.delete(reason=f"SentriX anti-nuke V55 : événement du nuker {actor_id}")
+            except discord.HTTPException as exc:
+                logger.warning("Anti-nuke V55 : événement %s non supprimé sur %s : %s", evenement.id, guild.id, exc)
 
     async def _appliquer_ecrasements(
         self, guild: discord.Guild, ecrasements: dict[tuple[int, int], dict[str, tuple]],
@@ -1773,11 +1810,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 if guild.get_role(getattr(objet, "id", 0)) is None:
                     role_map.pop(ancien, None)
 
-            balayage = await self._balayage_audit(
-                guild, int(actor_id), depuis, channel_map, noms_audit, ecrasements
-            )
-            for champ, valeur in balayage.items():
-                total[champ] += valeur
+            logger.warning("Anti-nuke V55 : restauration commencée guild=%s actor=%s.", guild.id, actor_id)
+            balayage = self._balayage_audit(guild, int(actor_id), depuis, channel_map, noms_audit, ecrasements)
 
             # 05/12/2026 (5e test) : un audit log en 429 privait les passes des
             # suppressions de salons ; seul le filet final les recréait, 2 min après
@@ -1787,10 +1821,19 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             # « avant » de modification), pas celui de la suppression (13/12/2026).
             # Salons seulement : un rôle recréé depuis l'empreinte masquerait son
             # instantané de suppression, que rien ne réappliquerait (Codex, PR 759).
-            for champ, valeur in (await self._restaurer_depuis_empreinte(
+            recreation = self._restaurer_depuis_empreinte(
                 guild, channel_map, role_map, channel_snapshots, roles_aussi=False
-            )).items():
-                total[champ] = total.get(champ, 0) + valeur
+            )
+            menage = self._supprimer_evenements(guild, int(actor_id), depuis)
+            if len(guild.channels) < SALONS_AVANT_PLEIN:
+                # 30/12/2026 : les vrais salons reviennent pendant que ceux du raid partent.
+                bilans = await asyncio.gather(balayage, recreation, menage)
+            else:
+                # Discord refuse au-delà de 500 salons : il faut d'abord faire de la place.
+                bilans = [await balayage, await recreation, await menage]
+            for bilan in bilans:
+                for champ, valeur in (bilan or {}).items():
+                    total[champ] = total.get(champ, 0) + valeur
 
             for delay in RESTORE_DRAIN_DELAYS:
                 await asyncio.sleep(delay)
@@ -1814,6 +1857,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             )
             for champ, valeur in filet.items():
                 total[champ] = total.get(champ, 0) + valeur
+            # Un événement publié juste avant le ban peut arriver pendant la restauration.
+            await self._supprimer_evenements(guild, int(actor_id), depuis)
             # Après le filet, dont la réconciliation réapplique les instantanés de suppression.
             for champ, valeur in (await self._appliquer_ecrasements(
                 guild, ecrasements, channel_map, role_map
