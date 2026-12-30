@@ -424,6 +424,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         cle = (int(guild.id), int(actor_id))
         if cle in self._restaurations_differees:
             return
+        self.__dict__.setdefault("_sanctionnes", {})[cle] = time.monotonic()
         self._restaurations_differees[cle] = depuis or int(time.time()) - DAMAGE_WINDOW_SECONDS
         tache = asyncio.create_task(
             self._attendre_depart(guild, int(actor_id)), name=f"sentrix-v55-depart-{guild.id}"
@@ -1663,7 +1664,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             self.bot, guild, salons, roles=roles, avant=avant,
             # Tous les sanctionnés du moment, pas seulement celui de cette restauration.
             auteurs={auteur} | {a for (g, a), t in self._sanctionnes.items()
-                                if g == guild.id and time.monotonic() - t < _CARTE_INCIDENT_S},
+                                if g == guild.id and time.monotonic() - t < coffre_messages.SUSPECT_S},
         )
         if nouveaux:
             await remapper_salons_config(self.bot.db, guild.id, nouveaux, suffixes=("message_id",))
