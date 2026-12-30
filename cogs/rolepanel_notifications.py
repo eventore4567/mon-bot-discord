@@ -431,7 +431,7 @@ class NotificationRolePanels(commands.Cog):
         await panels.envoyer(ctx, _reponse('Panneau de rôles', 'Le panneau de notifications a été mis à jour.', kind='success'))
 
 
-async def _restore_saved_views(bot: commands.Bot) -> None:
+async def _restore_saved_views(bot: commands.Bot, guild_id: int | None = None) -> None:
     try:
         rows = await bot.db.fetchall("SELECT * FROM notification_role_panels")
     except Exception:
@@ -439,6 +439,8 @@ async def _restore_saved_views(bot: commands.Bot) -> None:
         return
 
     for row in rows:
+        if guild_id is not None and int(row["guild_id"]) != guild_id:
+            continue
         guild = bot.get_guild(int(row["guild_id"]))
         if guild is None:
             continue

@@ -27,7 +27,7 @@ from discord.ext import commands
 
 from utils import audit_entries
 from utils.sliding_window import FenetreGlissante
-from utils import empreinte_serveur
+from utils import coffre_messages, empreinte_serveur, sentrix_trace
 from utils import embeds
 
 logger = logging.getLogger("bot.security.antinuke-v55")
@@ -386,6 +386,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         #: tour de veille coûte zéro lecture de base quand rien n'est dû.
         self._derniere_empreinte: dict[int, float] = {}
         self._tache_empreinte: asyncio.Task | None = None
+        self._tache_coffre: asyncio.Task | None = None
+        self._etat_coffre: dict[int, tuple] = {}
+        self._sanctionnes: dict[tuple[int, int], float] = {}
         #: (serveur, auteur) dont la restauration attend son départ : l'anti-nuke
         #: n'a pu ni le bannir ni l'expulser (04/12/2026).
         #: Valeur : début de l'incident (epoch), pour retrouver tous ses dégâts.
@@ -420,6 +423,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         cle = (int(guild.id), int(actor_id))
         if cle in self._restaurations_differees:
             return
+        self.__dict__.setdefault("_sanctionnes", {})[cle] = time.monotonic()
         self._restaurations_differees[cle] = depuis or int(time.time()) - DAMAGE_WINDOW_SECONDS
         tache = asyncio.create_task(
             self._attendre_depart(guild, int(actor_id)), name=f"sentrix-v55-depart-{guild.id}"
@@ -463,6 +467,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             self._tache_empreinte = asyncio.create_task(
                 self._boucle_empreinte(), name="sentrix-v55-empreinte"
             )
+            self._tache_coffre = asyncio.create_task(self._boucle_coffre(), name="sentrix-v55-coffre")
 
     async def cog_unload(self) -> None:
         for task in list(self._late_tasks):
@@ -470,6 +475,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         if self._tache_empreinte is not None:
             self._tache_empreinte.cancel()
             self._tache_empreinte = None
+            self._tache_coffre.cancel()
 
     # ------------------------------------------------------------------ COPIE PRÉVENTIVE
     async def _capturer_empreinte(self, guild: discord.Guild, *, forcer: bool = False):
@@ -532,6 +538,36 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             except Exception:
                 logger.exception("Empreinte : tour de veille ignoré.")
             await asyncio.sleep(BOUCLE_EMPREINTE_S)
+
+    async def _tour_coffre(self) -> None:
+        """Copie des messages vitrine, dans sa propre boucle : elle attend beaucoup Discord."""
+        automod = self.bot.get_cog("Automod")
+        copies = 0
+        for guild in list(self.bot.guilds) if automod is not None else ():
+            try:
+                conf = await automod.get_automod_cached(guild.id)
+                if conf and conf.get("antinuke"):
+                    copies += await coffre_messages.capturer(self.bot, guild, self._etat_coffre)
+            except Exception:
+                logger.warning("Coffre à messages ignoré sur %s.", guild.id, exc_info=True)
+        await coffre_messages.purger(self.bot.db)
+        if copies:
+            logger.info("Coffre à messages : %s messages copiés.", copies)
+
+    async def _boucle_coffre(self) -> None:
+        await self.bot.wait_until_ready()
+        try:
+            for ligne in await self.bot.db.fetchall(f"SELECT DISTINCT channel_id FROM {coffre_messages.TABLE}"):
+                self._etat_coffre.setdefault(int(ligne["channel_id"]), (None, 0))
+        except Exception:
+            logger.warning("Coffre à messages : salons suivis non relus.", exc_info=True)
+        await asyncio.sleep(DELAI_AVANT_PREMIERE_EMPREINTE_S)
+        while True:
+            try:
+                await self._tour_coffre()
+            except Exception:
+                logger.exception("Coffre à messages : tour ignoré.")
+            await asyncio.sleep(empreinte_serveur.DELAI_ENTRE_CAPTURES_S)
 
     async def _restaurer_depuis_empreinte(
         self,
@@ -1611,8 +1647,54 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 bilan["failed"] += 1
         return bilan
 
-    async def _reconfigurer_apres_raid(self, guild: discord.Guild, salons_recrees: dict[int, int]) -> None:
-        """Réglages vers les salons recréés, puis panels tickets et vérification republiés."""
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
+        if payload.channel_id in self._etat_coffre or payload.message_id in self._etat_coffre:
+            await coffre_messages.marquer_supprimes(self.bot.db, [payload.message_id])
+
+    @commands.Cog.listener()
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
+        suivi = payload.channel_id in self._etat_coffre
+        await coffre_messages.marquer_supprimes(
+            self.bot.db, [m for m in payload.message_ids if suivi or m in self._etat_coffre]
+        )
+
+    async def _republier_messages(self, guild, salons, roles, avant: float, auteur: int) -> None:
+        """Règlement, annonces et panneaux : repostés, réenregistrés, puis rebranchés."""
+        nouveaux = await coffre_messages.republier(
+            self.bot, guild, salons, roles=roles, avant=avant,
+            # Tous les sanctionnés du moment, pas seulement celui de cette restauration.
+            auteurs={auteur} | {a for (g, a), t in self._sanctionnes.items()
+                                if g == guild.id and time.monotonic() - t < coffre_messages.SUSPECT_S},
+        )
+        if nouveaux:
+            # Suivis dès maintenant : retirés par le staff avant la prochaine copie, ils ne reviennent pas.
+            for ident in (*salons.values(), *nouveaux.values()):
+                self._etat_coffre.setdefault(int(ident), (None, 0))
+            await remapper_salons_config(self.bot.db, guild.id, nouveaux, suffixes=("message_id",))
+            logger.info("Messages repostés sur %s : %s.", guild.id, len(nouveaux))
+        if not nouveaux and not roles:
+            return
+        # Les vues liées à un message précis se rebranchent avec les fonctions du démarrage.
+        from cogs import economy_panel_builder, rolepanel_notifications
+        import sentrix_regression_runtime
+
+        await rolepanel_notifications._restore_saved_views(self.bot, guild.id)
+        await sentrix_regression_runtime._restore_dropdown_views(self.bot)
+        await economy_panel_builder.restore_activity_panels(self.bot)
+        plateforme = self.bot.get_cog("PlatformV4")
+        if plateforme is not None:
+            plateforme._ready_views = False
+            await plateforme._restore_persistent_views()
+        await coffre_messages.suivre_panneaux(self.bot, guild, {**roles, **salons}, set(nouveaux.values()))
+
+    async def _reconfigurer_apres_raid(
+        self, guild: discord.Guild, salons_recrees: dict[int, int], *,
+        roles_recrees: dict[int, int] | None = None, avant: float = 0, auteur: int = 0,
+    ) -> None:
+        """Réglages vers les salons et rôles recréés, messages repostés, puis panels republiés."""
+        # C'est SentriX qui écrit, même si un admin est à l'origine de l'appel.
+        sentrix_trace.ACTOR.set(None)
         verrous = self.__dict__.setdefault("_verrous_reconfig", defaultdict(asyncio.Lock))
         # Deux bots sanctionnés ensemble : sans verrou, deux republications en parallèle
         # postaient chaque panel deux fois.
@@ -1622,6 +1704,13 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             except Exception:
                 logger.warning("Réglages non suivis après le raid sur %s.", guild.id, exc_info=True)
                 return
+            if roles_recrees:
+                await remapper_roles_config(self.bot.db, guild.id, roles_recrees)
+            # Avant les panels : ceux-là retrouvent leur message par son nouvel identifiant.
+            try:
+                await self._republier_messages(guild, salons_recrees, roles_recrees or {}, avant, auteur)
+            except Exception:
+                logger.warning("Messages non repostés sur %s.", guild.id, exc_info=True)
             # Les salons de logs gardés en mémoire pointeraient encore vers les anciens IDs.
             from utils import log_service
             log_service.invalidate_log_config(guild.id)
@@ -1651,6 +1740,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         # fenêtre de 180 s recalculée trop tard, et perdait ses dégâts.
         if depuis is None:
             depuis = int(time.time()) - DAMAGE_WINDOW_SECONDS
+        # Noté AVANT le verrou : deux raideurs ensemble, la première restauration connaît les deux.
+        self.__dict__.setdefault("_sanctionnes", {})[(int(guild.id), int(actor_id))] = time.monotonic()
         lock = self._restore_locks[guild.id]
         async with lock:
             total = {
@@ -1760,10 +1851,16 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                 int(ancien): int(objet.id) for ancien, objet in channel_map.items()
                 if isinstance(getattr(objet, "id", None), int) and int(ancien) != objet.id
             }
-            if salons_recrees:
+            roles_recrees = {
+                int(ancien): int(objet.id) for ancien, objet in role_map.items()
+                if isinstance(getattr(objet, "id", None), int) and int(ancien) != objet.id
+            }
+            if salons_recrees or roles_recrees:
                 # Hors du verrou : les panels se republient pendant que le raid suivant se restaure.
                 taches = self.__dict__.setdefault("_taches_reconfig", set())
-                tache = asyncio.create_task(self._reconfigurer_apres_raid(guild, salons_recrees))
+                tache = asyncio.create_task(self._reconfigurer_apres_raid(
+                    guild, salons_recrees, roles_recrees=roles_recrees, avant=depuis, auteur=int(actor_id),
+                ))
                 taches.add(tache)
                 tache.add_done_callback(taches.discard)
             await self._send_summary(guild, int(actor_id), reason, total)
@@ -1776,49 +1873,71 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             return total
 
 
-async def remapper_salons_config(db, guild_id: int, correspondances: dict[int, int]) -> int:
+#: Fin du nom des colonnes à faire suivre. ``_ids`` et ``_json`` : une liste rangée en texte.
+SALONS = ("channel_id", "category_id", "_channel", "_category", "channel_ids", "channel_ids_json")
+ROLES = ("role_id", "_role", "autorole", "role_ids", "role_ids_json", "roles_json", "mappings_json")
+
+
+async def remapper_roles_config(db, guild_id: int, correspondances: dict[int, int]) -> None:
+    """30/12/2026 : réglages et panneaux suivent aussi les RÔLES recréés après un raid."""
+    await remapper_salons_config(db, guild_id, correspondances, suffixes=ROLES, sans_serveur=True)
+
+
+async def remapper_salons_config(
+    db, guild_id: int, correspondances: dict[int, int], *,
+    suffixes: tuple[str, ...] = SALONS, sans_serveur: bool = False,
+) -> int:
     """Fait suivre aux réglages SentriX les salons recréés après un raid (06/12/2026).
 
     Toute colonne ``*channel_id`` / ``*category_id`` (ou ``*_channel`` / ``*_category``,
     anciens réglages comme ``welcome_channel`` — Codex, PR 761) d'une table qui a ``guild_id``
     passe de l'ancien ID au nouveau : panels, logs, bienvenue, etc. retrouvent leur salon.
-    shortcut: les IDs rangés dans du JSON ne sont pas suivis, et l'historique (anciens
-    logs) suit aussi le nouveau salon ; à affiner si un module range ses salons en JSON.
+    shortcut: l'historique (anciens logs) suit aussi le nouveau salon, et un objet JSON de
+    réglages (``config_json``) n'est pas suivi ; à affiner si un module y range ses salons.
     """
-    brut = {int(a): int(b) for a, b in correspondances.items() if int(a) != int(b)}
-    # Un salon recréé puis supprimé de nouveau pendant le raid donne A → B → C :
-    # chaque ancien ID va directement au dernier salon (Codex, PR 761).
-    corr = {}
-    for ancien, nouveau in brut.items():
-        vus = {ancien}
-        while nouveau in brut and nouveau not in vus:
-            vus.add(nouveau)
-            nouveau = brut[nouveau]
-        if nouveau != ancien:
-            corr[ancien] = nouveau
+    corr = coffre_messages.destinations(correspondances)
     if not corr:
         return 0
     colonnes = 0
     for table in await db.fetchall("SELECT name FROM sqlite_master WHERE type='table'"):
         nom = str(table["name"])
-        if nom in (_TABLE, empreinte_serveur.TABLE) or not nom.replace("_", "").isalnum():
+        if nom in (_TABLE, empreinte_serveur.TABLE, coffre_messages.TABLE) or not nom.replace("_", "").isalnum():
             continue
         types = {str(c["name"]): str(c["type"] or "").upper() for c in await db.fetchall(f"PRAGMA table_info({nom})")}
-        if "guild_id" not in types:
+        # ``sans_serveur`` : un ID Discord est unique, les choix d'un menu n'ont pas de guild_id.
+        if "guild_id" not in types and not sans_serveur:
             continue
         def conv(colonne):
             return str if ("CHAR" in types[colonne] or "TEXT" in types[colonne]) else int
         for col in types:
-            if not col.isidentifier() or not col.endswith(("channel_id", "category_id", "_channel", "_category")):
+            if not col.isidentifier() or not col.endswith(suffixes):
                 continue
-            c, g = conv(col), conv("guild_id")
+            c = conv(col)
+            if col.endswith(("_ids", "_json")):
+                if c is int:
+                    continue
+                filtre, serveur = ("guild_id = ? AND ", (conv("guild_id")(guild_id),)) if "guild_id" in types else ("", ())
+                try:
+                    for ancien, nouveau in corr.items():
+                        await db.execute(
+                            f"UPDATE {nom} SET {col} = REPLACE({col}, ?, ?) WHERE {filtre}{col} LIKE ?",
+                            (str(ancien), str(nouveau), *serveur, f"%{ancien}%"),
+                        )
+                    colonnes += 1
+                except Exception:
+                    logger.warning("Liste %s.%s non suivie après le raid sur %s.", nom, col, guild_id, exc_info=True)
+                continue
             cas = " ".join("WHEN ? THEN ?" for _ in corr)
             params = [v for a, b in corr.items() for v in (c(a), c(b))]
-            params += [g(guild_id)] + [c(a) for a in corr]
+            filtre = ""
+            if "guild_id" in types:
+                filtre = "guild_id = ? AND "
+                params.append(conv("guild_id")(guild_id))
+            params += [c(a) for a in corr]
             try:
                 await db.execute(
                     f"UPDATE {nom} SET {col} = CASE {col} {cas} ELSE {col} END "
-                    f"WHERE guild_id = ? AND {col} IN ({', '.join('?' for _ in corr)})",
+                    f"WHERE {filtre}{col} IN ({', '.join('?' for _ in corr)})",
                     tuple(params),
                 )
                 colonnes += 1
@@ -1843,6 +1962,7 @@ async def install(bot: commands.Bot) -> None:
     await _ensure_table(bot)
     try:
         await empreinte_serveur.installer(bot.db)
+        await coffre_messages.installer(bot.db)
     except Exception:
         logger.exception("Empreinte : table indisponible, le filet préventif sera inactif.")
     _patch_audit_actor(bot)

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import os
 from types import SimpleNamespace
 from unittest.mock import patch, AsyncMock, Mock
@@ -791,7 +792,10 @@ def test_nom_retrouve_dans_l_audit_log_gagne_sur_le_rollback():
 # suppression par ping, chaque message attendant la sanction (61 s).
 
 
-def test_seul_le_premier_ping_agit_les_autres_sont_purges_en_groupe():
+def test_seul_le_premier_ping_agit_les_autres_sont_purges_en_groupe(monkeypatch):
+    # 30/12/2026 : machine allumée depuis moins de 10 minutes, la purge groupée ne marchait pas.
+    vraie, depart = time.monotonic, time.monotonic()
+    monkeypatch.setattr(time, "monotonic", lambda: vraie() - depart + 60)
     guild = _guild()
     raider = _bot_admin(guild)
     cog = _cog()
@@ -1638,7 +1642,12 @@ def test_restauration_lance_la_reconfiguration_des_salons_recrees():
         asyncio.run(scenario())
     finally:
         v55.RESTORE_DRAIN_DELAYS = ancien_delais
-    r._reconfigurer_apres_raid.assert_awaited_once_with(guild, {111: 555})
+    # 30/12/2026 : l'appel transmet aussi les rôles recréés, le début du raid et son auteur
+    # (messages repostés) ; seuls les salons vraiment recréés comptent, comme avant.
+    r._reconfigurer_apres_raid.assert_awaited_once()
+    appel = r._reconfigurer_apres_raid.await_args
+    assert appel.args == (guild, {111: 555})
+    assert appel.kwargs["roles_recrees"] == {} and appel.kwargs["auteur"] == RAIDER
 
 
 def test_anciens_reglages_et_chaines_de_recreation_suivis(tmp_path):
