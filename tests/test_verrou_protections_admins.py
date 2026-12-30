@@ -151,3 +151,13 @@ def test_le_dashboard_repond_403_et_la_commande_affiche_le_motif():
         assert "propriétaire du serveur" in ctx.send.await_args.args[0]
 
     asyncio.run(scenario())
+
+
+def test_la_base_se_charge_sans_le_bot():
+    """Les outils ouvrent la base sans jeton Discord : le verrou ne doit rien leur imposer."""
+    import subprocess
+    import sys
+
+    code = "import sys, database.db; sys.exit('utils' in sys.modules)"
+    env = {k: v for k, v in os.environ.items() if k != "DISCORD_TOKEN"}
+    assert subprocess.run([sys.executable, "-c", code], env=env, cwd=os.getcwd()).returncode == 0
