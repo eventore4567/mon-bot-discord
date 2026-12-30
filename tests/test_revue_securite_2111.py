@@ -121,8 +121,11 @@ def test_l_auteur_d_une_attribution_de_role_n_est_jamais_mis_en_cache():
     import discord
 
     source = io.open("cogs/antinuke_emergency_v55.py", encoding="utf-8").read()
-    assert "actions_sans_cache = {discord.AuditLogAction.member_role_update}" in source
-    assert "jamais_en_cache = action in actions_sans_cache" in source
+    # 30/12/2026 : règle élargie à toute action répétable (rôle ou salon modifié) ; seules
+    # les actions de cette liste sont gardées. Comportement : test_raid_eclair_culf.
+    gardees = source.split("cacheable_actions = {", 1)[1].split("}", 1)[0]
+    assert "member_role_update" not in gardees and "_update" not in gardees
+    assert "jamais_en_cache = action not in cacheable_actions" in source
     # Les deux lectures et l'écriture doivent toutes respecter le drapeau.
     assert source.count("None if jamais_en_cache else cache.get(lookup_key)") == 2
     assert "if not jamais_en_cache:\n                            cache[lookup_key]" in source

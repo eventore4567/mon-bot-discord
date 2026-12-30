@@ -267,7 +267,8 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
     # attribution malveillante juste après un autorôle passait pour l'œuvre du
     # bot, donc exemptée, et à l'inverse un rôle donné par le bot pouvait se
     # faire retirer au nom d'un auteur non exempté.
-    actions_sans_cache = {discord.AuditLogAction.member_role_update}
+    # 30/12/2026 : même règle pour toute action répétable (rôle ou salon modifié), par
+    # alerte de sécurité ; seules les créations, suppressions et bans restent gardés.
 
     async def robust_get_audit_actor(
         _self,
@@ -280,7 +281,11 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
         lookup_key = (guild.id, action_key, normalized_target)
         now = time.monotonic()
 
-        jamais_en_cache = action in actions_sans_cache
+        jamais_en_cache = action not in cacheable_actions
+        if action is discord.AuditLogAction.ban and target_id is not None and audit_entries.recue(
+            guild.id, discord.AuditLogAction.unban, int(target_id)
+        ) is not None:
+            cache.pop(lookup_key, None)  # débanni depuis : ce ban-ci a un autre auteur
         cached = None if jamais_en_cache else cache.get(lookup_key)
         if cached and cached[0] > now:
             return cached[1]
@@ -1644,12 +1649,13 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         for evenement in list(guild.scheduled_events):
             if evenement.creator_id != actor_id:
                 continue
-            # Compte volé d'un vrai admin : ses événements d'avant l'attaque restent.
-            if not getattr(evenement.creator, "bot", False) and evenement.created_at.timestamp() < depuis:
-                continue
             try:
+                # Compte volé d'un vrai admin : ses événements d'avant l'attaque restent.
+                cree = discord.utils.snowflake_time(evenement.id).timestamp()
+                if not getattr(evenement.creator, "bot", False) and cree < depuis:
+                    continue
                 await evenement.delete(reason=f"SentriX anti-nuke V55 : événement du nuker {actor_id}")
-            except discord.HTTPException as exc:
+            except Exception as exc:  # noqa: BLE001 — jamais au prix de la restauration des salons
                 logger.warning("Anti-nuke V55 : événement %s non supprimé sur %s : %s", evenement.id, guild.id, exc)
 
     async def _appliquer_ecrasements(

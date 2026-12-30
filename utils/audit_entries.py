@@ -31,8 +31,13 @@ _UNE_FOIS = frozenset({
     discord.AuditLogAction.channel_delete,
     discord.AuditLogAction.role_create,
     discord.AuditLogAction.role_delete,
-    discord.AuditLogAction.ban,  # jusqu'au débannissement, voir ``noter``
+    discord.AuditLogAction.ban,  # l'un efface l'autre, voir ``noter``
+    discord.AuditLogAction.unban,
 })
+_CONTRAIRES = {
+    discord.AuditLogAction.ban: discord.AuditLogAction.unban,
+    discord.AuditLogAction.unban: discord.AuditLogAction.ban,
+}
 
 _recues: dict[tuple[int, Any, int], tuple[float, Any]] = {}
 _attentes: dict[tuple[int, Any, int], asyncio.Future] = {}
@@ -59,8 +64,8 @@ def cible_id(entry: Any) -> int | None:
 def noter(entry: Any) -> None:
     """Garde une entrée reçue en direct et réveille ceux qui l'attendent."""
     visee = cible_id(entry)
-    if entry.action is discord.AuditLogAction.unban and visee is not None:
-        _recues.pop((int(entry.guild.id), discord.AuditLogAction.ban, visee), None)
+    if entry.action in _CONTRAIRES:
+        _recues.pop((int(entry.guild.id), _CONTRAIRES[entry.action], visee), None)
     if entry.action not in _UNE_FOIS:
         return
     # Auteur hors du cache : seule la lecture HTTP donne son compte.

@@ -399,15 +399,17 @@ class SecurityV2Runtime(commands.Cog, name=_COG_NAME):
             conf = await automod.get_automod_cached(guild.id)
             if not conf or not conf.get("antinuke"):
                 return
-            async for entry in audit_entries.webhooks(guild, discord.AuditLogAction.webhook_create, 3):
+            async for entry in audit_entries.webhooks(guild, discord.AuditLogAction.webhook_create, 25):
                 if (discord.utils.utcnow() - entry.created_at).total_seconds() > 12:
                     break
+                # La lecture couvre plusieurs webhooks : tous ceux de CE salon sont notés, pas
+                # seulement le dernier, sinon les autres survivaient au raid.
+                if getattr(audit_entries.cible(entry), "channel_id", channel.id) != channel.id:
+                    continue
                 actor = entry.user
-                if actor is None or await automod.is_antinuke_exempt(guild, actor):
-                    return
                 target_id = int(audit_entries.cible_id(entry) or 0)
-                if not target_id:
-                    return
+                if actor is None or not target_id or await automod.is_antinuke_exempt(guild, actor):
+                    continue
                 # Évite de dupliquer la même entrée quand Discord dispatch plusieurs updates.
                 exists = await self.bot.db.fetchone(
                     "SELECT 1 FROM antinuke_rollback_actions "
@@ -424,7 +426,6 @@ class SecurityV2Runtime(commands.Cog, name=_COG_NAME):
                         target_id,
                         {"id": target_id, "channel_id": int(channel.id)},
                     )
-                return
         except (discord.Forbidden, discord.HTTPException):
             return
         except Exception:

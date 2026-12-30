@@ -72,7 +72,7 @@ def _monde():
 
 def _entree(guild, auteur, cible, action=SUPPRESSION):
     return SimpleNamespace(
-        guild=guild, action=action, user=auteur, user_id=auteur.id, _target_id=cible, created_at=discord.utils.utcnow()
+        id=cible, guild=guild, action=action, user=auteur, user_id=auteur.id, _target_id=cible, target=SimpleNamespace(id=cible), created_at=discord.utils.utcnow()
     )
 
 
@@ -219,24 +219,26 @@ def _restaurateur():
 
 
 def test_evenement_du_raideur_supprime_pas_celui_des_autres():
-    maintenant = discord.utils.utcnow()
-
     def evenement(createur, bot, age_s):
-        return SimpleNamespace(
-            id=1, creator_id=createur, creator=SimpleNamespace(bot=bot),
-            created_at=maintenant - timedelta(seconds=age_s), delete=AsyncMock(),
-        )
+        # spec : un attribut absent de discord.py doit faire échouer le test.
+        e = Mock(spec=discord.ScheduledEvent)
+        e.id, e.creator_id = _id(age_s), createur
+        e.creator = None if bot is None else SimpleNamespace(bot=bot)
+        e.delete = AsyncMock()
+        return e
 
     raid, ancien_du_bot = evenement(AUTEUR, True, 5), evenement(AUTEUR, True, 9000)
-    autre, compte_vole = evenement(7, False, 5), evenement(8, False, 9000)
+    autre, compte_vole, du_vole = evenement(7, False, 5), evenement(8, False, 9000), evenement(8, None, 5)
     refuse = evenement(AUTEUR, True, 5)
     refuse.delete.side_effect = discord.Forbidden(SimpleNamespace(status=403, reason="x"), "non")
-    guild = SimpleNamespace(id=10, scheduled_events=[refuse, raid, ancien_du_bot, autre, compte_vole])
+    casse = evenement(AUTEUR, True, 5)
+    casse.delete.side_effect = RuntimeError("connexion coupée")  # ne doit rien interrompre
+    guild = SimpleNamespace(id=10, scheduled_events=[refuse, casse, raid, ancien_du_bot, autre, compte_vole, du_vole])
     r, depuis = _restaurateur(), int(time.time()) - 180
     asyncio.run(r._supprimer_evenements(guild, AUTEUR, depuis))
     asyncio.run(r._supprimer_evenements(guild, 8, depuis))
-    raid.delete.assert_awaited_once()
-    ancien_du_bot.delete.assert_awaited_once()
+    for supprime in (raid, ancien_du_bot, du_vole):
+        supprime.delete.assert_awaited_once()
     autre.delete.assert_not_awaited()
     compte_vole.delete.assert_not_awaited()
 
@@ -381,3 +383,85 @@ def test_seuil_change_depuis_le_dashboard_pris_en_compte_aussitot(monkeypatch):
         assert (await security_v2_runtime._policy_en_cache(lien, 10))["action_threshold"] == 9
 
     asyncio.run(scenario())
+
+
+def test_role_modifie_deux_fois_chacun_son_auteur():
+    """Alerte de sécurité : l'ancien cache rendait le premier auteur, exempté, pour l'attaquant."""
+    automod, guild, raideur, _lectures = _monde()
+    exempte = SimpleNamespace(id=1, bot=False)
+    auteurs = []
+
+    async def journal(*, action, **_k):
+        for auteur in reversed(auteurs):
+            yield _entree(guild, auteur, 5, action)
+
+    guild.audit_logs = journal
+
+    async def scenario():
+        for action in (discord.AuditLogAction.role_update, discord.AuditLogAction.channel_update):
+            auteurs[:] = [exempte]
+            assert await automod.get_audit_actor(guild, action, 5) is exempte
+            auteurs.append(raideur)
+            assert await automod.get_audit_actor(guild, action, 5) is raideur
+        ban = discord.AuditLogAction.ban
+        auteurs[:] = [exempte]
+        assert await automod.get_audit_actor(guild, ban, 5) is exempte
+        audit_entries.noter(_entree(guild, raideur, 5, discord.AuditLogAction.unban))
+        auteurs.append(raideur)
+        assert await automod.get_audit_actor(guild, ban, 5) is raideur
+
+    asyncio.run(scenario())
+
+
+def test_tous_les_webhooks_du_raid_notes_pour_etre_retires(monkeypatch):
+    notes = []
+
+    async def noter(_bot, _guild, auteur, _type, cible, _details):
+        notes.append((auteur, cible))
+
+    monkeypatch.setattr(security_v2_runtime, "_record_rollback", noter)
+    lectures = []
+
+    async def journal(**k):
+        lectures.append(k)
+        for n, auteur, salon in ((9, 7, 50), (8, AUTEUR, 99), (3, AUTEUR, 50), (2, AUTEUR, 50)):
+            yield SimpleNamespace(
+                id=n, user=SimpleNamespace(id=auteur), created_at=discord.utils.utcnow(),
+                target=SimpleNamespace(id=n, channel_id=salon), action=k["action"],
+            )
+
+    guild = SimpleNamespace(id=10, audit_logs=journal)
+    automod = SimpleNamespace(
+        get_automod_cached=AsyncMock(return_value={"antinuke": 1}),
+        is_antinuke_exempt=AsyncMock(side_effect=lambda _g, a: a.id == 7),
+    )
+    cog = SimpleNamespace(bot=SimpleNamespace(
+        get_cog=lambda _n: automod, db=SimpleNamespace(fetchone=AsyncMock(return_value=None))
+    ))
+    asyncio.run(security_v2_runtime.SecurityV2Runtime.on_webhooks_update(cog, SimpleNamespace(id=50, guild=guild)))
+    assert notes == [(AUTEUR, 3), (AUTEUR, 2)]
+
+
+def test_webhooks_simultanes_partagent_la_lecture_de_l_antinuke():
+    from cogs import security_runtime_hardening as durci
+
+    lectures = []
+
+    async def journal(**k):
+        lectures.append(k)
+        return
+        yield
+
+    automod = SimpleNamespace(get_automod_cached=AsyncMock(return_value={"antinuke": 1}))
+    classe = next(c for c in vars(durci).values() if isinstance(c, type) and "on_webhooks_update" in vars(c))
+    cog = SimpleNamespace(
+        bot=SimpleNamespace(get_cog=lambda _n: automod), _seen_webhook_audit={},
+        _webhook_audit_locks=__import__("collections").defaultdict(asyncio.Lock),
+    )
+    guild = SimpleNamespace(id=10, audit_logs=journal)
+
+    async def scenario():
+        await asyncio.gather(*(classe.on_webhooks_update(cog, SimpleNamespace(id=n, guild=guild)) for n in range(10)))
+
+    asyncio.run(scenario())
+    assert len(lectures) == 3

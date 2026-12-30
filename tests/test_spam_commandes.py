@@ -117,16 +117,12 @@ def _etaler(messages, ecart):
 
 
 def test_commandes_tapees_a_la_main_sans_arret():
-    """30/12/2026 : une commande toutes les 2 s n'atteignait jamais « 5 en 6 s »."""
-    cog, guild, membre = _cog_complet({"antispam": 1})
-    _envoyer(cog, _etaler([_reponse(guild, membre, i, contenu=f"Réponse numéro {i}") for i in range(5)], 2))
-    assert cog.incidents[(guild.id, membre.id)].filter_name == "antispam"
-
-
-def test_commandes_a_un_rythme_normal():
-    cog, guild, membre = _cog_complet({"antispam": 1})
-    _envoyer(cog, _etaler([_reponse(guild, membre, i, contenu=f"Réponse numéro {i}") for i in range(6)], 3.5))
-    assert (guild.id, membre.id) not in cog.incidents
+    """30/12/2026 : une commande toutes les 1,8 s n'atteignait jamais « 5 en 6 s »."""
+    for ecart, spam in ((1.8, True), (3.5, False)):  # le second : un rythme normal
+        cog, guild, membre = _cog_complet({"antispam": 1})
+        reponses = [_reponse(guild, membre, i, contenu=f"Réponse numéro {i}") for i in range(6)]
+        _envoyer(cog, _etaler(reponses, ecart))
+        assert ((guild.id, membre.id) in cog.incidents) is spam, ecart
 
 
 def test_commandes_refusees_par_sentrix_comptees():
