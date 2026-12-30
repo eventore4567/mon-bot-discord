@@ -472,6 +472,10 @@ class MultilingualModerationDataset:
         while i < len(mots):
             for n in range(min(8, len(mots) - i), 1, -1):
                 morceaux = tuple(mots[i:i + n])
+                if morceaux == ("ni", "que") and (
+                    mots.count("ni") > 1 or not complements.NEGATIONS.isdisjoint(mots[:i])
+                ):
+                    continue  # « je ne dis pas ça, ni que ta mère a tort »
                 if "".join(morceaux) in complements.MOTS_COUPES and morceaux not in complements.COUPES_ORDINAIRES:
                     sortie.append("".join(morceaux))
                     i += n

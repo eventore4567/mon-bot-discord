@@ -97,6 +97,8 @@ MOTS_COUPES = frozenset((
 ))
 #: Deux vrais mots qui, collés, en donnent un autre : « j'ai pu te voir ».
 COUPES_ORDINAIRES = frozenset((("pu", "te"), ("bi", "te"), ("bi", "tes")))
+#: Après l'un d'eux, « ni que » est de la grammaire ; seul, c'est l'insulte coupée en deux.
+NEGATIONS = {"ne", "n", "pas", "sans", "rien", "jamais", "aucun", "aucune"}
 #: « bite » est aussi anglais (mordre) : jamais bloqué à côté d'un de ces mots.
 ANGLAIS = frozenset(
     "the and of to in it is was are be he she they you your i my his her their this that "

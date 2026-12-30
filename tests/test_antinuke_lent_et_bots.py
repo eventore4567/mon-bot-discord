@@ -101,6 +101,15 @@ def test_bot_sanctionne_a_sa_deuxieme_suppression_avec_les_compteurs_de_producti
     assert asyncio.run(creations()) == [False, False, True]
 
 
+def test_bot_qui_renomme_puis_supprime_un_seul_salon_n_est_pas_sanctionne():
+    """Codex (PR 831) : les deux actions comptaient pour deux suppressions."""
+    monde = _monde(bot=True)
+    _l, automod, _r, guild = monde
+    assert asyncio.run(automod.record_nuke_action(guild, AUTEUR)) is False
+    assert _supprimer(monde, [_id(30 * JOUR, 1)]) == 0
+    assert _supprimer(monde, [_id(30 * JOUR, 2)]) == 1
+
+
 def test_bot_de_tickets_qui_ferme_ses_propres_salons_n_est_pas_sanctionne():
     siens = [_id(30 * JOUR, n) for n in range(15)]
     assert _supprimer(_monde(bot=True, creations=siens), siens) == 0
