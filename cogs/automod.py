@@ -956,6 +956,10 @@ def _sans_accents(texte: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", str(texte or "")) if not unicodedata.combining(c))
 
 
+#: Commande amusante « mordre », seule ou par le centre Fun (cogs/fun_social.py).
+_COMMANDE_BITE_RE = re.compile(r"\s*(?:(?:fun|social)\s+)?bite(?!\S)(.*)", re.IGNORECASE | re.DOTALL)
+
+
 @dataclass
 class _Incident:
     started: float
@@ -4952,14 +4956,16 @@ class AutoMod(commands.Cog, name="Automod"):
                     detection_kind=menace,
                 )
 
-            # « +bite @membre » est une commande amusante (mordre) : seul ce qui la suit compte.
-            commande, _, suite = message.content.partition(" ")
-            if commande.lower().endswith("bite") and commande.lower() in {
-                f"{p}bite" for p in await self._prefixes_commandes(message.guild.id)
-            }:
-                dataset_match = self.moderation_dataset.match(suite)
-            else:
-                dataset_match = self.moderation_dataset.match(message.content)
+            # « +bite @membre » et « +fun bite @membre » (mordre) : seul ce qui suit compte.
+            a_analyser = message.content
+            if "bite" in a_analyser.lower():
+                for prefixe in await self._prefixes_commandes(message.guild.id):
+                    if prefixe and a_analyser.lower().startswith(prefixe.lower()):
+                        commande = _COMMANDE_BITE_RE.match(a_analyser[len(prefixe):])
+                        if commande:
+                            a_analyser = commande[1]
+                            break
+            dataset_match = self.moderation_dataset.match(a_analyser)
             # 06/11/2026 : « analyse le contexte : rien de grave, rien ; insultant,
             # sanction ». « je te baise au foot mdr » n'est pas une insulte.
             if (

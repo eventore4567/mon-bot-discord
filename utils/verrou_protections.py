@@ -21,12 +21,16 @@ TABLES = (
     "security_filter_bypass_roles", "security_filter_bypass_members", "security_filter_strict_channels",
     "antispam_exempt_roles", "antispam_protected_channels", "ignored_channels", "whitelist_domains",
     "user_immunity_settings", "sentrix_strict_epargnes", "sentrix_automod_strict",
+    "honeypot_verification", "automatic_verification_v4", "raid_protect_settings", "sentrix_spam_thresholds",
+    "v17_protected_members",
 )
 _ECRITURE = re.compile(
     r"\s*(?:insert(?:\s+or\s+(?!ignore\b)\w+)?\s+into|insert\s+or\s+ignore\s+into(?!\s+automod_settings\b)"
     rf"|replace\s+into|update|delete\s+from)\s+(?:{'|'.join(TABLES)})\b"
     # Ajouter un mot interdit reste libre : seul le retrait affaiblit la protection.
-    r"|\s*delete\s+from\s+blacklist_words\b",
+    r"|\s*delete\s+from\s+blacklist_words\b"
+    # Son INSERT ne crée qu'une ligne par défaut, à la simple lecture des réglages.
+    r"|\s*update\s+sentrix_security_v71\b",
     re.IGNORECASE,
 )
 _MODULE = re.compile(r"\s*(?:insert(?!\s+or\s+ignore\b)|replace|update|delete)\b.*\bmodule_settings\b", re.IGNORECASE | re.DOTALL)
