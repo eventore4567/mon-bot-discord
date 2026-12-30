@@ -116,3 +116,12 @@ def test_parler_de_la_mere_de_quelqu_un_en_hindi_n_est_pas_une_insulte():
     assert DATASET.match("teri maa ka naam kya hai") is None
     assert DATASET.match("teri maa ka birthday kab hai") is None
     assert DATASET.match("teri maa ka bhosda").confidence >= 0.92
+
+
+def test_ni_que_ordinaire_n_est_pas_l_insulte_coupee():
+    """Codex (PR 831) : « ni que ta mère a tort » valait un mute."""
+    for texte in ("je ne dis ni que ta mère a tort ni que ton père a raison",
+                  "j'ai pas dit ça ni que ta mère avait tort", "Ni que ta mère a tort, ni que ton père a raison"):
+        assert DATASET.match(texte) is None, texte
+    for texte in ("ni que ta mère", "wsh ni que ta mere", "n i q u e ta mere"):
+        assert DATASET.match(texte) is not None, texte

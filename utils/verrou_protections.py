@@ -30,7 +30,9 @@ _ECRITURE = re.compile(
     # Ajouter un mot interdit reste libre : seul le retrait affaiblit la protection.
     r"|\s*delete\s+from\s+blacklist_words\b"
     # Son INSERT ne crée qu'une ligne par défaut, à la simple lecture des réglages.
-    r"|\s*update\s+sentrix_security_v71\b",
+    r"|\s*update\s+sentrix_security_v71\b"
+    # Le reste de guild_config (bienvenue, niveaux, tickets) n'est pas une protection.
+    r"|\s*update\s+guild_config\s+set\s+(?:verify_|verification_|security_level\b)",
     re.IGNORECASE,
 )
 _MODULE = re.compile(r"\s*(?:insert(?!\s+or\s+ignore\b)|replace|update|delete)\b.*\bmodule_settings\b", re.IGNORECASE | re.DOTALL)

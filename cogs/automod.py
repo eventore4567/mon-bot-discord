@@ -7309,7 +7309,11 @@ class AutoMod(commands.Cog, name="Automod"):
                 # Bot de tickets : trois membres qui ferment leur ticket ne doivent pas le faire
                 # bannir. V55 le sanctionne s'il rase ce qu'il a créé (SUPPRESSIONS_LENTES_SIENNES).
                 return
-            strict = not await self._bot_is_allowlisted(guild.id, actor.id)
+            # Deux SUPPRESSIONS : renommer un salon puis en supprimer un n'en fait qu'une.
+            recentes = self.__dict__.setdefault(
+                "_suppressions_bots", FenetreGlissante(fenetre=NUKE_ACTION_WINDOW, purge_toutes=100)
+            ).ajouter((guild.id, actor.id))
+            strict = recentes >= 2 and not await self._bot_is_allowlisted(guild.id, actor.id)
         if await self.record_nuke_action(guild, actor.id, suppression=strict):
             await self.punish_nuker(guild, actor.id, motif)
 
