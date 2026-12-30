@@ -1669,6 +1669,9 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                                 if g == guild.id and time.monotonic() - t < coffre_messages.SUSPECT_S},
         )
         if nouveaux:
+            # Suivis dès maintenant : retirés par le staff avant la prochaine copie, ils ne reviennent pas.
+            for ident in (*salons.values(), *nouveaux.values()):
+                self._etat_coffre.setdefault(int(ident), (None, 0))
             await remapper_salons_config(self.bot.db, guild.id, nouveaux, suffixes=("message_id",))
             logger.info("Messages repostés sur %s : %s.", guild.id, len(nouveaux))
         if not nouveaux and not roles:

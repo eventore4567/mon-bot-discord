@@ -274,6 +274,18 @@ def _assez_vieux(message_id: int, avant: float) -> bool:
     return discord.utils.snowflake_time(int(message_id)).timestamp() <= avant
 
 
+async def _panneaux(db, guild) -> list[tuple[int, int]]:
+    """(salon, message) de chaque panneau SentriX enregistré dont le salon existe."""
+    trouves = []
+    for table, actif in PANNEAUX.items():
+        try:
+            lignes = await db.fetchall(f"SELECT channel_id, message_id FROM {table} WHERE guild_id=?{actif}", (guild.id,))
+        except Exception:  # noqa: BLE001 — module jamais utilisé : sa table n'existe pas
+            continue
+        trouves += [(int(r["channel_id"] or 0), int(r["message_id"] or 0)) for r in lignes]
+    return [(salon, message) for salon, message in trouves if message and guild.get_channel(salon) is not None]
+
+
 async def capturer(bot, guild: discord.Guild, etat: dict[int, tuple]) -> int:
     """Met la copie à jour. ``etat`` évite de relire un salon qui n'a pas bougé."""
     db, bot_id, maintenant = bot.db, bot.user.id, time.time()
@@ -287,6 +299,8 @@ async def capturer(bot, guild: discord.Guild, etat: dict[int, tuple]) -> int:
         if c.id not in exclus and _assez_vieux(c.id, maintenant - AGE_MIN_S) and not _LOGS_RE.search(c.name) and est_vitrine(c)
         and c.permissions_for(guild.me).view_channel and c.permissions_for(guild.me).read_message_history
     ][:SALONS_PAR_SERVEUR]
+    panneaux = await _panneaux(db, guild)
+    a_garder = ",".join(str(message) for _salon, message in panneaux) or "0"
     gardes = 0
     for channel in vitrines:
         connu = etat.setdefault(channel.id, (None, 0))  # dès maintenant : ses suppressions sont suivies
@@ -310,44 +324,37 @@ async def capturer(bot, guild: discord.Guild, etat: dict[int, tuple]) -> int:
             # Trop anciens pour la page. Pas tant qu'elle contient du neuf : quinze messages de
             # raid pousseraient le règlement hors du coffre.
             if ids:
-                await db.execute(f"DELETE FROM {TABLE} WHERE channel_id=? AND message_id<?", (channel.id, min(ids)))
+                await db.execute(
+                    f"DELETE FROM {TABLE} WHERE channel_id=? AND message_id<? AND message_id NOT IN ({a_garder})",
+                    (channel.id, min(ids)),
+                )
             etat[channel.id] = (channel.last_message_id, maintenant)
         await asyncio.sleep(0.5)
-    return gardes + await _capturer_panneaux(bot, guild, etat, {c.id for c in vitrines}, maintenant)
+    return gardes + await _capturer_panneaux(bot, guild, etat, panneaux, maintenant)
 
 
-async def _capturer_panneaux(bot, guild, etat, deja: set[int], maintenant: float) -> int:
-    """Panneaux SentriX publiés dans un salon où les membres écrivent."""
+async def _capturer_panneaux(bot, guild, etat, panneaux, maintenant: float) -> int:
+    """Un par un : dans un salon où les membres écrivent, ou trop ancien pour la page d'un salon vitrine."""
     gardes = 0
-    for table, actif in PANNEAUX.items():
-        try:
-            lignes = await bot.db.fetchall(
-                f"SELECT channel_id, message_id FROM {table} WHERE guild_id=?{actif}", (guild.id,)
-            )
-        except Exception:  # noqa: BLE001 — module jamais utilisé : sa table n'existe pas
+    for salon, message_id in panneaux:
+        connu = etat.get(message_id)
+        if connu and maintenant - connu[1] < RELECTURE_S:
             continue
-        for ligne in lignes:
-            salon, message_id = int(ligne["channel_id"] or 0), int(ligne["message_id"] or 0)
-            connu = etat.get(message_id)
-            if not message_id or salon in deja or guild.get_channel(salon) is None or (
-                connu and maintenant - connu[1] < RELECTURE_S
-            ):
-                continue
-            etat[message_id] = (None, maintenant)
-            try:
-                message = await bot.http.get_message(salon, message_id)
-            except discord.NotFound:
-                await marquer_supprimes(bot.db, [message_id])
-                continue
-            except discord.Forbidden:
-                continue
-            except discord.HTTPException:
-                etat[message_id] = (None, 0)
-                continue
-            if _ecrit_le(message, bot.user.id) > maintenant - AGE_MIN_S:
-                etat[message_id] = (None, 0)  # trop récent : au tour suivant, pas demain
-            gardes += await _garder(bot.db, guild.id, salon, message, bot.user.id)
-            await asyncio.sleep(0.5)
+        etat[message_id] = (None, maintenant)
+        try:
+            message = await bot.http.get_message(salon, message_id)
+        except discord.NotFound:
+            await marquer_supprimes(bot.db, [message_id])
+            continue
+        except discord.Forbidden:
+            continue
+        except discord.HTTPException:
+            etat[message_id] = (None, 0)
+            continue
+        if _ecrit_le(message, bot.user.id) > maintenant - AGE_MIN_S:
+            etat[message_id] = (None, 0)  # trop récent : au tour suivant, pas demain
+        gardes += await _garder(bot.db, guild.id, salon, message, bot.user.id)
+        await asyncio.sleep(0.5)
     return gardes
 
 
@@ -438,36 +445,28 @@ async def suivre_panneaux(bot, guild, ids: dict[int, int], deja=()) -> int:
     """Panneaux SentriX restés en place : leurs menus et boutons portent encore les anciens rôles."""
     corr = {str(a): str(b) for a, b in ids.items()}
     modifies = 0
-    for table, actif in PANNEAUX.items():
-        try:
-            lignes = await bot.db.fetchall(
-                f"SELECT channel_id, message_id FROM {table} WHERE guild_id=?{actif}", (guild.id,)
-            )
-        except Exception:  # noqa: BLE001 — module jamais utilisé : sa table n'existe pas
+    for salon, message_id in await _panneaux(bot.db, guild):
+        if message_id in deja:
             continue
-        for ligne in lignes:
-            salon, message_id = int(ligne["channel_id"] or 0), int(ligne["message_id"] or 0)
-            if not message_id or message_id in deja or guild.get_channel(salon) is None:
+        try:
+            message = await bot.http.get_message(salon, message_id)
+            if int(message["author"]["id"]) != bot.user.id:
                 continue
-            try:
-                message = await bot.http.get_message(salon, message_id)
-                if int(message["author"]["id"]) != bot.user.id:
-                    continue
-                neuf = {}
-                # Renvoyer un embed illustré par une pièce jointe l'afficherait en double.
-                for cle in ("content", "components") + (() if message.get("attachments") else ("embeds",)):
-                    texte = json.dumps(message.get(cle) or [])
-                    if _suivre(texte, corr) != texte:
-                        neuf[cle] = json.loads(_suivre(texte, corr))
-                if neuf:
-                    await bot.http.request(
-                        Route("PATCH", "/channels/{channel_id}/messages/{message_id}", channel_id=salon, message_id=message_id),
-                        json={**neuf, "allowed_mentions": {"parse": []}},
-                    )
-                    modifies += 1
-            except discord.HTTPException:
-                logger.warning("Panneau %s non mis à jour sur %s.", message_id, guild.id, exc_info=True)
-            await asyncio.sleep(0.5)
+            neuf = {}
+            # Renvoyer un embed illustré par une pièce jointe l'afficherait en double.
+            for cle in ("content", "components") + (() if message.get("attachments") else ("embeds",)):
+                texte = json.dumps(message.get(cle) or [])
+                if _suivre(texte, corr) != texte:
+                    neuf[cle] = json.loads(_suivre(texte, corr))
+            if neuf:
+                await bot.http.request(
+                    Route("PATCH", "/channels/{channel_id}/messages/{message_id}", channel_id=salon, message_id=message_id),
+                    json={**neuf, "allowed_mentions": {"parse": []}},
+                )
+                modifies += 1
+        except discord.HTTPException:
+            logger.warning("Panneau %s non mis à jour sur %s.", message_id, guild.id, exc_info=True)
+        await asyncio.sleep(0.5)
     return modifies
 
 

@@ -176,6 +176,9 @@ def test_panneau_de_roles_sentrix_reposte_et_rebranche(tmp_path):
         assert (ligne["message_id"], ligne["channel_id"], ligne["role_ids_json"]) == (
             NEUF + 1001, NEUF_NOTIFS, f"[{ROLE_NEUF}]"
         )
+        # Codex (PR 833) : retiré par le staff juste après, il revenait au raid suivant.
+        await restaurateur.on_raw_message_delete(SimpleNamespace(channel_id=NEUF_NOTIFS, message_id=NEUF + 1001))
+        assert (await bot.db.fetchone("SELECT supprime_le FROM sentrix_coffre_messages"))["supprime_le"] > 0
         await bot.db.close()
 
     asyncio.run(scenario())
@@ -356,6 +359,30 @@ def test_panneau_tout_neuf_copie_au_tour_suivant_et_suppression_groupee_suivie(t
         )
         ligne = await bot.db.fetchone("SELECT supprime_le FROM sentrix_coffre_messages WHERE message_id=?", (panneau,))
         assert ligne["supprime_le"] > 0
+        await bot.db.close()
+
+    asyncio.run(scenario())
+
+
+def test_panneau_enregistre_garde_malgre_quinze_messages_plus_recents(tmp_path):
+    """Codex (PR 833) : hors de la page d'un salon vitrine, il n'était pas copié, et sa copie était effacée."""
+    async def scenario():
+        panneau = _id(90000)
+        bot, guild = await _panneau_dans_un_salon_ouvert(tmp_path, panneau)
+        guild.text_channels[0].overwrites_for.return_value = discord.PermissionOverwrite(send_messages=False)
+        guild.text_channels[0].permissions_for.return_value = discord.Permissions(view_channel=True, read_message_history=True)
+        messages = bot.http.messages[NOTIFS]
+        messages[:0] = [_msg(_id(9000 + n), content=f"Annonce {n}") for n in range(15)]
+
+        async def copies():
+            return {int(r["message_id"]) for r in await bot.db.fetchall("SELECT message_id FROM sentrix_coffre_messages")}
+
+        etat = {}
+        await coffre_messages.capturer(bot, guild, etat)
+        assert panneau in await copies() and len(await copies()) == 16
+        guild.text_channels[0].last_message_id = 2  # le salon a bougé : page relue, ménage refait
+        await coffre_messages.capturer(bot, guild, etat)
+        assert panneau in await copies()
         await bot.db.close()
 
     asyncio.run(scenario())
