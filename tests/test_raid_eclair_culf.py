@@ -349,6 +349,11 @@ def test_actions_deja_comptees_ne_comptent_pas_deux_fois():
         assert sorted(trois) == [False, False, True]
         assert automod.bot.db.c.execute("SELECT COUNT(*) FROM antinuke_events").fetchone()[0] == 0
         assert await automod.record_nuke_action(guild, 77) is False
+        # Quatre d'un coup, puis deux : la quatrième ouvre un nouveau compte, la sixième le remplit.
+        quatre = await asyncio.gather(*(automod.record_nuke_action(guild, 78) for _ in range(4)))
+        assert sorted(quatre) == [False, False, False, True]
+        assert await automod.record_nuke_action(guild, 78) is False
+        assert await automod.record_nuke_action(guild, 78) is True
 
     asyncio.run(scenario())
 
@@ -409,6 +414,13 @@ def test_role_modifie_deux_fois_chacun_son_auteur():
         audit_entries.noter(_entree(guild, raideur, 5, discord.AuditLogAction.unban))
         auteurs.append(raideur)
         assert await automod.get_audit_actor(guild, ban, 5) is raideur
+        # Débanni PUIS rebanni avant la question : l'entrée la plus récente passe avant le cache.
+        auteurs[:] = [exempte]
+        audit_entries._recues.clear()
+        assert await automod.get_audit_actor(guild, ban, 5) is raideur  # encore en cache
+        audit_entries.noter(_entree(guild, raideur, 5, discord.AuditLogAction.unban))
+        audit_entries.noter(_entree(guild, exempte, 5, ban))
+        assert await automod.get_audit_actor(guild, ban, 5) is exempte
 
     asyncio.run(scenario())
 

@@ -603,6 +603,8 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
     # référence après un redémarrage en plein raid.
     memoire = FenetreGlissante(MAX_WINDOW, purge_toutes=500)
     taches: set[asyncio.Task] = set()
+    # Auteurs dont la remise à zéro en base est en attente : d'ici là, la mémoire compte seule.
+    a_effacer: set[tuple[int, int]] = set()
 
     async def consigner(guild_id: int, actor_id: int, count: int, threshold: int, window: int) -> None:
         try:
@@ -623,8 +625,11 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
     async def consigner_apres(*details) -> None:
         # Verrou servi dans l'ordre : les actions déjà comptées finissent d'écrire, puis
         # sont effacées. Sans lui, leurs lignes comptaient pour la sanction suivante.
-        async with lock:
-            await consigner(*details)
+        try:
+            async with lock:
+                await consigner(*details)
+        finally:
+            a_effacer.discard(details[:2])
 
     async def dynamic_record(_self, guild: discord.Guild, actor_id: int, *, suppression: bool = False) -> bool:
         try:
@@ -636,6 +641,7 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
             vus = memoire.compter(cle, fenetre=window)
             if vus >= threshold:
                 memoire.reinitialiser(cle)
+                a_effacer.add(cle)
                 tache = asyncio.create_task(consigner_apres(*cle, vus, threshold, window))
                 taches.add(tache)
                 tache.add_done_callback(taches.discard)
@@ -643,6 +649,8 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
             now_ts = int(time.time())
             cutoff = now_ts - window
             async with lock:
+                if cle in a_effacer:
+                    return False
                 await bot.db.execute(
                     "DELETE FROM antinuke_events WHERE guild_id = ? AND created_at < ?",
                     (guild.id, cutoff),

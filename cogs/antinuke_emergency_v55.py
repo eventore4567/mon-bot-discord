@@ -282,10 +282,14 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
         now = time.monotonic()
 
         jamais_en_cache = action not in cacheable_actions
-        if action is discord.AuditLogAction.ban and target_id is not None and audit_entries.recue(
-            guild.id, discord.AuditLogAction.unban, int(target_id)
-        ) is not None:
-            cache.pop(lookup_key, None)  # débanni depuis : ce ban-ci a un autre auteur
+        if target_id is not None:
+            directe = audit_entries.recue(guild.id, action, int(target_id))
+            if directe is not None:
+                return directe.user  # toujours plus récente que le cache
+            if action is discord.AuditLogAction.ban and audit_entries.recue(
+                guild.id, discord.AuditLogAction.unban, int(target_id)
+            ) is not None:
+                cache.pop(lookup_key, None)  # débanni depuis : ce ban-ci a un autre auteur
         cached = None if jamais_en_cache else cache.get(lookup_key)
         if cached and cached[0] > now:
             return cached[1]
@@ -328,6 +332,7 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
                     continue  # lue à l'instant par un autre appelant : le cache dit tout
                 try:
                     chosen = None
+                    vues: set[int] = set()
                     async for entry in guild.audit_logs(limit=AUDIT_SCAN_LIMIT, action=action):
                         age = (discord.utils.utcnow() - entry.created_at).total_seconds()
                         if age > AUDIT_LOOKBACK_SECONDS:
@@ -337,7 +342,9 @@ def _patch_audit_actor(bot: commands.Bot) -> None:
                             continue
                         entry_target_id = _target_id(entry)
 
-                        if action in cacheable_actions and entry_target_id is not None:
+                        # Du plus récent au plus ancien : la première entrée d'une cible gagne.
+                        if action in cacheable_actions and entry_target_id is not None and entry_target_id not in vues:
+                            vues.add(entry_target_id)
                             cache[(guild.id, action_key, entry_target_id)] = (
                                 time.monotonic() + AUDIT_CACHE_TTL,
                                 entry_actor,
