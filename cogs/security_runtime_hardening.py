@@ -527,6 +527,22 @@ class SecurityHardening(commands.Cog):
         if not conf or not conf.get("antinuke"):
             return
 
+        # Lu AVANT le verrou : sous le verrou, les événements passaient un par un et chacun
+        # refaisait ses trois lectures au lieu de les partager.
+        journal: dict[discord.AuditLogAction, list] = {}
+        for action in (
+            discord.AuditLogAction.webhook_create,
+            discord.AuditLogAction.webhook_delete,
+            discord.AuditLogAction.webhook_update,
+        ):
+            try:
+                journal[action] = [e async for e in audit_entries.webhooks(guild, action, 25)]
+            except (discord.Forbidden, discord.HTTPException):
+                logger.warning(
+                    "Anti-nuke : journal des webhooks indisponible guild=%s action=%s",
+                    guild.id, action.name,
+                )
+
         async with self._webhook_audit_locks[guild.id]:
             now = discord.utils.utcnow()
             tick = time.monotonic()
@@ -534,13 +550,9 @@ class SecurityHardening(commands.Cog):
                 if tick - self._seen_webhook_audit[key] > 90:
                     self._seen_webhook_audit.pop(key, None)
 
-            for action in (
-                discord.AuditLogAction.webhook_create,
-                discord.AuditLogAction.webhook_delete,
-                discord.AuditLogAction.webhook_update,
-            ):
+            for action, entrees in journal.items():
                 try:
-                    async for entry in guild.audit_logs(limit=10, action=action):
+                    for entry in entrees:
                         age = (now - entry.created_at).total_seconds()
                         if age > 20:
                             break
@@ -570,9 +582,9 @@ class SecurityHardening(commands.Cog):
                             await automod.punish_nuker(
                                 guild, actor.id, "Modifications massives de webhooks"
                             )
-                except (discord.Forbidden, discord.HTTPException):
+                except discord.HTTPException:
                     logger.warning(
-                        "Anti-nuke : journal des webhooks indisponible guild=%s action=%s",
+                        "Anti-nuke : sanction pour webhooks impossible guild=%s action=%s",
                         guild.id, action.name,
                     )
 

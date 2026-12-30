@@ -112,6 +112,9 @@ def install_danger_confirmations(bot: commands.Bot) -> None:
 
 
 async def _audit_actor(guild: discord.Guild, action: discord.AuditLogAction, target_id: int):
+    directe = await audit_entries.attendre(guild.id, action, int(target_id))
+    if directe is not None:
+        return directe.user
     for attempt in range(3):
         try:
             async for entry in guild.audit_logs(limit=8, action=action):

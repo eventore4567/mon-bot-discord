@@ -374,6 +374,8 @@ class PgConnection:
         params = tuple(parameters or ())
         if "last_insert_rowid" in sql:
             sql = _LAST_ROWID.sub(str(int(self._last_rowid or 0)), sql)
+        if self._tx is None and sql in self._ddl_idempotents:
+            return PgCursor()  # avant la traduction : refaite des centaines de fois par raid
         translated = pg_dialect.translate(sql, self._catalog)
         kind = translated.kind
         if kind == "pragma":
@@ -426,7 +428,7 @@ class PgConnection:
                     # DROP, ALTER, RENAME… : une table créée plus tôt peut avoir changé.
                     self._ddl_idempotents.clear()
                 elif self._tx is None:
-                    self._ddl_idempotents.add(cle_ddl)
+                    self._ddl_idempotents.update((cle_ddl, sql))
         return cursor
 
     async def execute_and_commit(self, sql: str, parameters: Iterable[Any] | None = None) -> PgCursor:

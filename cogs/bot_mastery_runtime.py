@@ -845,6 +845,7 @@ class BotMasteryRuntime(commands.Cog, name=_COG_NAME):
         self._member_activity: dict[tuple[int, int], float] = {}
         self._join_times: dict[int, deque[tuple[float, int, str]]] = defaultdict(deque)
         self._nuke_times: dict[tuple[int, int], deque[float]] = defaultdict(deque)
+        self._webhooks_comptes: deque[int] = deque(maxlen=500)
         self._command_failures: dict[str, deque[float]] = defaultdict(deque)
         self._degraded_until: dict[str, float] = {}
         self._ticket_channels: dict[int, dict] = {}
@@ -1586,8 +1587,16 @@ class BotMasteryRuntime(commands.Cog, name=_COG_NAME):
                 return
             for action in (discord.AuditLogAction.webhook_create, discord.AuditLogAction.webhook_update, discord.AuditLogAction.webhook_delete):
                 entry = None
-                async for candidate in guild.audit_logs(limit=2, action=action):
-                    if (datetime.now(timezone.utc) - candidate.created_at).total_seconds() <= 8:
+                async for candidate in audit_entries.webhooks(guild, action, 25):
+                    if (datetime.now(timezone.utc) - candidate.created_at).total_seconds() > 8:
+                        break
+                    # Une entrée = une action, de ce salon : la lecture est partagée entre
+                    # plusieurs événements, la plus récente peut être celle d'un autre membre.
+                    if (
+                        candidate.id not in self._webhooks_comptes
+                        and getattr(audit_entries.cible(candidate), "channel_id", channel.id) == channel.id
+                    ):
+                        self._webhooks_comptes.append(candidate.id)
                         entry = candidate; break
                 if not entry or not entry.user:
                     continue

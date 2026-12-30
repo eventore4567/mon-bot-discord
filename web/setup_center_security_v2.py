@@ -13,6 +13,8 @@ import time
 
 from aiohttp import web
 
+from cogs import security_v2_runtime
+
 logger = logging.getLogger("bot.dashboard.security-v2")
 _INSTALLED = False
 
@@ -277,17 +279,9 @@ def install(dashboard, setup_center) -> None:
             return dashboard._json_error("Limites : 2-15 actions et 5-120 secondes.", 400)
         bot = request.app["bot"]
         await _ensure_dashboard_tables(bot)
-        await bot.db.execute(
-            """
-            INSERT INTO antinuke_policy (guild_id, action_threshold, window_seconds, updated_by, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(guild_id) DO UPDATE SET
-              action_threshold=excluded.action_threshold,
-              window_seconds=excluded.window_seconds,
-              updated_by=excluded.updated_by,
-              updated_at=excluded.updated_at
-            """,
-            (guild_id, threshold, window_seconds, int(session["user"]["id"]), int(time.time())),
+        # Même écriture que le bot : elle oublie aussi le seuil gardé en mémoire.
+        await security_v2_runtime.set_policy(
+            bot, guild_id, threshold=threshold, window=window_seconds, updated_by=int(session["user"]["id"])
         )
         return web.json_response({
             "ok": True,

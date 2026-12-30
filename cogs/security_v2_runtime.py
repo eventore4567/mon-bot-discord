@@ -28,6 +28,7 @@ from discord.ext import commands, tasks
 from utils import audit_entries
 from utils import embeds, helpers
 from utils import sentrix_panels as panels
+from utils.sliding_window import FenetreGlissante
 
 logger = logging.getLogger("bot.security.v2")
 _COG_NAME = "SecurityV2Runtime"
@@ -102,6 +103,15 @@ async def _ensure_tables(bot: commands.Bot) -> None:
     )
 
 
+async def _policy_en_cache(bot: commands.Bot, guild_id: int) -> dict:
+    """Le seuil est relu à chaque action d'un raid : 30 s de mémoire, vidée par set_policy."""
+    cache = bot.__dict__.setdefault("_sentrix_politiques_nuke", {})
+    connue = cache.get(guild_id)
+    if connue is None or time.monotonic() - connue[0] > 30:
+        connue = cache[guild_id] = (time.monotonic(), await get_policy(bot, guild_id))
+    return connue[1]
+
+
 async def get_policy(bot: commands.Bot, guild_id: int) -> dict:
     row = await bot.db.fetchone(
         "SELECT action_threshold, window_seconds FROM antinuke_policy WHERE guild_id = ?",
@@ -137,6 +147,7 @@ async def set_policy(
         """,
         (guild_id, threshold, window, updated_by, int(time.time())),
     )
+    bot.__dict__.setdefault("_sentrix_politiques_nuke", {}).pop(guild_id, None)
     return {"action_threshold": threshold, "window_seconds": window}
 
 
@@ -388,15 +399,17 @@ class SecurityV2Runtime(commands.Cog, name=_COG_NAME):
             conf = await automod.get_automod_cached(guild.id)
             if not conf or not conf.get("antinuke"):
                 return
-            async for entry in guild.audit_logs(limit=3, action=discord.AuditLogAction.webhook_create):
+            async for entry in audit_entries.webhooks(guild, discord.AuditLogAction.webhook_create, 25):
                 if (discord.utils.utcnow() - entry.created_at).total_seconds() > 12:
                     break
+                # La lecture couvre plusieurs webhooks : tous ceux de CE salon sont notés, pas
+                # seulement le dernier, sinon les autres survivaient au raid.
+                if getattr(audit_entries.cible(entry), "channel_id", channel.id) != channel.id:
+                    continue
                 actor = entry.user
-                if actor is None or await automod.is_antinuke_exempt(guild, actor):
-                    return
                 target_id = int(audit_entries.cible_id(entry) or 0)
-                if not target_id:
-                    return
+                if actor is None or not target_id or await automod.is_antinuke_exempt(guild, actor):
+                    continue
                 # Évite de dupliquer la même entrée quand Discord dispatch plusieurs updates.
                 exists = await self.bot.db.fetchone(
                     "SELECT 1 FROM antinuke_rollback_actions "
@@ -413,7 +426,6 @@ class SecurityV2Runtime(commands.Cog, name=_COG_NAME):
                         target_id,
                         {"id": target_id, "channel_id": int(channel.id)},
                     )
-                return
         except (discord.Forbidden, discord.HTTPException):
             return
         except Exception:
@@ -586,15 +598,59 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
     if getattr(func, "_sentrix_v2_dynamic_counter", False):
         return
     lock = asyncio.Lock()
+    # Même compte que la base, tenu en mémoire : pendant le raid du 30/12/2026, quatre
+    # requêtes à la suite par action retardaient le ban de près de 3 s. La base reste la
+    # référence après un redémarrage en plein raid.
+    memoire = FenetreGlissante(MAX_WINDOW, purge_toutes=500)
+    taches: set[asyncio.Task] = set()
+    # Auteurs dont la remise à zéro en base est en attente : d'ici là, la mémoire compte seule.
+    a_effacer: set[tuple[int, int]] = set()
+
+    async def consigner(guild_id: int, actor_id: int, count: int, threshold: int, window: int) -> None:
+        try:
+            await bot.db.execute(
+                "DELETE FROM antinuke_events WHERE guild_id = ? AND actor_id = ?", (guild_id, actor_id),
+            )
+            await bot.db.execute(
+                "INSERT INTO security_events "
+                "(guild_id, actor_id, event_type, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+                (
+                    guild_id, actor_id, "antinuke_trigger_v2",
+                    f"Seuil atteint: {count}/{threshold} action(s) en {window}s", int(time.time()),
+                ),
+            )
+        except Exception:
+            logger.warning("Déclenchement anti-nuke non consigné guild=%s.", guild_id, exc_info=True)
+
+    async def consigner_apres(*details) -> None:
+        # Verrou servi dans l'ordre : les actions déjà comptées finissent d'écrire, puis
+        # sont effacées. Sans lui, leurs lignes comptaient pour la sanction suivante.
+        try:
+            async with lock:
+                await consigner(*details)
+        finally:
+            a_effacer.discard(details[:2])
 
     async def dynamic_record(_self, guild: discord.Guild, actor_id: int, *, suppression: bool = False) -> bool:
         try:
-            policy = await get_policy(bot, guild.id)
+            policy = await _policy_en_cache(bot, guild.id)
             threshold = _self.seuil_nuke(guild, int(actor_id), policy["action_threshold"], suppression)
             window = policy["window_seconds"]
+            cle = (guild.id, int(actor_id))
+            memoire.ajouter(cle)
+            vus = memoire.compter(cle, fenetre=window)
+            if vus >= threshold:
+                memoire.reinitialiser(cle)
+                a_effacer.add(cle)
+                tache = asyncio.create_task(consigner_apres(*cle, vus, threshold, window))
+                taches.add(tache)
+                tache.add_done_callback(taches.discard)
+                return True
             now_ts = int(time.time())
             cutoff = now_ts - window
             async with lock:
+                if cle in a_effacer:
+                    return False
                 await bot.db.execute(
                     "DELETE FROM antinuke_events WHERE guild_id = ? AND created_at < ?",
                     (guild.id, cutoff),
@@ -609,26 +665,11 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
                     (guild.id, int(actor_id), cutoff),
                 )
                 count = int(row["n"] if row else 0)
-                if count < threshold:
+                # Seuil atteint en mémoire pendant ce décompte : cette série est déjà sanctionnée.
+                if count < threshold or cle in a_effacer:
                     return False
-                await bot.db.execute(
-                    "DELETE FROM antinuke_events WHERE guild_id = ? AND actor_id = ?",
-                    (guild.id, int(actor_id)),
-                )
-                try:
-                    await bot.db.execute(
-                        "INSERT INTO security_events "
-                        "(guild_id, actor_id, event_type, detail, created_at) VALUES (?, ?, ?, ?, ?)",
-                        (
-                            guild.id,
-                            int(actor_id),
-                            "antinuke_trigger_v2",
-                            f"Seuil atteint: {count}/{threshold} action(s) en {window}s",
-                            now_ts,
-                        ),
-                    )
-                except Exception:
-                    logger.warning("Étape non critique ignorée dans dynamic_record", exc_info=True)
+                memoire.reinitialiser(cle)
+                await consigner(*cle, count, threshold, window)
                 return True
         except Exception:
             logger.exception("Security V2 : compteur dynamique indisponible, fallback précédent.")

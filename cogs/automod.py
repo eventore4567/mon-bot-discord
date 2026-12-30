@@ -5155,6 +5155,12 @@ class AutoMod(commands.Cog, name="Automod"):
                 ]
                 if len(ordinaires) >= seuils.messages + 1:
                     soutenu, fenetre_longue = True, fenetre_moyenne
+            if not rafale and not soutenu and commande and (
+                self.spam_tracker.compter(key, maintenant=instant, fenetre=fenetre_moyenne) >= seuils.messages + 1
+            ):
+                # 30/12/2026 (Jayden) : « qu'il détecte le spam de commandes / ». Même palier que
+                # les messages (6 en 10 s) ; à la main, on n'en lance presque jamais 5 en 6 s.
+                soutenu, fenetre_longue = True, fenetre_moyenne
             suite = None
             if not rafale and not soutenu and not commande:
                 suite = await self._suite_sans_reponse(message, instant)
@@ -7664,24 +7670,26 @@ class AutoMod(commands.Cog, name="Automod"):
                 if r != guild.default_role and not getattr(r, "managed", False)
                 and any(getattr(r.permissions, p, False) for p in DANGEROUS_PERMS)
             ]
-            try:
-                if dangerous_roles:
-                    await member.remove_roles(*dangerous_roles, reason=f"AutoMod anti-nuke : {reason}")
-            except discord.HTTPException:
-                # 429/5xx comme 403 : le ban doit quand même être tenté.
-                logger.warning("Anti-nuke : rôles à risque non retirés guild=%s actor=%s.", guild.id, actor_id)
             # Un nuke en cours justifie une réponse décisive : on bannit directement
             # (empêche de revenir avec une nouvelle invitation), avec repli sur un kick
             # si le bot n'a pas la permission de bannir.
             try:
                 await guild.ban(discord.Object(id=actor_id), reason=f"AutoMod anti-nuke : {reason}", delete_message_seconds=3600)
                 action_taken = "banni du serveur"
+                logger.warning("Anti-nuke : auteur banni guild=%s actor=%s (%s).", guild.id, actor_id, reason)
                 echec = False
                 retire = True
                 bannis[cle] = time.monotonic()
             except discord.HTTPException as exc:
                 # Ban refusé mais expulsion réussie, vu deux fois : la cause doit apparaître.
                 logger.warning("Anti-nuke : ban refusé guild=%s actor=%s : %s", guild.id, actor_id, exc)
+                # 30/12/2026 : après le ban et plus avant, cette requête laissait au raideur
+                # le temps d'une dizaine de salons. Utile seulement si le ban est refusé.
+                try:
+                    if dangerous_roles:
+                        await member.remove_roles(*dangerous_roles, reason=f"AutoMod anti-nuke : {reason}")
+                except discord.HTTPException:
+                    logger.warning("Anti-nuke : rôles à risque non retirés guild=%s actor=%s.", guild.id, actor_id)
                 try:
                     await member.kick(reason=f"AutoMod anti-nuke : {reason}")
                     action_taken = "expulsé du serveur (le bot n'a pas pu le bannir)"
@@ -7711,6 +7719,19 @@ class AutoMod(commands.Cog, name="Automod"):
                 bannis[cle] = time.monotonic()
             except (discord.Forbidden, discord.HTTPException):
                 logger.warning("Anti-nuke : ban par identifiant impossible guild=%s actor=%s.", guild.id, actor_id)
+        annonce = self._annoncer_sanction_nuke(guild, member, actor_id, reason, action_taken, retire, echec)
+        if retire:
+            # La restauration n'attend pas le journal ni le MP au propriétaire (30/12/2026).
+            tache = asyncio.create_task(annonce)
+            self.__dict__.setdefault("_taches_purge", set()).add(tache)
+            tache.add_done_callback(self._taches_purge.discard)
+        else:
+            await annonce
+        return retire
+
+    async def _annoncer_sanction_nuke(self, guild, member, actor_id: int, reason: str, action_taken: str,
+                                      retire: bool, echec: bool) -> None:
+        cle = (int(guild.id), int(actor_id))
         regle = "Actions destructrices répétées"
         await self._journal_securite(
             guild, titre="Anti-nuke déclenché", auteur=member or actor_id, protection="Anti-nuke",
@@ -7742,7 +7763,7 @@ class AutoMod(commands.Cog, name="Automod"):
         mps = self.__dict__.setdefault("_mp_nuke_envoyes", {})
         cle_mp = (*cle, retire, echec)
         if time.monotonic() - mps.get(cle_mp, -1e9) < 600:
-            return retire
+            return
         mps[cle_mp] = time.monotonic()
         try:
             owner = guild.owner or await guild.fetch_member(guild.owner_id)
@@ -7750,7 +7771,6 @@ class AutoMod(commands.Cog, name="Automod"):
                 await _mp_vue(owner, vue)
         except (discord.Forbidden, discord.HTTPException, AttributeError):
             pass
-        return retire
 
     async def _handle_security_actor(
         self,
@@ -7820,6 +7840,7 @@ class AutoMod(commands.Cog, name="Automod"):
         guild = getattr(entry, "guild", None)
         if guild is None:
             return
+        audit_entries.noter(entry)
         conf = await self.get_automod_cached(guild.id)
         if not conf:
             return

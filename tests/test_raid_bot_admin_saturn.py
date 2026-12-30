@@ -33,6 +33,8 @@ def _guild():
     # et la restauration relit l'audit log de l'auteur : un serveur sans rien.
     guild.webhooks = AsyncMock(return_value=[])
     guild.audit_logs = lambda **_k: _aiter([])
+    # 30/12/2026 : la restauration compte les salons et retire les événements du raideur.
+    guild.channels, guild.scheduled_events = [], []
     return guild
 
 
