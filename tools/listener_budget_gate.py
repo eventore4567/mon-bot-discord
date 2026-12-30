@@ -84,7 +84,10 @@ BUDGETS: dict[str, int] = {
     "on_guild_role_update": 6,
     "on_guild_channel_create": 6,
     "on_message_delete": 4,
-    "on_raw_message_delete": 3,
+    # 30/12/2026, 3 -> 4 : le coffre à messages note qu'un message du règlement a été retiré,
+    # pour ne pas le faire revenir après un raid. Une recherche en mémoire ; la base n'est
+    # touchée que dans les salons copiés.
+    "on_raw_message_delete": 4,
 }
 
 
