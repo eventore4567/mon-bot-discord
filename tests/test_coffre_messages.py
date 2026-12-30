@@ -249,6 +249,11 @@ def test_ce_que_le_raid_ou_le_staff_a_touche_ne_revient_pas(tmp_path):
         await coffre_messages.capturer(bot, guild, {})
         # Vieux message modifié à l'instant : la copie d'avant reste.
         messages[REGLEMENT][0] = _msg(vieux, content="RAID", edited_timestamp=maintenant)
+        # Modifié une heure avant le raid par le futur sanctionné : traité comme récent.
+        modifie = (discord.utils.utcnow() - __import__("datetime").timedelta(hours=1)).isoformat()
+        messages[REGLEMENT].append(_msg(_id(8e5), 50, content="ancien"))
+        await coffre_messages.capturer(bot, guild, {})
+        messages[REGLEMENT][-1] = _msg(messages[REGLEMENT][-1]["id"], 50, content="lien piégé", edited_timestamp=modifie)
         await coffre_messages.capturer(bot, guild, {})
         await bot.db.execute("UPDATE sentrix_coffre_messages SET supprime_le=? WHERE message_id=?", (int(time.time()) - 5000, efface))
         await coffre_messages.marquer_supprimes(bot.db, [efface, vide])

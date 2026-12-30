@@ -259,10 +259,12 @@ async def _garder(db, guild_id: int, channel_id: int, message: dict[str, Any], b
     texte = json.dumps(copie, ensure_ascii=False) if copie else ""
     if not copie or len(texte) > TAILLE_MAX:
         return False
-    # ``ecrit_le`` survit à une republication : un second raid restaure encore le message.
+    # Message d'un autre modifié depuis : sa date suit. Celle d'un message de SentriX reste, sinon
+    # un règlement reposté après un raid paraîtrait trop récent pour être restauré au suivant.
+    date = "" if int(message["author"]["id"]) == int(bot_id) else ", ecrit_le=excluded.ecrit_le"
     await db.execute(
         f"INSERT INTO {TABLE}(message_id,guild_id,channel_id,contenu_json,ecrit_le,vu_le) VALUES(?,?,?,?,?,?) "
-        "ON CONFLICT(message_id) DO UPDATE SET contenu_json=excluded.contenu_json, vu_le=excluded.vu_le",
+        "ON CONFLICT(message_id) DO UPDATE SET contenu_json=excluded.contenu_json, vu_le=excluded.vu_le" + date,
         (int(message["id"]), guild_id, channel_id, texte, int(ecrit), int(time.time())),
     )
     return True
@@ -287,8 +289,8 @@ async def capturer(bot, guild: discord.Guild, etat: dict[int, tuple]) -> int:
     ][:SALONS_PAR_SERVEUR]
     gardes = 0
     for channel in vitrines:
-        connu = etat.get(channel.id)
-        if connu and connu[0] == channel.last_message_id and maintenant - connu[1] < RELECTURE_S:
+        connu = etat.setdefault(channel.id, (None, 0))  # dès maintenant : ses suppressions sont suivies
+        if connu[0] == channel.last_message_id and maintenant - connu[1] < RELECTURE_S:
             continue
         try:
             messages = await bot.http.logs_from(channel.id, MESSAGES_PAR_SALON)

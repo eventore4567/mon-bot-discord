@@ -389,6 +389,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         self._tache_empreinte: asyncio.Task | None = None
         self._tache_coffre: asyncio.Task | None = None
         self._etat_coffre: dict[int, tuple] = {}
+        self._sanctionnes: dict[tuple[int, int], float] = {}
         #: (serveur, auteur) dont la restauration attend son départ : l'anti-nuke
         #: n'a pu ni le bannir ni l'expulser (04/12/2026).
         #: Valeur : début de l'incident (epoch), pour retrouver tous ses dégâts.
@@ -555,6 +556,11 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
 
     async def _boucle_coffre(self) -> None:
         await self.bot.wait_until_ready()
+        try:
+            for ligne in await self.bot.db.fetchall(f"SELECT DISTINCT channel_id FROM {coffre_messages.TABLE}"):
+                self._etat_coffre.setdefault(int(ligne["channel_id"]), (None, 0))
+        except Exception:
+            logger.warning("Coffre à messages : salons suivis non relus.", exc_info=True)
         await asyncio.sleep(DELAI_AVANT_PREMIERE_EMPREINTE_S)
         while True:
             try:
@@ -1656,7 +1662,7 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         nouveaux = await coffre_messages.republier(
             self.bot, guild, salons, roles=roles, avant=avant,
             # Tous les sanctionnés du moment, pas seulement celui de cette restauration.
-            auteurs={auteur} | {a for (g, a), t in self._restaures_recemment.items()
+            auteurs={auteur} | {a for (g, a), t in self._sanctionnes.items()
                                 if g == guild.id and time.monotonic() - t < _CARTE_INCIDENT_S},
         )
         if nouveaux:
@@ -1728,6 +1734,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
         # fenêtre de 180 s recalculée trop tard, et perdait ses dégâts.
         if depuis is None:
             depuis = int(time.time()) - DAMAGE_WINDOW_SECONDS
+        # Noté AVANT le verrou : deux raideurs ensemble, la première restauration connaît les deux.
+        self.__dict__.setdefault("_sanctionnes", {})[(int(guild.id), int(actor_id))] = time.monotonic()
         lock = self._restore_locks[guild.id]
         async with lock:
             total = {
