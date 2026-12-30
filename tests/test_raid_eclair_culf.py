@@ -354,6 +354,15 @@ def test_actions_deja_comptees_ne_comptent_pas_deux_fois():
         assert sorted(quatre) == [False, False, False, True]
         assert await automod.record_nuke_action(guild, 78) is False
         assert await automod.record_nuke_action(guild, 78) is True
+        # Redémarrage en plein raid : deux actions déjà en base, puis trois d'un coup.
+        await asyncio.sleep(0.5)  # la remise à zéro précédente rend le verrou
+        automod.bot.db.c.executemany("INSERT INTO antinuke_events VALUES (10, 79, ?)", [(int(time.time()),)] * 2)
+        trois = await asyncio.gather(*(automod.record_nuke_action(guild, 79) for _ in range(3)))
+        assert sorted(trois) == [False, False, True]
+        assert [await automod.record_nuke_action(guild, 79) for _ in range(3)] == [False, False, True]
+        # Et une seule action de plus suffit quand la base en connaît déjà deux.
+        automod.bot.db.c.executemany("INSERT INTO antinuke_events VALUES (10, 80, ?)", [(int(time.time()),)] * 2)
+        assert await automod.record_nuke_action(guild, 80) is True
 
     asyncio.run(scenario())
 

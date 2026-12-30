@@ -665,7 +665,8 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
                     (guild.id, int(actor_id), cutoff),
                 )
                 count = int(row["n"] if row else 0)
-                if count < threshold:
+                # Seuil atteint en mémoire pendant ce décompte : cette série est déjà sanctionnée.
+                if count < threshold or cle in a_effacer:
                     return False
                 memoire.reinitialiser(cle)
                 await consigner(*cle, count, threshold, window)
