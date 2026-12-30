@@ -1,0 +1,431 @@
+"""Coffre des messages « vitrine » : règlement, annonces, panneaux.
+
+30/12/2026 (Jayden) : « SentriX refait les messages des salons config et restaure bien
+tout », y compris les panneaux des autres bots, refaits avec ses propres fonctions.
+Un salon supprimé emporte ses messages : il faut les avoir copiés AVANT. La copie se
+prend avec l'empreinte du serveur ; après un raid, chaque message est reposté par
+SentriX dans le salon recréé.
+
+Gardé : les salons où les membres lisent sans pouvoir écrire, et les panneaux SentriX
+où qu'ils soient. Jamais les discussions, ni les salons de logs ou de tickets.
+shortcut: les images jointes ne sont pas copiées (leur lien meurt avec le message) ;
+à ajouter si on dispose d'un stockage de fichiers.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from typing import Any
+
+import discord
+from discord.http import Route
+
+logger = logging.getLogger(__name__)
+
+TABLE = "sentrix_coffre_messages"
+SCHEMA = f"""CREATE TABLE IF NOT EXISTS {TABLE} (
+    message_id INTEGER PRIMARY KEY,
+    guild_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    contenu_json TEXT NOT NULL,
+    ecrit_le INTEGER NOT NULL,
+    vu_le INTEGER NOT NULL
+)"""
+
+MESSAGES_PAR_SALON = 15
+SALONS_PAR_SERVEUR = 40
+TAILLE_MAX = 20_000
+#: Un message plus récent peut venir du raid lui-même : il attend le tour suivant.
+AGE_MIN_S = 600
+#: Une modification ne change pas last_message_id : relecture complète une fois par jour.
+RELECTURE_S = 24 * 3600
+#: Salon supprimé pour de bon ou serveur quitté : plus relu, donc effacé (même durée que l'empreinte).
+CONSERVATION_S = 7 * 24 * 3600
+V2, SILENCIEUX = 1 << 15, 1 << 12
+
+#: Panneaux SentriX (guild_id, channel_id, message_id), et ce qui les rend actifs.
+PANNEAUX = {
+    "notification_role_panels": "", "sentrix_role_panels": "", "sentrix_public_activity_panels": "",
+    "sentrix_reaction_role_panels": "", "reaction_role_panels": "", "self_role_panels": "",
+    "platform_role_menus": "", "shop_panels": "", "bot_tracker_panels": "",
+    "giveaways_v2": " AND status='actif'", "giveaways": " AND status='actif'",
+}
+#: Panneaux que leur module republie lui-même après un raid : les reposter ferait un doublon.
+REGENERES = (
+    ("ticket_panels_v2", "message_id"),
+    ("automatic_verification_panel_messages_v5", "verify_message_id"),
+    ("automatic_verification_panel_messages_v5", "trap_message_id"),
+)
+_LOGS_RE = re.compile(r"log|journal|audit|transcript", re.IGNORECASE)
+_TICKET_RE = re.compile(r"ticket", re.IGNORECASE)
+_ID_RE = re.compile(r"\d{17,20}")
+_PIECE_JOINTE_RE = re.compile(r"^(?:attachment://|https://(?:cdn|media)\.discordapp\.(?:com|net)/(?:ephemeral-)?attachments/)")
+
+
+async def installer(db) -> None:
+    await db.execute(SCHEMA)
+    await db.execute(f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_guild ON {TABLE} (guild_id, channel_id)")
+
+
+# ------------------------------------------------------------------ QUELS SALONS
+
+
+def est_vitrine(channel: discord.TextChannel) -> bool:
+    """Des membres le lisent sans pouvoir y écrire ; une petite équipe (< 10 %) peut y publier."""
+    guild = channel.guild
+    everyone = guild.default_role
+    refus = channel.overwrites_for(everyone)
+    if refus.send_messages is not False and refus.view_channel is not False:
+        return False
+    lisible = False
+    for role in [everyone, *(r for r in channel.overwrites if isinstance(r, discord.Role) and r != everyone)]:
+        base = role.permissions
+        if role.managed or base.administrator or base.manage_guild or base.manage_messages or base.moderate_members:
+            continue
+        droits = channel.permissions_for(role)
+        if droits.view_channel and droits.send_messages:
+            if role == everyone or not guild.chunked or len(role.members) * 10 > (guild.member_count or 0):
+                return False
+        elif droits.view_channel:
+            lisible = True
+    return lisible
+
+
+# ------------------------------------------------------------------ COPIE
+
+
+def _lien(valeur: Any) -> str | None:
+    url = valeur.get("url") if isinstance(valeur, dict) else None
+    return url if url and not _PIECE_JOINTE_RE.match(url) else None
+
+
+def _embed(brut: dict[str, Any]) -> dict[str, Any] | None:
+    if brut.get("type", "rich") != "rich":
+        return None  # aperçu d'un lien : Discord le refait tout seul
+    propre = {k: brut[k] for k in ("title", "description", "url", "color", "timestamp", "fields") if brut.get(k)}
+    for cle in ("image", "thumbnail"):
+        if _lien(brut.get(cle)):
+            propre[cle] = {"url": _lien(brut[cle])}
+    for cle, texte in (("footer", "text"), ("author", "name")):
+        if (brut.get(cle) or {}).get(texte):
+            propre[cle] = {
+                k: v for k, v in brut[cle].items() if k in (texte, "url", "icon_url") and not _PIECE_JOINTE_RE.match(str(v))
+            }
+    return propre if set(propre) - {"color", "timestamp", "url"} else None
+
+
+def _composants(bruts: list[dict[str, Any]], sien: bool) -> list[dict[str, Any]]:
+    """Composants renvoyables. ``sien`` : les boutons de SentriX remarchent (même custom_id) ;
+    ceux d'un autre bot ne répondraient jamais, seuls ses liens sont gardés."""
+    sortie: list[dict[str, Any]] = []
+    for brut in bruts or []:
+        c = {k: v for k, v in brut.items() if k != "id" and v is not None}
+        type_ = c.get("type")
+        if type_ == 2 or type_ in (3, 5, 6, 7, 8):
+            if sien:
+                sortie.append(c)
+            elif type_ == 2 and c.get("style") == 5:
+                # L'emoji personnalisé d'un autre bot ferait refuser tout le message.
+                if (c.get("emoji") or {}).get("id"):
+                    c.pop("emoji")
+                    c.setdefault("label", "Lien")
+                sortie.append(c)
+        elif type_ == 9:
+            textes = _composants(c.get("components"), sien)
+            accessoire = _composants([c.get("accessory") or {}], sien)
+            if textes and accessoire:
+                sortie.append({**c, "components": textes, "accessory": accessoire[0]})
+            else:
+                sortie.extend(textes)
+        elif type_ == 11:
+            if _lien(c.get("media")):
+                sortie.append({**c, "media": {"url": _lien(c["media"])}})
+        elif type_ == 12:
+            images = [
+                {**{k: v for k, v in i.items() if k in ("description", "spoiler") and v}, "media": {"url": _lien(i.get("media"))}}
+                for i in c.get("items") or [] if _lien(i.get("media"))
+            ]
+            if images:
+                sortie.append({**c, "items": images})
+        elif type_ in (10, 14):
+            sortie.append(c)
+        elif type_ in (1, 17):
+            enfants = _composants(c.get("components"), sien)
+            if any(e.get("type") != 14 for e in enfants):
+                sortie.append({**c, "components": enfants})
+    return sortie
+
+
+def _parcourir(composants):
+    for c in composants or []:
+        yield c
+        yield from _parcourir(c.get("components"))
+        if c.get("accessory"):
+            yield c["accessory"]
+
+
+def _panneau_ticket(message: dict[str, Any]) -> dict[str, Any] | None:
+    """Le panneau de tickets d'un autre bot, traduit en réglages SentriX."""
+    tous = list(_parcourir(message.get("components")))
+    interactifs = [c for c in tous if c.get("custom_id")]
+    embeds = message.get("embeds") or []
+    textes = [c["content"] for c in tous if c.get("type") == 10 and c.get("content")]
+    if not interactifs or not _TICKET_RE.search(json.dumps([message.get("content"), embeds, textes, interactifs])):
+        return None
+    types = []
+    for c in interactifs:
+        for choix in (c.get("options") or []) if c.get("type") == 3 else [c]:
+            emoji = choix.get("emoji") or {}
+            types.append({
+                "nom": str(choix.get("label") or "Support")[:80],
+                "description": str(choix.get("description") or "")[:100],
+                # L'emoji personnalisé d'un autre serveur ne s'afficherait pas.
+                "emoji": emoji.get("name") if emoji.get("name") and not emoji.get("id") else "🎫",
+            })
+    if not types:
+        return None
+    premier = embeds[0] if embeds else {}
+    corps = premier.get("description") or message.get("content") or "\n".join(textes)
+    return {
+        "titre": str(premier.get("title") or "🎫 Support")[:250],
+        "texte": str(corps or "Choisissez une option ci-dessous pour ouvrir un ticket.")[:3000],
+        "couleur": premier.get("color"),
+        "types": types[:10],
+    }
+
+
+def copier(message: dict[str, Any], bot_id: int) -> dict[str, Any] | None:
+    """Ce qu'il faut pour reposter ce message brut de l'API, ou ``None`` s'il n'y a rien à garder."""
+    if message.get("type", 0) not in (0, 19):
+        return None
+    auteur = message.get("author") or {}
+    sien = int(auteur.get("id") or 0) == int(bot_id)
+    copie: dict[str, Any] = {}
+    # Un membre n'est pas nommé : son annonce est gardée, pas son identité.
+    if auteur.get("bot") and not sien:
+        copie["bot"] = int(auteur["id"])
+        ticket = _panneau_ticket(message)
+        if ticket:
+            copie["ticket"] = ticket
+    composants = _composants(message.get("components"), sien)
+    if int(message.get("flags") or 0) & V2:
+        envoi: dict[str, Any] = {"flags": V2, "components": composants} if composants else {}
+    else:
+        embeds = [e for e in map(_embed, message.get("embeds") or []) if e]
+        envoi = {k: v for k, v in (("content", message.get("content")), ("embeds", embeds), ("components", composants)) if v}
+        if not envoi.get("content") and not embeds:
+            envoi = {}
+        elif len(envoi.get("content") or "") > 2000:
+            # Un membre Nitro écrit 4000 caractères, un bot 2000 : le bloc de texte V2 en accepte 4000.
+            envoi = {"flags": V2, "components": [{"type": 10, "content": envoi["content"][:4000]}]}
+    if envoi:
+        copie["envoi"] = {**envoi, "flags": envoi.get("flags", 0) | SILENCIEUX}
+    elif "ticket" not in copie:
+        return None
+    reactions = [
+        f"{e['name']}:{e['id']}" if e.get("id") else e.get("name")
+        for r in message.get("reactions") or [] if r.get("me") for e in [r["emoji"]]
+    ]
+    if reactions:
+        copie["reactions"] = reactions
+    return copie
+
+
+async def _garder(db, guild_id: int, channel_id: int, message: dict[str, Any], bot_id: int) -> bool:
+    copie = copier(message, bot_id)
+    texte = json.dumps(copie, ensure_ascii=False) if copie else ""
+    if not copie or len(texte) > TAILLE_MAX:
+        return False
+    # ``ecrit_le`` survit à une republication : un second raid restaure encore le message.
+    await db.execute(
+        f"INSERT INTO {TABLE}(message_id,guild_id,channel_id,contenu_json,ecrit_le,vu_le) VALUES(?,?,?,?,?,?) "
+        "ON CONFLICT(message_id) DO UPDATE SET contenu_json=excluded.contenu_json, vu_le=excluded.vu_le",
+        (int(message["id"]), guild_id, channel_id, texte,
+         int(discord.utils.snowflake_time(int(message["id"])).timestamp()), int(time.time())),
+    )
+    return True
+
+
+def _assez_vieux(message_id: int, avant: float) -> bool:
+    return discord.utils.snowflake_time(int(message_id)).timestamp() <= avant
+
+
+async def capturer(bot, guild: discord.Guild, etat: dict[int, tuple]) -> int:
+    """Met la copie à jour. ``etat`` évite de relire un salon qui n'a pas bougé."""
+    db, bot_id, maintenant = bot.db, bot.user.id, time.time()
+    exclus = {int(r["channel_id"] or 0) for r in await db.fetchall("SELECT channel_id FROM log_config WHERE guild_id=?", (guild.id,))}
+    exclus |= {
+        int(r["channel_id"] or 0)
+        for r in await db.fetchall("SELECT channel_id FROM tickets WHERE guild_id=? AND status='ouvert'", (guild.id,))
+    }
+    vitrines = [
+        c for c in guild.text_channels
+        if c.id not in exclus and _assez_vieux(c.id, maintenant - AGE_MIN_S) and not _LOGS_RE.search(c.name) and est_vitrine(c)
+        and c.permissions_for(guild.me).view_channel and c.permissions_for(guild.me).read_message_history
+    ][:SALONS_PAR_SERVEUR]
+    gardes = 0
+    for channel in vitrines:
+        connu = etat.get(channel.id)
+        if connu and connu[0] == channel.last_message_id and maintenant - connu[1] < RELECTURE_S:
+            continue
+        try:
+            messages = await bot.http.logs_from(channel.id, MESSAGES_PAR_SALON)
+        except discord.HTTPException:
+            continue
+        vieux = [m for m in messages if _assez_vieux(m["id"], maintenant - AGE_MIN_S)]
+        ids = [int(m["id"]) for m in vieux if await _garder(db, guild.id, channel.id, m, bot_id)]
+        gardes += len(ids)
+        if len(vieux) == len(messages):
+            await db.execute(
+                f"DELETE FROM {TABLE} WHERE guild_id=? AND channel_id=?"
+                + (f" AND message_id NOT IN ({','.join('?' * len(ids))})" if ids else ""),
+                (guild.id, channel.id, *ids),
+            )
+            etat[channel.id] = (channel.last_message_id, maintenant)
+        await asyncio.sleep(0.5)
+    return gardes + await _capturer_panneaux(bot, guild, etat, {c.id for c in vitrines}, maintenant)
+
+
+async def _capturer_panneaux(bot, guild, etat, deja: set[int], maintenant: float) -> int:
+    """Panneaux SentriX publiés dans un salon où les membres écrivent."""
+    gardes = 0
+    for table, actif in PANNEAUX.items():
+        try:
+            lignes = await bot.db.fetchall(
+                f"SELECT channel_id, message_id FROM {table} WHERE guild_id=?{actif}", (guild.id,)
+            )
+        except Exception:  # noqa: BLE001 — module jamais utilisé : sa table n'existe pas
+            continue
+        for ligne in lignes:
+            salon, message_id = int(ligne["channel_id"] or 0), int(ligne["message_id"] or 0)
+            connu = etat.get(message_id)
+            if not message_id or salon in deja or guild.get_channel(salon) is None or (
+                connu and maintenant - connu[1] < RELECTURE_S
+            ):
+                continue
+            etat[message_id] = (None, maintenant)
+            try:
+                message = await bot.http.get_message(salon, message_id)
+            except discord.NotFound:
+                await bot.db.execute(f"DELETE FROM {TABLE} WHERE message_id=?", (message_id,))
+                continue
+            except discord.HTTPException:
+                continue
+            gardes += await _garder(bot.db, guild.id, salon, message, bot.user.id)
+            await asyncio.sleep(0.5)
+    return gardes
+
+
+async def purger(db) -> None:
+    await db.execute(f"DELETE FROM {TABLE} WHERE vu_le < ?", (int(time.time()) - CONSERVATION_S,))
+
+
+# ------------------------------------------------------------------ REPUBLICATION
+
+
+async def _creer_panneau_ticket(bot, guild, channel, ticket: dict[str, Any]) -> int | None:
+    """Refait le panneau de tickets d'un autre bot avec le module Tickets de SentriX."""
+    from cogs.setup_v2_core import module_row_value, set_module_enabled
+
+    tickets, rafraichir = bot.get_cog("Tickets"), bot.get_cog("PanelsRefresh")
+    if tickets is None or rafraichir is None:
+        return None
+    actif = await module_row_value(bot, guild.id, "tickets")
+    if actif is not None and not actif:
+        return None  # Tickets coupés exprès sur ce serveur : seul le texte est reposté.
+    panel_id = await tickets.create_panel(guild.id, ticket["titre"][:80])
+    try:
+        await bot.db.execute(
+            "UPDATE ticket_panels_v2 SET title=?, description=?, color=?, channel_id=? WHERE id=?",
+            (ticket["titre"], ticket["texte"], ticket.get("couleur"), channel.id, panel_id),
+        )
+        categorie = next((c.id for c in guild.categories if _TICKET_RE.search(c.name)), None)
+        for type_ in ticket["types"]:
+            type_id = await tickets.add_type(guild.id, panel_id, type_["nom"])
+            await bot.db.execute(
+                "UPDATE ticket_types SET description=?, emoji=?, button_label=?, category_id=? WHERE id=?",
+                (type_["description"], type_["emoji"], type_["nom"], categorie, type_id),
+            )
+        if actif is None:
+            await set_module_enabled(bot, guild.id, "tickets", True)
+        panel = await bot.db.fetchone("SELECT * FROM ticket_panels_v2 WHERE id=?", (panel_id,))
+        _etat, message = await rafraichir.refresh_one(guild, panel, allow_new=True)
+        if message is not None:
+            return int(message.id)
+    except Exception:  # noqa: BLE001 — le texte du panneau sera reposté à la place
+        logger.warning("Panneau de tickets non refait sur %s.", guild.id, exc_info=True)
+    await bot.db.execute("DELETE FROM ticket_types WHERE panel_id=?", (panel_id,))
+    await bot.db.execute("DELETE FROM ticket_panels_v2 WHERE id=?", (panel_id,))
+    return None
+
+
+async def _reposter(bot, channel, copie: dict[str, Any]) -> int:
+    recu = await bot.http.request(
+        Route("POST", "/channels/{channel_id}/messages", channel_id=channel.id),
+        json={**copie["envoi"], "allowed_mentions": {"parse": []}},
+    )
+    for emoji in copie.get("reactions") or []:
+        try:
+            await bot.http.add_reaction(channel.id, recu["id"], emoji)
+        except discord.HTTPException:
+            logger.debug("Réaction non remise sur %s.", recu["id"], exc_info=True)
+    return int(recu["id"])
+
+
+async def _regeneres(db, guild_id: int) -> set[int]:
+    ids: set[int] = set()
+    for table, colonne in REGENERES:
+        try:
+            lignes = await db.fetchall(f"SELECT {colonne} AS m FROM {table} WHERE guild_id=?", (guild_id,))
+        except Exception:  # noqa: BLE001 — module jamais utilisé
+            continue
+        ids |= {int(r["m"]) for r in lignes if r["m"]}
+    return ids
+
+
+async def republier(
+    bot, guild, salons: dict[int, int], *, avant: float, roles: dict[int, int] | None = None, auteur: int = 0
+) -> dict[int, int]:
+    """Reposte dans les salons recréés les messages d'avant le raid : {ancien id: nouvel id}.
+
+    ``avant`` (epoch) écarte ce qui a été posté pendant l'attaque, ``auteur`` ce que le bot
+    attaquant avait posté avant. Une copie repostée change de salon dans le coffre : une
+    seconde restauration du même incident ne la reposte pas.
+    """
+    ids = {str(a): str(b) for a, b in {**(roles or {}), **salons}.items()}
+    regeneres = await _regeneres(bot.db, guild.id)
+    nouveaux: dict[int, int] = {}
+    for ancien, nouveau in salons.items():
+        channel = guild.get_channel(int(nouveau))
+        if channel is None:
+            continue
+        for ligne in await bot.db.fetchall(
+            f"SELECT message_id, contenu_json FROM {TABLE} "
+            "WHERE guild_id=? AND channel_id=? AND ecrit_le<=? ORDER BY message_id",
+            (guild.id, int(ancien), int(avant)),
+        ):
+            message_id = int(ligne["message_id"])
+            if message_id in regeneres:
+                await bot.db.execute(f"DELETE FROM {TABLE} WHERE message_id=?", (message_id,))
+                continue
+            try:
+                # « Allez dans #règlement » doit mener au salon recréé, pas à l'ancien.
+                copie = json.loads(_ID_RE.sub(lambda m: ids.get(m[0], m[0]), ligne["contenu_json"]))
+                if auteur and copie.get("bot") == int(auteur):
+                    continue
+                envoye = await _creer_panneau_ticket(bot, guild, channel, copie["ticket"]) if copie.get("ticket") else None
+                if envoye is None and copie.get("envoi"):
+                    envoye = await _reposter(bot, channel, copie)
+                if envoye is None:
+                    continue
+                nouveaux[message_id] = envoye
+                await bot.db.execute(
+                    f"UPDATE {TABLE} SET message_id=?, channel_id=? WHERE message_id=?",
+                    (envoye, channel.id, message_id),
+                )
+            except Exception:  # noqa: BLE001 — un message refusé ne bloque pas les suivants
+                logger.warning("Message %s non reposté sur %s.", message_id, guild.id, exc_info=True)
+    return nouveaux

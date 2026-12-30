@@ -1638,7 +1638,12 @@ def test_restauration_lance_la_reconfiguration_des_salons_recrees():
         asyncio.run(scenario())
     finally:
         v55.RESTORE_DRAIN_DELAYS = ancien_delais
-    r._reconfigurer_apres_raid.assert_awaited_once_with(guild, {111: 555})
+    # 30/12/2026 : l'appel transmet aussi les rôles recréés, le début du raid et son auteur
+    # (messages repostés) ; seuls les salons vraiment recréés comptent, comme avant.
+    r._reconfigurer_apres_raid.assert_awaited_once()
+    appel = r._reconfigurer_apres_raid.await_args
+    assert appel.args == (guild, {111: 555})
+    assert appel.kwargs["roles_recrees"] == {} and appel.kwargs["auteur"] == RAIDER
 
 
 def test_anciens_reglages_et_chaines_de_recreation_suivis(tmp_path):
