@@ -2019,6 +2019,10 @@ class Database:
             await self._conn.close()
 
     async def execute(self, query: str, params: tuple = ()):
+        # Posé par AutoMod (utils/verrou_protections.py) : ce module se charge sans le bot.
+        verrou = getattr(self, "_sentrix_verrou_protections", None)
+        if verrou is not None:
+            await verrou(query, params)
         ecrit_reglages = _table_lue_par_chaque_commande(query) and not str(query).lstrip().lower().startswith(
             ("select", "create table if not exists", "create index if not exists", "create unique index if not exists")
         )

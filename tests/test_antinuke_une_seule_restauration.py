@@ -33,7 +33,8 @@ def _scenario(avec_v55: bool):
             appels.append("ancien-rollback")
 
     class V55:
-        async def restore_burst(self, guild, actor_id, reason):
+        # 27/12/2026 : ``depuis`` porte le début d'un nuke lent jusqu'à la restauration.
+        async def restore_burst(self, guild, actor_id, reason, *, depuis=None):
             appels.append("restauration-v55")
 
     cogs = {"AntiNukeRollback": Rollback()}

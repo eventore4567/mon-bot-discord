@@ -671,7 +671,9 @@ def test_bot_sanctionne_des_sa_deuxieme_action():
     cog = _cog()
 
     async def scenario():
-        return [await cog.record_nuke_action(guild, RAIDER) for _ in range(2)]
+        # 27/12/2026 : la règle des bots ne vise plus que les suppressions (un bot de
+        # tickets qui crée deux salons en 30 s n'est pas un raid).
+        return [await cog.record_nuke_action(guild, RAIDER, suppression=True) for _ in range(2)]
 
     assert asyncio.run(scenario()) == [False, True]
 
