@@ -36,6 +36,7 @@ privé de ses rôles dangereux et expulsé, et le propriétaire du serveur est a
 
 import asyncio
 import collections
+import functools
 import inspect
 import logging
 import re
@@ -52,7 +53,7 @@ from discord.ext import commands
 import config
 from database.db import PRIMARY_CREATOR_ID
 from utils import audit_entries
-from utils import config_journal
+from utils import config_journal, verrou_protections
 from utils import embeds, checks, helpers, log_service, text_normalization, ai_service, veille_ia
 from utils import lookalike_domains
 from utils.sliding_window import FenetreGlissante
@@ -1824,7 +1825,7 @@ class AutoMod(commands.Cog, name="Automod"):
         db = getattr(self.bot, "db", None)
         if db is not None:
             db._sentrix_automod_change_hook = self._on_automod_setting_changed
-            db._sentrix_verrou_protections = self
+            db._sentrix_verrou_protections = functools.partial(verrou_protections.controler, self)
 
     def _risk_value(self, guild_id: int, user_id: int) -> float:
         score, updated_at = self.risk_scores.get((guild_id, user_id), (0.0, time.monotonic()))

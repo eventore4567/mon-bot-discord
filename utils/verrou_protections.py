@@ -55,3 +55,8 @@ async def verifier(automod, params) -> None:
             if refus is not None:
                 refus.append(MESSAGE)
             raise BotPermissionError(MESSAGE)
+
+
+async def controler(automod, query: str, params) -> None:
+    if concerne(query, params):
+        await verifier(automod, params)
