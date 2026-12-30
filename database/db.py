@@ -13,6 +13,8 @@ import random
 import sqlite3
 import time
 
+from utils import verrou_protections
+
 logger = logging.getLogger("bot.database")
 
 
@@ -2019,6 +2021,9 @@ class Database:
             await self._conn.close()
 
     async def execute(self, query: str, params: tuple = ()):
+        verrou = getattr(self, "_sentrix_verrou_protections", None)
+        if verrou is not None and verrou_protections.concerne(query, params):
+            await verrou_protections.verifier(verrou, params)
         ecrit_reglages = _table_lue_par_chaque_commande(query) and not str(query).lstrip().lower().startswith(
             ("select", "create table if not exists", "create index if not exists", "create unique index if not exists")
         )

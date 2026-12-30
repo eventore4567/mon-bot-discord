@@ -527,7 +527,8 @@ class MultilingualModerationDataset:
             return None
         normalized = developper_abreviations(self._corriger(normalized))
         if est_expression_de_jeu(text):
-            return None
+            # Seule l'expression est excusée : « je te baise au foot sale fdp » reste une insulte.
+            normalized = " ".join(_BAISE_JEU_RE.sub(" ", normalized).split())
         tokens = tuple(normalized.split())
 
         analyse = self._analyser(text, normalized, tokens)
@@ -545,7 +546,11 @@ class MultilingualModerationDataset:
             if formes.isdisjoint(complements.MOTS_VULGAIRES):
                 continue
             autour = tokens[max(0, index - 3):index] + tokens[index + 1:index + 4]
-            if not set(autour) & complements.ANGLAIS:
+            anglais = (
+                token in ("bite", "bites") and set(autour) & complements.ANGLAIS
+                and not set(autour) & complements.AUTOUR_FRANCAIS
+            )
+            if not anglais:
                 return ModerationMatch("mot_vulgaire", 0.70, False, "mot vulgaire")
         return None
 

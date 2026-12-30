@@ -1755,11 +1755,13 @@ async def config_actor(request: web.Request, handler):
             session, error = None, True
         user_id = ((session or {}).get("user") or {}).get("id") if not error else None
         if user_id:
-            from utils import sentrix_trace
+            from utils import sentrix_trace, verrou_protections
 
             token = sentrix_trace.ACTOR.set((int(user_id), "dashboard"))
             try:
                 return await handler(request)
+            except verrou_protections.BotPermissionError as refus:
+                return _json_error(f"{refus.message}.", 403)
             finally:
                 sentrix_trace.ACTOR.reset(token)
     return await handler(request)

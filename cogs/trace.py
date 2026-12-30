@@ -71,6 +71,16 @@ async def _traced(ctx, name: str, run):
         await _finish(ctx, current, error)
 
 
+async def _montrer_refus(interaction, message: str) -> None:
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except discord.HTTPException:
+        logger.debug("Refus non affiché.", exc_info=True)
+
+
 def _install_actor_on_components() -> None:
     """Un menu ou un formulaire (/setup) agit au nom de celui qui clique.
 
@@ -92,10 +102,15 @@ def _install_actor_on_components() -> None:
             if user is None or trace.ACTOR.get() is not None:
                 return await _original(self, *args)
             token = trace.ACTOR.set((int(user.id), _source))
+            refus: list[str] = []
+            jeton_refus = trace.REFUS.set(refus)
             try:
                 return await _original(self, *args)
             finally:
+                trace.REFUS.reset(jeton_refus)
                 trace.ACTOR.reset(token)
+                if refus:
+                    await _montrer_refus(interaction, f"🔒 {refus[0]}.")
 
         scheduled._sentrix_actor = True
         scheduled._sentrix_original = original

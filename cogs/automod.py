@@ -1824,6 +1824,7 @@ class AutoMod(commands.Cog, name="Automod"):
         db = getattr(self.bot, "db", None)
         if db is not None:
             db._sentrix_automod_change_hook = self._on_automod_setting_changed
+            db._sentrix_verrou_protections = self
 
     def _risk_value(self, guild_id: int, user_id: int) -> float:
         score, updated_at = self.risk_scores.get((guild_id, user_id), (0.0, time.monotonic()))
@@ -4897,8 +4898,11 @@ class AutoMod(commands.Cog, name="Automod"):
             # sanctionnée (mute) au lieu d'être seulement censurée.
             from utils.moderation_dataset import est_expression_de_jeu
 
-            if est_expression_de_jeu(message.content) or await self._insulte_selon_contexte(message) is False:
-                return None
+            # Excuser le mot n'excuse pas le reste : liens, arnaques et spam sont encore vérifiés.
+            jeu = est_expression_de_jeu(message.content) and self.moderation_dataset.match(message.content) is None
+            if jeu or await self._insulte_selon_contexte(message) is False:
+                word_applies = False
+        if word_applies:
             insulte = self.moderation_dataset.match(message.content)
             if insulte is not None and insulte.confidence >= 0.92:
                 return await self._delete_and_timeout(

@@ -725,7 +725,12 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
                     comptes += 1
             # Petit serveur : la moitié des salons supprimés suffit, même créés par l'auteur (tickets exclus).
             salons = sum(a == "channel_delete" for a in anciens.values())
-            rase = salons >= SUPPRESSIONS_LENTES and salons >= len(guild.channels)
+            # Même population des deux côtés : créer 50 salons vides ne masque pas l'attaque.
+            restants = sum(
+                maintenant - discord.utils.snowflake_time(c.id).timestamp() >= AGE_MIN_SUPPRESSION_LENTE_S
+                for c in guild.channels
+            )
+            rase = salons >= SUPPRESSIONS_LENTES and salons >= restants
             if comptes >= SUPPRESSIONS_LENTES or rase or len(anciens) >= SUPPRESSIONS_LENTES_SIENNES:
                 # La restauration remonte jusqu'à la première suppression, pas aux 3 dernières minutes.
                 motif = "Suppressions répétées de salons ou de rôles"

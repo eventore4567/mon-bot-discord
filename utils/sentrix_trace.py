@@ -60,6 +60,8 @@ ACTOR: contextvars.ContextVar[tuple[int | None, str] | None] = contextvars.Conte
     "sentrix_actor", default=None,
 )
 
+#: Refus à montrer à celui qui a cliqué, même si l'écran avale l'erreur (verrou_protections).
+REFUS: contextvars.ContextVar[list | None] = contextvars.ContextVar("sentrix_refus", default=None)
 
 #: Transport d'une trace qu'aucune personne n'a lancée : SentriX agit seul (AutoMod).
 AUTOMATIC = "automatique"

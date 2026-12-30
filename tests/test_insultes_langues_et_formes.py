@@ -82,7 +82,7 @@ def test_bite_est_bloque_selon_le_contexte():
         return cog._delete_and_warn.await_count == 1
 
     async def scenario():
-        for texte in ("bite", "ma bite", "BITE", "b1te", "b.i.t.e", "biiiite", "un zgeg", "+bite ma bite"):
+        for texte in ("bite", "ma bite", "BITE", "b1te", "b.i.t.e", "biiiite", "un zgeg", "+bite ma bite", "ma bite dog", "the zgeg"):
             assert await supprime(texte), texte
             assert await supprime(texte, avis=True), texte
         assert not await supprime("le prix baise encore", avis=False)
@@ -90,3 +90,21 @@ def test_bite_est_bloque_selon_le_contexte():
             assert not await supprime(texte), texte
 
     asyncio.run(scenario())
+
+
+def test_une_expression_de_jeu_n_excuse_qu_elle_meme():
+    """Revue de sécurité du 29/12/2026 : l'expression excusée faisait passer tout le message."""
+    import asyncio
+
+    from tests.test_automod_live_matrix import _base_conf, _cog, _member, _message
+
+    assert DATASET.match("je te baise au foot mdr") is None
+    assert DATASET.match("je te baise au foot sale batard") is not None
+
+    # Le mot interdit excusé, les filtres suivants (ici les invitations) tournent encore.
+    cog = _cog(_base_conf(antiinvite=1))
+    cog.blacklist_words_cache[1] = ["baise"]
+    cog.moderation_dataset = DATASET
+    asyncio.run(cog.on_message(_message(_member(), "je te baise au foot https://discord.gg/abcdef")))
+    assert cog._delete_and_warn.await_count == 1
+    assert cog._delete_and_warn.await_args.args[2] != "blacklist_word"
