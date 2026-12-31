@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 
 import discord
 
@@ -26,13 +26,23 @@ _CLE = "guild_id=? AND channel_id=? AND droit=? AND role_id=?"
 
 #: Un +unlock lancé pendant un +lock effaçait l'origine d'un rôle pas encore fermé.
 _verrous: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
-#: (salon, cible, droit, valeur posée) -> heure. Un +unlock n'efface pas ce que le +lock vient
-#: de poser : Discord peut annoncer les deux après coup.
-_recents: dict[tuple[int, int, str, bool | None], float] = {}
+#: (salon, cible, droit, valeur posée) -> heures des changements que Discord doit encore annoncer.
+#: Chacun ne couvre qu'une annonce : refaire le même changement à la main reste jugé.
+_recents: dict[tuple[int, int, str, bool | None], list[list[float]]] = {}
+#: Les écouteurs de l'anti-nuke reçoivent le même événement : une seule réponse pour tous.
+_reponses: deque[tuple[object, bool]] = deque(maxlen=50)
 _RECENT_S = 15.0
 
 
 def vient_de_sentrix(avant, apres) -> bool:
+    for vu, reponse in _reponses:
+        if vu is avant:
+            return reponse
+    _reponses.append((avant, _reconnaitre(avant, apres)))
+    return _reponses[-1][1]
+
+
+def _reconnaitre(avant, apres) -> bool:
     """Ce changement de permissions est-il exactement celui que SentriX vient de faire ?
 
     L'anti-nuke attribue un changement de permissions au dernier ``channel_update`` du
@@ -44,27 +54,41 @@ def vient_de_sentrix(avant, apres) -> bool:
     a, b = ({(c.id, d): v for c, r in s.overwrites.items() for d, v in r if v is not None} for s in (avant, apres))
     changes = [cle for cle in a.keys() | b.keys() if a.get(cle) is not b.get(cle)]
     limite = time.monotonic() - _RECENT_S
+    attendus = [
+        [h for h in _recents.get((apres.id, *cle, b.get(cle)), ()) if h[0] >= limite] for cle in changes
+    ]
+    if not changes or not all(attendus):
+        return False
+    for cle, heures in zip(changes, attendus):
+        _recents[(apres.id, *cle, b.get(cle))] = heures[1:]
+    return True
 
-    return bool(changes) and all(_recents.get((apres.id, *cle, b.get(cle)), -1e9) >= limite for cle in changes)
 
-
-def _marquer(salon_id: int, cible_id: int, droit: str, valeur: bool | None) -> None:
+def _marquer(salon_id: int, cible_id: int, droit: str, valeur: bool | None) -> list[float]:
     # discord.py énumère « view_channel » sous le nom « read_messages ».
     droit = next(nom for nom, actif in discord.Permissions(**{droit: True}) if actif)
     maintenant = time.monotonic()
-    for ancienne in [c for c, t in _recents.items() if maintenant - t > _RECENT_S]:
-        del _recents[ancienne]
-    _recents[(salon_id, cible_id, droit, valeur)] = maintenant
+    for cle in [c for c, heures in _recents.items() if not heures or maintenant - heures[-1][0] > _RECENT_S]:
+        del _recents[cle]
+    heure = [maintenant]
+    _recents.setdefault((salon_id, cible_id, droit, valeur), []).append(heure)
+    return heure
 
 
 async def _poser(salon, cible, droit: str, valeur: bool | None, raison: str) -> None:
     regle = salon.overwrites_for(cible)
+    if getattr(regle, droit) is valeur:
+        return  # Discord n'annoncerait rien
     setattr(regle, droit, valeur)
     # Une règle devenue vide est retirée, sauf @everyone qui existe toujours.
     vide = regle.is_empty() and cible != salon.guild.default_role
-    _marquer(salon.id, cible.id, droit, valeur)
-    await salon.set_permissions(cible, overwrite=None if vide else regle, reason=raison)
-    _marquer(salon.id, cible.id, droit, valeur)  # l'appel a pu attendre une limite Discord
+    heure = _marquer(salon.id, cible.id, droit, valeur)
+    try:
+        await salon.set_permissions(cible, overwrite=None if vide else regle, reason=raison)
+    except discord.HTTPException:
+        heure[0] = float("-inf")  # refusé : aucune annonce ne viendra
+        raise
+    heure[0] = time.monotonic()  # l'appel a pu attendre une limite Discord
 
 
 async def _staff(bot, guild) -> set[int]:
@@ -83,7 +107,7 @@ async def _lignes(bot, salon, droit: str) -> list:
 async def fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -> list:
     """Refuse ``droit`` à tous sauf au staff et aux bots ; renvoie les cibles que Discord a refusées.
 
-    Lève l'erreur Discord si @everyone lui-même ne peut pas être modifié.
+    Lève l'erreur Discord, sans rien laisser changé, si @everyone ou SentriX ne peut pas être modifié.
     """
     async with _verrous[salon.id]:
         return await _fermer(bot, salon, auteur, droit, raison)
@@ -172,7 +196,7 @@ async def _fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -
                 await bot.db.execute(f"UPDATE salons_fermes SET pose=? WHERE {_CLE}", (int(ligne["pose"]), *cle))
             else:
                 await bot.db.execute(f"DELETE FROM salons_fermes WHERE {_CLE}", cle)
-            if cible == everyone:
+            if cible in (everyone, guild.me):  # sans son propre accès, SentriX ne pourrait plus rouvrir
                 await _rouvrir(bot, salon, droit, raison, seulement_memorise=True)
                 raise
             refusees.append(cible)

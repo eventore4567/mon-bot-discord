@@ -6,6 +6,7 @@ explicitement continuait de voir et d'écrire dans le salon.
 from __future__ import annotations
 
 import asyncio
+import copy
 import os
 import sqlite3
 from types import SimpleNamespace
@@ -347,6 +348,11 @@ async def test_refus_de_discord_est_dit_et_ne_laisse_rien_a_moitie():
     await m.lance("hide")
     assert "Gérer les rôles" in m.cog._reply.await_args.args[1]
     assert m.salon.overwrites == avant and not await m.db.fetchall("SELECT * FROM salons_fermes")
+    # SentriX ne verrait plus le salon : rien n'est fermé.
+    m.moi.guild_permissions = discord.Permissions(manage_channels=True)
+    m.salon.refuse = {m.moi: erreur}
+    await m.lance("hide")
+    assert m.salon.overwrites == avant and not await m.db.fetchall("SELECT * FROM salons_fermes")
 
 
 @pytest.mark.asyncio
@@ -356,7 +362,9 @@ async def test_l_anti_nuke_ne_punit_pas_l_auteur_du_verrouillage(fermer, ouvrir,
     from cogs.antinuke_emergency_v55 import AntiNukeEmergencyV55
     from cogs.antinuke_rollback import AntiNukeRollback
     from cogs.automod import AutoMod
+    from utils import fermeture_salon
 
+    fermeture_salon._recents.clear()  # les autres tests ferment le même salon 500
     m = _monde(droit)
     etat = lambda nom="g": SimpleNamespace(  # noqa: E731
         id=500, guild=m.salon.guild, name=nom, category_id=None, overwrites=m.salon.overwrites, edit=AsyncMock(),
@@ -400,6 +408,28 @@ async def test_l_anti_nuke_ne_punit_pas_l_auteur_du_verrouillage(fermer, ouvrir,
         await prevenir(avant, apres)
     automod.punish_nuker.assert_not_awaited()
     contexte["_record"].assert_not_awaited()
+
+    # Le même changement refait à la main dans les 15 s est jugé.
+    avant, apres = recus[0]
+    await prevenir(copy.copy(avant), apres)
+    automod.punish_nuker.assert_awaited()
+    assert contexte["_record"].await_count == 2
+    automod.punish_nuker.reset_mock()
+    contexte["_record"].reset_mock()
+
+    # Une fermeture refusée par Discord ne couvre pas la même faite à la main.
+    m.salon.refuse = {m.membre: discord.Forbidden(SimpleNamespace(status=403, reason="x"), "non")}
+    await m.lance(fermer)
+    m.salon.refuse = {}
+    avant = etat()
+    regle = m.salon.overwrites_for(m.membre)
+    setattr(regle, droit, False)
+    m.salon.regles[m.membre] = regle
+    contexte["_record"].reset_mock()
+    await prevenir(avant, etat())
+    assert contexte["_record"].await_count == 2
+    automod.punish_nuker.reset_mock()
+    contexte["_record"].reset_mock()
 
     # Un raideur qui touche une autre permission juste après reste compté.
     avant = etat()
