@@ -26,8 +26,9 @@ _CLE = "guild_id=? AND channel_id=? AND droit=? AND role_id=?"
 
 #: Un +unlock lancé pendant un +lock effaçait l'origine d'un rôle pas encore fermé.
 _verrous: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
-#: (salon, cible, droit) -> (valeur posée, heure)
-_recents: dict[tuple[int, int, str], tuple[bool | None, float]] = {}
+#: (salon, cible, droit, valeur posée) -> heure. Un +unlock n'efface pas ce que le +lock vient
+#: de poser : Discord peut annoncer les deux après coup.
+_recents: dict[tuple[int, int, str, bool | None], float] = {}
 _RECENT_S = 15.0
 
 
@@ -44,20 +45,16 @@ def vient_de_sentrix(avant, apres) -> bool:
     changes = [cle for cle in a.keys() | b.keys() if a.get(cle) is not b.get(cle)]
     limite = time.monotonic() - _RECENT_S
 
-    def pose_ici(cle) -> bool:
-        valeur, heure = _recents.get((apres.id, *cle), (None, -1e9))
-        return heure >= limite and valeur is b.get(cle)
-
-    return bool(changes) and all(map(pose_ici, changes))
+    return bool(changes) and all(_recents.get((apres.id, *cle, b.get(cle)), -1e9) >= limite for cle in changes)
 
 
 def _marquer(salon_id: int, cible_id: int, droit: str, valeur: bool | None) -> None:
     # discord.py énumère « view_channel » sous le nom « read_messages ».
     droit = next(nom for nom, actif in discord.Permissions(**{droit: True}) if actif)
     maintenant = time.monotonic()
-    for ancienne in [c for c, (_, t) in _recents.items() if maintenant - t > _RECENT_S]:
+    for ancienne in [c for c, t in _recents.items() if maintenant - t > _RECENT_S]:
         del _recents[ancienne]
-    _recents[(salon_id, cible_id, droit)] = (valeur, maintenant)
+    _recents[(salon_id, cible_id, droit, valeur)] = maintenant
 
 
 async def _poser(salon, cible, droit: str, valeur: bool | None, raison: str) -> None:
@@ -195,6 +192,8 @@ async def _rouvrir(bot, salon, droit: str, raison: str, *, seulement_memorise: b
     # @everyone d'abord, SentriX en dernier : il garde l'accès jusqu'au bout.
     for ligne in sorted(lignes, key=lambda l: (int(l["role_id"]) != guild.id, int(l["role_id"]) == guild.me.id)):
         ident, avant = int(ligne["role_id"]), int(ligne["avant"])
+        if refusees and ident == guild.me.id:
+            break  # SentriX garde l'accès : sans lui, la prochaine tentative échouerait
         regle = next((r for c, r in salon.overwrites.items() if c.id == ident), None)
         # Changé ou retiré à la main depuis : la décision du staff est gardée.
         if regle is not None and getattr(regle, droit) is bool(ligne["pose"]):

@@ -286,7 +286,7 @@ async def fake_request(self, route, *, files=None, form=None, **kwargs):
     if re.match(r"/channels/\d+$", path):
         if method == "DELETE":
             return {"id": str(channel_id), "type": 0, "name": "supprime", "guild_id": str(GID)}
-        if method == "PATCH":
+        if method in ("GET", "PATCH"):
             return {"id": str(channel_id), "type": 0, "name": (js or {}).get("name") or "general", "position": 0,
                     "permission_overwrites": [], "nsfw": False, "parent_id": None, "guild_id": str(GID)}
         return None

@@ -280,6 +280,20 @@ async def test_ouverture_lancee_pendant_la_fermeture():
 
 
 @pytest.mark.asyncio
+async def test_sentrix_garde_l_acces_tant_que_tout_n_est_pas_rouvert():
+    m = _monde("view_channel")
+    m.moi.guild_permissions = discord.Permissions(manage_channels=True)
+    avant = m.salon.overwrites
+    await m.lance("hide")
+    m.salon.refuse = {m.membre: discord.Forbidden(SimpleNamespace(status=403, reason="x"), "non")}
+    await m.lance("show")
+    assert m.lit(m.membre) is False and m.lit(m.moi) is True
+    m.salon.refuse = {}
+    await m.lance("show")
+    assert m.salon.overwrites == avant
+
+
+@pytest.mark.asyncio
 async def test_role_staff_configure_epargne():
     m = _monde("send_messages")
     m.db.mod_role = m.membre.id
@@ -371,6 +385,19 @@ async def test_l_anti_nuke_ne_punit_pas_l_auteur_du_verrouillage(fermer, ouvrir,
     m.salon.set_permissions = poser_et_prevenir
     await m.lance(fermer)
     await m.lance(ouvrir)
+    # Mêmes événements annoncés par Discord seulement après les deux commandes.
+    recus, prevenir_vrai = [], prevenir
+
+    async def noter(avant, apres):
+        recus.append((avant, apres))
+
+    prevenir = noter
+    await m.lance(fermer)
+    await m.lance(ouvrir)
+    prevenir = prevenir_vrai
+    assert recus
+    for avant, apres in recus:
+        await prevenir(avant, apres)
     automod.punish_nuker.assert_not_awaited()
     contexte["_record"].assert_not_awaited()
 
