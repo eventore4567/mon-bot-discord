@@ -51,11 +51,13 @@ def vient_de_sentrix(avant, apres) -> bool:
     return bool(changes) and all(map(pose_ici, changes))
 
 
-def _marquer(cle: tuple[int, int, str], valeur: bool | None) -> None:
+def _marquer(salon_id: int, cible_id: int, droit: str, valeur: bool | None) -> None:
+    # discord.py énumère « view_channel » sous le nom « read_messages ».
+    droit = next(nom for nom, actif in discord.Permissions(**{droit: True}) if actif)
     maintenant = time.monotonic()
     for ancienne in [c for c, (_, t) in _recents.items() if maintenant - t > _RECENT_S]:
         del _recents[ancienne]
-    _recents[cle] = (valeur, maintenant)
+    _recents[(salon_id, cible_id, droit)] = (valeur, maintenant)
 
 
 async def _poser(salon, cible, droit: str, valeur: bool | None, raison: str) -> None:
@@ -63,9 +65,9 @@ async def _poser(salon, cible, droit: str, valeur: bool | None, raison: str) -> 
     setattr(regle, droit, valeur)
     # Une règle devenue vide est retirée, sauf @everyone qui existe toujours.
     vide = regle.is_empty() and cible != salon.guild.default_role
-    _marquer((salon.id, cible.id, droit), valeur)
+    _marquer(salon.id, cible.id, droit, valeur)
     await salon.set_permissions(cible, overwrite=None if vide else regle, reason=raison)
-    _marquer((salon.id, cible.id, droit), valeur)  # l'appel a pu attendre une limite Discord
+    _marquer(salon.id, cible.id, droit, valeur)  # l'appel a pu attendre une limite Discord
 
 
 async def _cache_a_jour(salon, droit: str, attendus: list) -> None:

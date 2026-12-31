@@ -311,13 +311,14 @@ async def test_refus_de_discord_est_dit_et_ne_laisse_rien_a_moitie():
 
 
 @pytest.mark.asyncio
-async def test_l_anti_nuke_ne_punit_pas_l_auteur_du_verrouillage():
+@pytest.mark.parametrize("fermer,ouvrir,droit", CAS)
+async def test_l_anti_nuke_ne_punit_pas_l_auteur_du_verrouillage(fermer, ouvrir, droit):
     """Le journal attribue la modification au dernier qui a renommé le salon : le modérateur."""
     from cogs.antinuke_emergency_v55 import AntiNukeEmergencyV55
     from cogs.antinuke_rollback import AntiNukeRollback
     from cogs.automod import AutoMod
 
-    m = _monde("send_messages")
+    m = _monde(droit)
     etat = lambda nom="g": SimpleNamespace(  # noqa: E731
         id=500, guild=m.salon.guild, name=nom, category_id=None, overwrites=m.salon.overwrites, edit=AsyncMock(),
     )
@@ -343,8 +344,8 @@ async def test_l_anti_nuke_ne_punit_pas_l_auteur_du_verrouillage():
         await prevenir(avant, etat())
 
     m.salon.set_permissions = poser_et_prevenir
-    await m.lance("lock")
-    await m.lance("unlock")
+    await m.lance(fermer)
+    await m.lance(ouvrir)
     automod.punish_nuker.assert_not_awaited()
     contexte["_record"].assert_not_awaited()
 
