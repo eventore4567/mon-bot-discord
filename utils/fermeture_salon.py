@@ -26,28 +26,36 @@ _CLE = "guild_id=? AND channel_id=? AND droit=? AND role_id=?"
 
 #: Un +unlock lancé pendant un +lock effaçait l'origine d'un rôle pas encore fermé.
 _verrous: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
-_recents: dict[int, float] = {}
+#: (salon, cible, droit) -> (valeur posée, heure)
+_recents: dict[tuple[int, int, str], tuple[bool | None, float]] = {}
 _RECENT_S = 15.0
 
 
 def vient_de_sentrix(avant, apres) -> bool:
-    """Ces permissions viennent-elles d'être changées ici ?
+    """Ce changement de permissions est-il exactement celui que SentriX vient de faire ?
 
     L'anti-nuke attribue un changement de permissions au dernier ``channel_update`` du
     journal : le modérateur qui a renommé le salon avant son +lock passait pour un raideur.
+    Toute autre cible, permission ou valeur reste jugée par l'anti-nuke.
     """
-    return (
-        avant.name == apres.name
-        and getattr(avant, "category_id", None) == getattr(apres, "category_id", None)
-        and time.monotonic() - _recents.get(apres.id, -1e9) <= _RECENT_S
-    )
+    if avant.name != apres.name or getattr(avant, "category_id", None) != getattr(apres, "category_id", None):
+        return False
+    a, b = ({(c.id, d): v for c, r in s.overwrites.items() for d, v in r if v is not None} for s in (avant, apres))
+    changes = [cle for cle in a.keys() | b.keys() if a.get(cle) is not b.get(cle)]
+    limite = time.monotonic() - _RECENT_S
+
+    def pose_ici(cle) -> bool:
+        valeur, heure = _recents.get((apres.id, *cle), (None, -1e9))
+        return heure >= limite and valeur is b.get(cle)
+
+    return bool(changes) and all(map(pose_ici, changes))
 
 
-def _marquer(salon_id: int) -> None:
+def _marquer(cle: tuple[int, int, str], valeur: bool | None) -> None:
     maintenant = time.monotonic()
-    for ancien in [i for i, t in _recents.items() if maintenant - t > _RECENT_S]:
-        del _recents[ancien]
-    _recents[salon_id] = maintenant
+    for ancienne in [c for c, (_, t) in _recents.items() if maintenant - t > _RECENT_S]:
+        del _recents[ancienne]
+    _recents[cle] = (valeur, maintenant)
 
 
 async def _poser(salon, cible, droit: str, valeur: bool | None, raison: str) -> None:
@@ -55,9 +63,9 @@ async def _poser(salon, cible, droit: str, valeur: bool | None, raison: str) -> 
     setattr(regle, droit, valeur)
     # Une règle devenue vide est retirée, sauf @everyone qui existe toujours.
     vide = regle.is_empty() and cible != salon.guild.default_role
-    _marquer(salon.id)
+    _marquer((salon.id, cible.id, droit), valeur)
     await salon.set_permissions(cible, overwrite=None if vide else regle, reason=raison)
-    _marquer(salon.id)  # l'appel a pu attendre une limite Discord
+    _marquer((salon.id, cible.id, droit), valeur)  # l'appel a pu attendre une limite Discord
 
 
 async def _staff(bot, guild) -> set[int]:

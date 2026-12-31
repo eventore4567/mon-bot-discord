@@ -311,10 +311,18 @@ async def test_l_anti_nuke_ne_punit_pas_l_auteur_du_verrouillage():
     automod.punish_nuker.assert_not_awaited()
     contexte["_record"].assert_not_awaited()
 
-    # Un vrai renommage dans le même salon reste compté.
-    await prevenir(etat(), etat("nuked"))
+    # Un raideur qui touche une autre permission juste après reste compté.
+    avant = etat()
+    m.salon.regles[m.everyone] = OW(mention_everyone=True)
+    await prevenir(avant, etat())
     automod.punish_nuker.assert_awaited()
     assert contexte["_record"].await_count == 2
+    automod.punish_nuker.reset_mock()
+
+    # Un vrai renommage dans le même salon aussi.
+    await prevenir(etat(), etat("nuked"))
+    automod.punish_nuker.assert_awaited()
+    assert contexte["_record"].await_count == 4
 
 
 def test_unhide_existe_en_plus_et_en_slash():
