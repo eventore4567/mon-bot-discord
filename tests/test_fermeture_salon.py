@@ -240,15 +240,22 @@ async def test_ouverture_lancee_pendant_la_fermeture():
     m = _monde("send_messages")
     avant, poser = m.salon.overwrites, m.salon.set_permissions
 
-    async def lent(cible, **k):
-        await asyncio.sleep(0.02 if m.salon.regles[m.everyone].send_messages is None else 0.005)
+    membre_en_cours, continuer = asyncio.Event(), asyncio.Event()
+
+    async def bloque_sur_membre(cible, **k):
+        if cible is m.membre and k["overwrite"].send_messages is False:
+            membre_en_cours.set()
+            await continuer.wait()
         await poser(cible, **k)
 
-    m.salon.set_permissions = lent
+    m.salon.set_permissions = bloque_sur_membre
     fermeture = asyncio.create_task(m.lance("lock"))
-    await asyncio.sleep(0.023)
-    assert m.lit(m.everyone) is False
-    await asyncio.gather(fermeture, m.lance("unlock"))
+    await asyncio.wait_for(membre_en_cours.wait(), 10)
+    ouverture = asyncio.create_task(m.lance("unlock"))
+    for _ in range(50):
+        await asyncio.sleep(0)  # laisse +unlock aller aussi loin qu'il le peut
+    continuer.set()
+    await asyncio.gather(fermeture, ouverture)
     assert m.salon.overwrites == avant
     await m.lance("lock")
     assert m.lit(m.membre) is False
