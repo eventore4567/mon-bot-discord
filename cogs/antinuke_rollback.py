@@ -244,9 +244,8 @@ class AntiNukeRollback(commands.Cog, name=_COG_NAME):
         before: discord.abc.GuildChannel,
         after: discord.abc.GuildChannel,
     ):
-        # L'AutoMod historique compte déjà les renommages. Ici on journalise l'état avant
-        # modification. Si seules les permissions changent, on les compte aussi afin qu'un
-        # attaquant ne puisse pas rendre tous les salons publics/privés sans être détecté.
+        # Ici on journalise seulement l'état avant modification. automod.py compte les renommages
+        # et les permissions : comptées ici aussi, deux modifications suffisaient pour un ban.
         name_changed = before.name != after.name
         overwrites_changed = before.overwrites != after.overwrites
         if not name_changed and not overwrites_changed:
@@ -254,7 +253,7 @@ class AntiNukeRollback(commands.Cog, name=_COG_NAME):
         if fermeture_salon.vient_de_sentrix(before, after):
             return
 
-        automod, actor = await self._antinuke_context(
+        _automod, actor = await self._antinuke_context(
             after.guild, discord.AuditLogAction.channel_update, after.id
         )
         if actor is None:
@@ -266,18 +265,6 @@ class AntiNukeRollback(commands.Cog, name=_COG_NAME):
             after.id,
             _update_snapshot(before),
         )
-
-        # Évite le double comptage d'un renommage : automod.py le compte déjà.
-        if overwrites_changed and not name_changed:
-            try:
-                if await automod.record_nuke_action(after.guild, actor.id):
-                    await automod.punish_nuker(
-                        after.guild,
-                        actor.id,
-                        "Modification massive des permissions de salons",
-                    )
-            except Exception:
-                logger.exception("Échec du déclenchement anti-nuke sur permissions de salons.")
 
     def _restore_overwrites(self, guild: discord.Guild, raw: list[dict] | None) -> dict:
         overwrites: dict = {}
