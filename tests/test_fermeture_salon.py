@@ -94,6 +94,7 @@ def _monde(droit, everyone=None):
         m.muet: OW(**{droit: False}), m.staff: OW(**{droit: True}), m.role_bot: OW(**{droit: True}),
         m.invite: OW(**{droit: True}),
     })
+    guild.fetch_channel = AsyncMock(side_effect=lambda _id: m.salon)
     m.db = _Base()
     m.cog = object.__new__(Moderation)
     m.cog.bot = SimpleNamespace(db=m.db)
@@ -188,11 +189,12 @@ async def test_staff_qui_n_avait_acces_que_par_un_role_ferme_le_garde():
     """Salon privé ouvert à « Membre » : le rôle staff seul n'y a rien (Codex, PR 835)."""
     m = _monde("view_channel", False)
     m.salon.regles.pop(m.staff)
-    m.staff.members = [m.auteur]
+    m.salon.regles.pop(m.role_bot)
+    m.staff.members, m.role_bot.members = [m.auteur, _membre(95, m.staff)], [_membre(96, m.role_bot, bot=True)]
     m.salon.permissions_for = lambda x: discord.Permissions(manage_channels=True, view_channel=x is not m.staff)
     avant = m.salon.overwrites
     await m.lance("hide")
-    assert m.lit(m.membre) is False and m.lit(m.staff) is True and m.auteur not in m.salon.overwrites
+    assert m.lit(m.membre) is False and m.lit(m.staff) is True and m.lit(m.role_bot) is True
     await m.lance("show")
     assert m.salon.overwrites == avant
 
@@ -217,21 +219,37 @@ async def test_un_moderateur_muet_ne_retrouve_pas_la_parole():
 
 @pytest.mark.asyncio
 async def test_commandes_collees_malgre_un_cache_en_retard():
+    """Le salon en cache reste figé : seule la lecture chez Discord dit vrai (Codex, PR 835)."""
     m = _monde("send_messages")
-    avant, poser = m.salon.overwrites, m.salon.set_permissions
-
-    async def en_retard(cible, **k):
-        async def plus_tard():
-            await asyncio.sleep(0.1)
-            await poser(cible, **k)
-
-        m.taches = [*getattr(m, "taches", []), asyncio.create_task(plus_tard())]
-
-    m.salon.set_permissions = en_retard
+    avant = m.salon.overwrites
+    m.ctx.channel = _Salon(m.salon.guild, m.salon.regles)
+    m.ctx.channel.set_permissions = m.salon.set_permissions
     await m.lance("lock")
     assert m.lit(m.membre) is False
     await m.lance("unlock")
+    assert m.salon.overwrites == avant and not await m.db.fetchall("SELECT * FROM salons_fermes")
+
+
+@pytest.mark.asyncio
+async def test_membre_parti_avec_une_autorisation_est_ferme_aussi():
+    m = _monde("view_channel")
+    parti = Mock(spec=discord.User, id=97, bot=False)
+    m.cog.bot.fetch_user = AsyncMock(return_value=parti)
+    objet = discord.Object(97, type=discord.User)
+    m.salon.regles[objet] = OW(view_channel=True)
+    poser = m.salon.set_permissions
+    m.salon.set_permissions = lambda c, **k: poser(objet if c is parti else c, **k)
+    lire = m.salon.overwrites_for
+    m.salon.overwrites_for = lambda c: lire(objet if c is parti else c)
+    avant = m.salon.overwrites
+    await m.lance("hide")
+    assert m.salon.overwrites[objet].view_channel is False
+    await m.lance("show")
     assert m.salon.overwrites == avant
+    # Compte supprimé depuis : la commande ne doit pas annoncer un échec à chaque fois.
+    m.cog.bot.fetch_user.side_effect = discord.NotFound(SimpleNamespace(status=404, reason="x"), "non")
+    await m.lance("hide")
+    assert "caché" in m.cog._reply.await_args.args[1]
 
 
 @pytest.mark.asyncio

@@ -70,15 +70,6 @@ async def _poser(salon, cible, droit: str, valeur: bool | None, raison: str) -> 
     _marquer(salon.id, cible.id, droit, valeur)  # l'appel a pu attendre une limite Discord
 
 
-async def _cache_a_jour(salon, droit: str, attendus: list) -> None:
-    """Attend (2 s au plus) que Discord nous ait renvoyé nos changements : la commande suivante lit ce cache."""
-    limite = time.monotonic() + 2
-    while time.monotonic() < limite and any(
-        getattr(salon.overwrites_for(cible), droit) is not valeur for cible, valeur in attendus
-    ):
-        await asyncio.sleep(0.05)
-
-
 async def _staff(bot, guild) -> set[int]:
     conf = await bot.db.get_guild_config(guild.id)
     mod_role = int((conf["mod_role"] if conf else 0) or 0)
@@ -109,6 +100,7 @@ async def rouvrir(bot, salon, droit: str, raison: str) -> list:
 
 async def _fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -> list:
     guild = salon.guild
+    salon = await guild.fetch_channel(salon.id)  # le cache peut dater d'avant la commande précédente
     everyone = guild.default_role
     staff = await _staff(bot, guild)
 
@@ -120,14 +112,14 @@ async def _fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -
             getattr(salon.overwrites_for(c), droit) for c in (membre, *(r for r in membre.roles if r.id in staff))
         )
 
-    # Le staff qui n'avait accès que par @everyone ou « Membre » le perdrait avec eux. Une
+    # Staff et bots qui n'avaient accès que par @everyone ou « Membre » le perdraient avec eux. Une
     # autorisation de rôle l'emporte sur un refus : si un seul de ses membres est privé du
     # droit (rôle Muet), le rôle n'est pas autorisé, seuls ceux qui l'avaient le sont.
     a_garder: dict = {}
     for role in guild.roles:
-        if role.id not in staff or role.is_bot_managed() or getattr(salon.overwrites_for(role), droit) is not None:
+        if role.id not in staff or getattr(salon.overwrites_for(role), droit) is not None:
             continue
-        menaces = [m for m in role.members if a_le_droit(m) and not garde_acces(m)]
+        menaces = [m for m in role.members if m not in (guild.me, auteur) and a_le_droit(m) and not garde_acces(m)]
         if menaces and all(a_le_droit(m) for m in role.members):
             a_garder[role] = None
         else:
@@ -135,11 +127,9 @@ async def _fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -
 
     # SentriX et l'auteur gardent l'accès qu'ils ont, sinon personne ne pourrait rouvrir d'ici.
     # shortcut: un auteur retiré du staff garde cet accès jusqu'à la réouverture du salon.
-    cibles = [
-        (m, True) for m in (guild.me, auteur)
-        if a_le_droit(m) and not garde_acces(m) and not any(c in a_garder for c in (m, *m.roles))
-    ]
+    cibles = [(m, True) for m in (guild.me, auteur) if a_le_droit(m) and not garde_acces(m)]
     cibles.append((everyone, False))
+    refusees = []
     for cible, regle in salon.overwrites.items():
         if not getattr(regle, droit) or cible in (everyone, guild.me, auteur) or cible in a_garder:
             continue
@@ -148,13 +138,20 @@ async def _fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -
         elif isinstance(cible, discord.Member):
             exempte = cible.bot or any(r.id in staff for r in cible.roles)
         else:
-            continue  # membre parti du serveur
+            # Membre parti : son autorisation l'attendrait à son retour, salon fermé ou non.
+            try:
+                cible = await bot.fetch_user(cible.id)
+            except discord.NotFound:
+                continue  # compte supprimé : il ne reviendra pas
+            except discord.HTTPException:
+                refusees.append(cible)
+                continue
+            exempte = cible.bot
         if not exempte:
             cibles.append((cible, False))
     cibles += [(role, True) for role in a_garder]
 
     await bot.db.execute(_SCHEMA)
-    refusees = []
     lignes = {int(l["role_id"]): l for l in await _lignes(bot, salon, droit)}
     for cible, voulu in cibles:
         cle = (guild.id, salon.id, droit, cible.id)
@@ -182,36 +179,34 @@ async def _fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -
                 await _rouvrir(bot, salon, droit, raison, seulement_memorise=True)
                 raise
             refusees.append(cible)
-    await _cache_a_jour(salon, droit, [c for c in cibles if c[0] not in refusees])
     return refusees
 
 
 async def _rouvrir(bot, salon, droit: str, raison: str, *, seulement_memorise: bool = False) -> list:
     guild = salon.guild
+    salon = await guild.fetch_channel(salon.id)
     await bot.db.execute(_SCHEMA)
     lignes = await _lignes(bot, salon, droit)
     if not lignes and not seulement_memorise:
         # Fermé avant le 31/12/2026, ou à la main : ancien comportement.
         await _poser(salon, guild.default_role, droit, None, raison)
         return []
-    refusees, attendus = [], []
+    refusees = []
     # @everyone d'abord, SentriX en dernier : il garde l'accès jusqu'au bout.
     for ligne in sorted(lignes, key=lambda l: (int(l["role_id"]) != guild.id, int(l["role_id"]) == guild.me.id)):
         ident, avant = int(ligne["role_id"]), int(ligne["avant"])
         regle = next((r for c, r in salon.overwrites.items() if c.id == ident), None)
-        # Changé ou retiré à la main depuis : la décision du staff est gardée. Après un échec
-        # à l'instant, le cache n'a pas encore nos propres changements : tout est défait.
-        if seulement_memorise or (regle is not None and getattr(regle, droit) is bool(ligne["pose"])):
+        # Changé ou retiré à la main depuis : la décision du staff est gardée.
+        if regle is not None and getattr(regle, droit) is bool(ligne["pose"]):
             cible = guild.get_role(ident) or guild.get_member(ident)
             try:
                 # Membre parti : sa règle reste dans le salon et reviendrait avec lui.
                 cible = cible or await bot.fetch_user(ident)
-                valeur = None if avant < 0 else bool(avant)
-                await _poser(salon, cible, droit, valeur, raison)
-                attendus.append((cible, valeur))
+                await _poser(salon, cible, droit, None if avant < 0 else bool(avant), raison)
+            except discord.NotFound:
+                pass  # compte supprimé : plus rien à rendre
             except discord.HTTPException:
                 refusees.append(cible or discord.Object(ident))
                 continue  # la ligne reste : une nouvelle tentative finira le travail
         await bot.db.execute(f"DELETE FROM salons_fermes WHERE {_CLE}", (guild.id, salon.id, droit, ident))
-    await _cache_a_jour(salon, droit, attendus)
     return refusees
