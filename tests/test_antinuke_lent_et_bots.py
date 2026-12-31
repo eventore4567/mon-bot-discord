@@ -188,6 +188,30 @@ def test_un_changement_de_permissions_compte_une_seule_fois(bot, raid, rang):
     assert rollback._record.await_count == rang  # l'état d'avant reste noté, pour la restauration
 
 
+@pytest.mark.parametrize("bot,raid,rang", [(False, False, 3), (True, False, 3), (False, True, 2)])
+def test_un_changement_de_nom_du_serveur_compte_une_seule_fois(bot, raid, rang):
+    """31/12/2026 : AutoMod et Security V2 le comptaient tous les deux, ban au deuxième."""
+    lien, automod, _r, guild = _monde(bot=bot)
+    v2 = SimpleNamespace(bot=lien)
+
+    def serveur(nom):
+        return SimpleNamespace(**{**vars(guild), "name": nom})
+
+    async def scenario():
+        for n in range(1, 6):
+            avant, apres = serveur(f"nom {n}"), serveur(f"nom {n + 1}")
+            await automod.on_guild_update(avant, apres)
+            await security_v2_runtime.SecurityV2Runtime.on_guild_update(v2, avant, apres)
+            if automod.punish_nuker.await_count:
+                return n
+
+    with patch.object(raid_mode, "actif", return_value=raid), patch.object(
+        security_v2_runtime, "_record_rollback", AsyncMock()
+    ) as journal:
+        assert asyncio.run(scenario()) == rang
+    assert journal.await_count == rang  # l'ancien nom reste noté, pour la restauration
+
+
 def test_bot_de_tickets_qui_ferme_ses_propres_salons_n_est_pas_sanctionne():
     siens = [_id(30 * JOUR, n) for n in range(15)]
     assert _supprimer(_monde(bot=True, creations=siens), siens) == 0

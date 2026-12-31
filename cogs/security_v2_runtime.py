@@ -370,7 +370,8 @@ class SecurityV2Runtime(commands.Cog, name=_COG_NAME):
     async def on_guild_update(self, before: discord.Guild, after: discord.Guild):
         if before.name == after.name:
             return
-        automod, actor = await _security_context(
+        # Journalisé seulement : automod.py compte déjà ce changement (_garde_identite_serveur).
+        _automod, actor = await _security_context(
             self.bot, after, discord.AuditLogAction.guild_update, after.id
         )
         if actor is None:
@@ -383,11 +384,6 @@ class SecurityV2Runtime(commands.Cog, name=_COG_NAME):
             after.id,
             {"name": before.name},
         )
-        try:
-            if await automod.record_nuke_action(after, actor.id):
-                await automod.punish_nuker(after, actor.id, "Modification massive du serveur")
-        except Exception:
-            logger.exception("Security V2 : déclenchement guild_update impossible.")
 
     @commands.Cog.listener()
     async def on_webhooks_update(self, channel: discord.abc.GuildChannel):
