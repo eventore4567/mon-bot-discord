@@ -160,6 +160,34 @@ def test_une_suppression_compte_sur_toute_la_duree_reglee(fenetre, rang):
     assert _renommer(monde, 8) == rang
 
 
+@pytest.mark.parametrize("bot,raid,rang", [(False, False, 3), (True, False, 3), (False, True, 2)])
+def test_un_changement_de_permissions_compte_une_seule_fois(bot, raid, rang):
+    """31/12/2026 : AutoMod et AntiNukeRollback le comptaient tous les deux, ban au deuxième."""
+    from cogs.antinuke_rollback import AntiNukeRollback
+
+    lien, automod, _r, guild = _monde(bot=bot)
+    rollback = AntiNukeRollback(lien)
+    rollback._record = AsyncMock()
+    role = discord.Object(1)
+
+    def salon(n, regles):
+        return SimpleNamespace(id=n, name="salon", guild=guild, overwrites=regles, category_id=None, edit=AsyncMock())
+
+    async def scenario():
+        for n in range(1, 6):
+            avant, apres = salon(n, {}), salon(n, {role: discord.PermissionOverwrite(send_messages=False)})
+            await automod.on_guild_channel_update(avant, apres)
+            await rollback.on_guild_channel_update(avant, apres)
+            if automod.punish_nuker.await_count:
+                return n
+
+    with patch.object(raid_mode, "actif", return_value=raid), patch(
+        "cogs.antinuke_rollback._update_snapshot", return_value={}
+    ):
+        assert asyncio.run(scenario()) == rang
+    assert rollback._record.await_count == rang  # l'état d'avant reste noté, pour la restauration
+
+
 def test_bot_de_tickets_qui_ferme_ses_propres_salons_n_est_pas_sanctionne():
     siens = [_id(30 * JOUR, n) for n in range(15)]
     assert _supprimer(_monde(bot=True, creations=siens), siens) == 0
