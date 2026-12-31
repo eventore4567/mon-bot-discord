@@ -52,7 +52,7 @@ from discord.ext import commands
 
 import config
 from database.db import PRIMARY_CREATOR_ID
-from utils import audit_entries
+from utils import audit_entries, fermeture_salon
 from utils import config_journal, verrou_protections
 from utils import embeds, checks, helpers, log_service, text_normalization, ai_service, veille_ia
 from utils import lookalike_domains
@@ -8005,6 +8005,8 @@ class AutoMod(commands.Cog, name="Automod"):
         # complètement inaperçu par l'anti-nuke (qui ne regardait que les suppressions).
         overwrites_changed = before.overwrites != after.overwrites
         if before.name == after.name and not overwrites_changed:
+            return
+        if fermeture_salon.vient_de_sentrix(before, after):
             return
         conf = await self.get_automod_cached(after.guild.id)
         if not conf or not conf["antinuke"]:

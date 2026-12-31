@@ -26,7 +26,7 @@ from types import MethodType
 import discord
 from discord.ext import commands
 
-from utils import embeds
+from utils import embeds, fermeture_salon
 
 logger = logging.getLogger("bot.antinuke.rollback")
 _COG_NAME = "AntiNukeRollback"
@@ -250,6 +250,8 @@ class AntiNukeRollback(commands.Cog, name=_COG_NAME):
         name_changed = before.name != after.name
         overwrites_changed = before.overwrites != after.overwrites
         if not name_changed and not overwrites_changed:
+            return
+        if fermeture_salon.vient_de_sentrix(before, after):
             return
 
         automod, actor = await self._antinuke_context(

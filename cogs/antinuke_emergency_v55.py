@@ -27,7 +27,7 @@ from discord.ext import commands
 
 from utils import audit_entries
 from utils.sliding_window import FenetreGlissante
-from utils import coffre_messages, empreinte_serveur, sentrix_trace
+from utils import coffre_messages, empreinte_serveur, fermeture_salon, sentrix_trace
 from utils import embeds
 
 logger = logging.getLogger("bot.security.antinuke-v55")
@@ -945,6 +945,8 @@ class AntiNukeEmergencyV55(commands.Cog, name=_COG_NAME):
             and before.overwrites == after.overwrites
             and getattr(before, "category_id", None) == getattr(after, "category_id", None)
         ):
+            return
+        if fermeture_salon.vient_de_sentrix(before, after):
             return
         snapshot = _channel_update_snapshot(before)
         snapshot["_t"] = time.time()  # ordre réel, même si l'enregistrement est différé
