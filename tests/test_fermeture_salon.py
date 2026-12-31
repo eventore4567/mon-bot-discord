@@ -198,6 +198,43 @@ async def test_staff_qui_n_avait_acces_que_par_un_role_ferme_le_garde():
 
 
 @pytest.mark.asyncio
+async def test_un_moderateur_muet_ne_retrouve_pas_la_parole():
+    """Discord applique les autorisations de rôle après les refus : autoriser le rôle staff démuterait."""
+    m = _monde("send_messages")
+    m.salon.regles.pop(m.staff)
+    puni = _membre(94, m.staff, m.muet)
+    m.staff.members = [m.auteur, puni]
+    m.salon.permissions_for = lambda x: discord.Permissions(manage_channels=True, send_messages=x is not puni)
+    membres = {94: puni, 92: m.auteur, 91: m.invite, 90: m.moi}
+    m.salon.guild.get_member = membres.get
+    avant = m.salon.overwrites
+    await m.lance("lock")
+    assert m.staff not in m.salon.overwrites and puni not in m.salon.overwrites
+    assert m.lit(m.auteur) is True and m.lit(m.membre) is False
+    await m.lance("unlock")
+    assert m.salon.overwrites == avant
+
+
+@pytest.mark.asyncio
+async def test_commandes_collees_malgre_un_cache_en_retard():
+    m = _monde("send_messages")
+    avant, poser = m.salon.overwrites, m.salon.set_permissions
+
+    async def en_retard(cible, **k):
+        async def plus_tard():
+            await asyncio.sleep(0.1)
+            await poser(cible, **k)
+
+        m.taches = [*getattr(m, "taches", []), asyncio.create_task(plus_tard())]
+
+    m.salon.set_permissions = en_retard
+    await m.lance("lock")
+    assert m.lit(m.membre) is False
+    await m.lance("unlock")
+    assert m.salon.overwrites == avant
+
+
+@pytest.mark.asyncio
 async def test_ouverture_lancee_pendant_la_fermeture():
     """Sans attente, +unlock effaçait l'origine de « Membre » avant sa fermeture (Codex, PR 835)."""
     m = _monde("send_messages")
