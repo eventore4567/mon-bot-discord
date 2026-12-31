@@ -6,6 +6,8 @@ chaque cible est gardé en base, pour que +unlock / +unhide le remettent tel que
 """
 from __future__ import annotations
 
+import time
+
 import discord
 
 from utils.channel_profiles import is_staff_role
@@ -14,10 +16,34 @@ from utils.channel_profiles import is_staff_role
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS salons_fermes ("
     "guild_id INTEGER NOT NULL, channel_id INTEGER NOT NULL, droit TEXT NOT NULL, "
-    "role_id INTEGER NOT NULL, avant INTEGER NOT NULL, "
+    "role_id INTEGER NOT NULL, avant INTEGER NOT NULL, pose INTEGER NOT NULL, "
     "PRIMARY KEY (guild_id, channel_id, droit, role_id))"
 )
 _CLE = "guild_id=? AND channel_id=? AND droit=? AND role_id=?"
+
+
+_recents: dict[int, float] = {}
+_RECENT_S = 15.0
+
+
+def vient_de_sentrix(avant, apres) -> bool:
+    """Ces permissions viennent-elles d'être changées ici ?
+
+    L'anti-nuke attribue un changement de permissions au dernier ``channel_update`` du
+    journal : le modérateur qui a renommé le salon avant son +lock passait pour un raideur.
+    """
+    return (
+        avant.name == apres.name
+        and getattr(avant, "category_id", None) == getattr(apres, "category_id", None)
+        and time.monotonic() - _recents.get(apres.id, -1e9) <= _RECENT_S
+    )
+
+
+def _marquer(salon_id: int) -> None:
+    maintenant = time.monotonic()
+    for ancien in [i for i, t in _recents.items() if maintenant - t > _RECENT_S]:
+        del _recents[ancien]
+    _recents[salon_id] = maintenant
 
 
 async def _poser(salon, cible, droit: str, valeur: bool | None, raison: str) -> None:
@@ -25,13 +51,22 @@ async def _poser(salon, cible, droit: str, valeur: bool | None, raison: str) -> 
     setattr(regle, droit, valeur)
     # Une règle devenue vide est retirée, sauf @everyone qui existe toujours.
     vide = regle.is_empty() and cible != salon.guild.default_role
+    _marquer(salon.id)
     await salon.set_permissions(cible, overwrite=None if vide else regle, reason=raison)
+    _marquer(salon.id)  # l'appel a pu attendre une limite Discord
 
 
 async def _staff(bot, guild) -> set[int]:
     conf = await bot.db.get_guild_config(guild.id)
     mod_role = int((conf["mod_role"] if conf else 0) or 0)
     return {r.id for r in guild.roles if r.id != guild.id and (r.is_bot_managed() or r.id == mod_role or is_staff_role(r))}
+
+
+async def _lignes(bot, salon, droit: str) -> list:
+    return await bot.db.fetchall(
+        "SELECT role_id, avant, pose FROM salons_fermes WHERE guild_id=? AND channel_id=? AND droit=?",
+        (salon.guild.id, salon.id, droit),
+    )
 
 
 async def fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -> list:
@@ -48,8 +83,12 @@ async def fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) ->
             r.id in staff and getattr(salon.overwrites_for(r), droit) for r in membre.roles
         )
 
-    # SentriX et l'auteur gardent l'accès, sinon personne ne pourrait rouvrir d'ici.
-    cibles = [(m, True) for m in (guild.me, auteur) if not garde_acces(m)]
+    # SentriX et l'auteur gardent l'accès qu'ils ont, sinon personne ne pourrait rouvrir d'ici.
+    # shortcut: un auteur retiré du staff garde cet accès jusqu'à la réouverture du salon.
+    cibles = [
+        (m, True) for m in (guild.me, auteur)
+        if getattr(salon.permissions_for(m), droit) and not garde_acces(m)
+    ]
     cibles.append((everyone, False))
     for cible, regle in salon.overwrites.items():
         if not getattr(regle, droit) or cible in (everyone, guild.me, auteur):
@@ -65,26 +104,29 @@ async def fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) ->
 
     await bot.db.execute(_SCHEMA)
     refusees = []
+    lignes = {int(l["role_id"]): l for l in await _lignes(bot, salon, droit)}
     for cible, voulu in cibles:
         cle = (guild.id, salon.id, droit, cible.id)
         actuel = getattr(salon.overwrites_for(cible), droit)
-        if actuel is voulu:
-            # Déjà fermé : soit par nous (l'origine est en base), soit avant nous.
-            if cible == everyone:
-                await bot.db.execute(
-                    "INSERT INTO salons_fermes (guild_id, channel_id, droit, role_id, avant) VALUES (?,?,?,?,0) "
-                    "ON CONFLICT(guild_id, channel_id, droit, role_id) DO NOTHING", cle,
-                )
+        ligne = lignes.get(cible.id)
+        if actuel is voulu and (ligne or cible != everyone):
             continue
+        # Encore dans l'état posé par un +lock précédent : l'origine en base reste la bonne.
+        origine = int(ligne["avant"]) if ligne and actuel is bool(ligne["pose"]) else (-1 if actuel is None else int(actuel))
         await bot.db.execute(
-            "INSERT INTO salons_fermes (guild_id, channel_id, droit, role_id, avant) VALUES (?,?,?,?,?) "
-            "ON CONFLICT(guild_id, channel_id, droit, role_id) DO UPDATE SET avant=excluded.avant",
-            (*cle, -1 if actuel is None else int(actuel)),
+            "INSERT INTO salons_fermes (guild_id, channel_id, droit, role_id, avant, pose) VALUES (?,?,?,?,?,?) "
+            "ON CONFLICT(guild_id, channel_id, droit, role_id) DO UPDATE SET avant=excluded.avant, pose=excluded.pose",
+            (*cle, origine, int(voulu)),
         )
+        if actuel is voulu:
+            continue  # @everyone déjà refusé avant nous : rien à changer sur Discord
         try:
             await _poser(salon, cible, droit, voulu, raison)
         except discord.HTTPException:
-            await bot.db.execute(f"DELETE FROM salons_fermes WHERE {_CLE}", cle)
+            if ligne:
+                await bot.db.execute(f"UPDATE salons_fermes SET pose=? WHERE {_CLE}", (int(ligne["pose"]), *cle))
+            else:
+                await bot.db.execute(f"DELETE FROM salons_fermes WHERE {_CLE}", cle)
             if cible == everyone:
                 await rouvrir(bot, salon, droit, raison, seulement_memorise=True)
                 raise
@@ -97,10 +139,7 @@ async def rouvrir(bot, salon, droit: str, raison: str, *, seulement_memorise: bo
     """Remet chaque cible dans son état d'avant ; renvoie celles que Discord a refusées."""
     guild = salon.guild
     await bot.db.execute(_SCHEMA)
-    lignes = await bot.db.fetchall(
-        "SELECT role_id, avant FROM salons_fermes WHERE guild_id=? AND channel_id=? AND droit=?",
-        (guild.id, salon.id, droit),
-    )
+    lignes = await _lignes(bot, salon, droit)
     if not lignes and not seulement_memorise:
         # Fermé avant le 31/12/2026, ou à la main : ancien comportement.
         await _poser(salon, guild.default_role, droit, None, raison)
@@ -109,12 +148,17 @@ async def rouvrir(bot, salon, droit: str, raison: str, *, seulement_memorise: bo
     # @everyone d'abord, SentriX en dernier : il garde l'accès jusqu'au bout.
     for ligne in sorted(lignes, key=lambda l: (int(l["role_id"]) != guild.id, int(l["role_id"]) == guild.me.id)):
         ident, avant = int(ligne["role_id"]), int(ligne["avant"])
-        cible = guild.get_role(ident) or guild.get_member(ident)
-        if cible is not None:
+        regle = next((r for c, r in salon.overwrites.items() if c.id == ident), None)
+        # Changé ou retiré à la main depuis : la décision du staff est gardée. Après un échec
+        # à l'instant, le cache n'a pas encore nos propres changements : tout est défait.
+        if seulement_memorise or (regle is not None and getattr(regle, droit) is bool(ligne["pose"])):
+            cible = guild.get_role(ident) or guild.get_member(ident)
             try:
+                # Membre parti : sa règle reste dans le salon et reviendrait avec lui.
+                cible = cible or await bot.fetch_user(ident)
                 await _poser(salon, cible, droit, None if avant < 0 else bool(avant), raison)
             except discord.HTTPException:
-                refusees.append(cible)
+                refusees.append(cible or discord.Object(ident))
                 continue  # la ligne reste : une nouvelle tentative finira le travail
         await bot.db.execute(f"DELETE FROM salons_fermes WHERE {_CLE}", (guild.id, salon.id, droit, ident))
     return refusees

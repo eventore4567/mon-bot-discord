@@ -2432,7 +2432,7 @@ class Moderation(commands.Cog):
                 return False
             raise
         if refusees:
-            noms = ", ".join(c.name for c in refusees[:10])
+            noms = ", ".join(getattr(c, "name", str(c.id)) for c in refusees[:10])
             await self._reply(ctx, f"Discord a refusé la modification pour : {noms}.", ephemere=True)
             return False
         return True

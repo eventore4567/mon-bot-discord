@@ -143,6 +143,45 @@ async def test_l_auteur_et_sentrix_gardent_l_acces_pour_rouvrir():
 
 
 @pytest.mark.asyncio
+async def test_second_auteur_ne_rend_pas_permanent_l_acces_du_premier():
+    m = _monde("view_channel")
+    m.auteur.roles = []  # rôle autorisé dans /setup, sans permission de staff
+    avant = m.salon.overwrites
+    await m.lance("hide")
+    premier, m.ctx.author = m.auteur, _membre(93)
+    m.ctx.author.guild = m.salon.guild
+    membres = {93: m.ctx.author, 92: premier, 91: m.invite, 90: m.moi}
+    m.salon.guild.get_member = membres.get
+    await m.lance("hide")
+    assert m.lit(premier) is False and m.lit(m.ctx.author) is True
+    await m.lance("show")
+    assert m.salon.overwrites == avant
+
+
+@pytest.mark.asyncio
+async def test_verrouiller_ne_donne_pas_un_droit_que_l_auteur_n_a_pas():
+    m = _monde("send_messages")
+    m.auteur.roles = []
+    m.salon.permissions_for = lambda x: discord.Permissions(manage_channels=True, send_messages=x is m.moi)
+    await m.lance("lock")
+    assert m.auteur not in m.salon.overwrites and m.lit(m.membre) is False
+
+
+@pytest.mark.asyncio
+async def test_changement_fait_a_la_main_garde_et_membre_parti_nettoye():
+    m = _monde("view_channel")
+    m.auteur.roles = []
+    await m.lance("hide")
+    assert m.lit(m.membre) is False
+    m.salon.regles[m.invite] = OW(view_channel=None, attach_files=False)  # accès retiré à la main
+    m.salon.guild.get_member = {90: m.moi, 91: m.invite}.get  # l'auteur a quitté le serveur
+    m.cog.bot.fetch_user = AsyncMock(return_value=m.auteur)
+    await m.lance("show")
+    assert m.lit(m.invite) is None and m.lit(m.membre) is True
+    assert m.auteur not in m.salon.overwrites
+
+
+@pytest.mark.asyncio
 async def test_role_staff_configure_epargne():
     m = _monde("send_messages")
     m.db.mod_role = m.membre.id
@@ -196,6 +235,50 @@ async def test_refus_de_discord_est_dit_et_ne_laisse_rien_a_moitie():
     await m.lance("hide")
     assert "Gérer les rôles" in m.cog._reply.await_args.args[1]
     assert m.salon.overwrites == avant and not await m.db.fetchall("SELECT * FROM salons_fermes")
+
+
+@pytest.mark.asyncio
+async def test_l_anti_nuke_ne_punit_pas_l_auteur_du_verrouillage():
+    """Le journal attribue la modification au dernier qui a renommé le salon : le modérateur."""
+    from cogs.antinuke_emergency_v55 import AntiNukeEmergencyV55
+    from cogs.antinuke_rollback import AntiNukeRollback
+    from cogs.automod import AutoMod
+
+    m = _monde("send_messages")
+    etat = lambda nom="g": SimpleNamespace(  # noqa: E731
+        id=500, guild=m.salon.guild, name=nom, category_id=None, overwrites=m.salon.overwrites, edit=AsyncMock(),
+    )
+    automod = Mock(
+        get_automod_cached=AsyncMock(return_value={"antinuke": 1, "security_permissions": 1}),
+        get_audit_actor=AsyncMock(return_value=m.auteur), is_antinuke_exempt=AsyncMock(return_value=False),
+        add_risk_signal=AsyncMock(), record_nuke_action=AsyncMock(return_value=True), punish_nuker=AsyncMock(),
+    )
+    contexte = dict(_record=AsyncMock(), _schedule_late_record=Mock())
+    rollback = Mock(_antinuke_context=AsyncMock(return_value=(automod, m.auteur)), **contexte)
+    v55 = Mock(_context=AsyncMock(return_value=(automod, m.auteur)), **contexte)
+
+    async def prevenir(avant, apres):
+        await AutoMod.on_guild_channel_update(automod, avant, apres)
+        await AntiNukeRollback.on_guild_channel_update(rollback, avant, apres)
+        await AntiNukeEmergencyV55.on_guild_channel_update(v55, avant, apres)
+
+    poser = m.salon.set_permissions
+
+    async def poser_et_prevenir(cible, **k):
+        avant = etat()
+        await poser(cible, **k)
+        await prevenir(avant, etat())
+
+    m.salon.set_permissions = poser_et_prevenir
+    await m.lance("lock")
+    await m.lance("unlock")
+    automod.punish_nuker.assert_not_awaited()
+    contexte["_record"].assert_not_awaited()
+
+    # Un vrai renommage dans le même salon reste compté.
+    await prevenir(etat(), etat("nuked"))
+    automod.punish_nuker.assert_awaited()
+    assert contexte["_record"].await_count == 2
 
 
 def test_unhide_existe_en_plus_et_en_slash():

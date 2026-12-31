@@ -1456,6 +1456,9 @@ class EmergencyConfirmView(OwnedView):
                 "SentriX n’a pas la permission Gérer les salons ici.",
                 ephemeral=True,
             )
+        error = checks.check_channel_target(interaction.user, channel)
+        if error:
+            return await interaction.response.send_message(error, ephemeral=True)
         if self.action in ("lock", "unlock"):
             await interaction.response.defer(ephemeral=True)
             try:
@@ -1473,7 +1476,7 @@ class EmergencyConfirmView(OwnedView):
             etat = "verrouillé" if self.action == "lock" else "déverrouillé"
             message = f"{channel.mention} est {etat}."
             if refusees:
-                message = "Discord a refusé la modification pour : " + ", ".join(c.name for c in refusees[:10]) + "."
+                message = "Discord a refusé la modification pour : " + ", ".join(getattr(c, "name", str(c.id)) for c in refusees[:10]) + "."
             return await interaction.followup.send(message, ephemeral=True)
         await channel.edit(
             slowmode_delay=10,
