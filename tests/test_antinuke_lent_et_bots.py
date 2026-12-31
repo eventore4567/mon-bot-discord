@@ -110,6 +110,42 @@ def test_bot_qui_renomme_puis_supprime_un_seul_salon_n_est_pas_sanctionne():
     assert _supprimer(monde, [_id(30 * JOUR, 2)]) == 1
 
 
+def _renommer(monde, nombre, *, permissions=False):
+    """Rang du renommage qui sanctionne, ou None."""
+    _l, automod, _r, guild = monde
+
+    def salon(n, nom, regles):
+        return SimpleNamespace(id=n, name=nom, guild=guild, overwrites=regles, category_id=None, edit=AsyncMock())
+
+    async def scenario():
+        for n in range(1, nombre + 1):
+            await automod.on_guild_channel_update(salon(n, "ticket", {}), salon(n, "closed", {1: 1} if permissions else {}))
+            if automod.punish_nuker.await_count:
+                return n
+
+    return asyncio.run(scenario())
+
+
+def test_une_personne_est_sanctionnee_au_sixieme_renommage_de_salon():
+    """31/12/2026 : trois renommages en 30 s ont fait bannir, sans doute à tort, quelqu'un qui ferme des tickets."""
+    assert _renommer(_monde(), 8) == 6
+    # Le reste ne bouge pas : bot, permissions changées, suppression après deux renommages, mode raid.
+    assert _renommer(_monde(bot=True), 8) == 3
+    assert _renommer(_monde(), 8, permissions=True) == 3
+    monde = _monde()
+    assert _renommer(monde, 2) is None
+    assert _supprimer(monde, [_id(30 * JOUR, 1)]) == 1
+    with patch.object(raid_mode, "actif", return_value=True):
+        assert _renommer(_monde(), 8) == 2
+
+
+@pytest.mark.parametrize("reglage,attendu", [(2, 2), (4, 6), (9, 9)])
+def test_le_seuil_choisi_par_le_serveur_reste_respecte(reglage, attendu):
+    monde = _monde()
+    monde[0].db.c.execute("INSERT INTO antinuke_policy VALUES (10, ?, 30)", (reglage,))
+    assert _renommer(monde, 12) == attendu
+
+
 def test_bot_de_tickets_qui_ferme_ses_propres_salons_n_est_pas_sanctionne():
     siens = [_id(30 * JOUR, n) for n in range(15)]
     assert _supprimer(_monde(bot=True, creations=siens), siens) == 0
