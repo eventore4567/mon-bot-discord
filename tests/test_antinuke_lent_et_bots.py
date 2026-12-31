@@ -135,11 +135,14 @@ def test_une_personne_est_sanctionnee_au_sixieme_renommage_de_salon():
     monde = _monde()
     assert _renommer(monde, 2) is None
     assert _supprimer(monde, [_id(30 * JOUR, 1)]) == 1
+    monde = _monde()  # et dans l'autre ordre
+    assert _supprimer(monde, [_id(30 * JOUR, n) for n in range(2)]) == 0
+    assert _renommer(monde, 1) == 1
     with patch.object(raid_mode, "actif", return_value=True):
         assert _renommer(_monde(), 8) == 2
 
 
-@pytest.mark.parametrize("reglage,attendu", [(2, 2), (4, 6), (9, 9)])
+@pytest.mark.parametrize("reglage,attendu", [(2, 2), (3, 6), (4, 4), (9, 9)])
 def test_le_seuil_choisi_par_le_serveur_reste_respecte(reglage, attendu):
     monde = _monde()
     monde[0].db.c.execute("INSERT INTO antinuke_policy VALUES (10, ?, 30)", (reglage,))

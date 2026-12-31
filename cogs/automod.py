@@ -7254,9 +7254,8 @@ class AutoMod(commands.Cog, name="Automod"):
             return False
         return True
 
-    @staticmethod
     def seuil_nuke(
-        guild: discord.Guild, actor_id: int, base: int, suppression: bool = False, renommage: bool = False
+        self, guild: discord.Guild, actor_id: int, base: int, suppression: bool = False, renommage: bool = False
     ) -> int:
         """Le seuil réel, commun aux trois compteurs (mémoire, SQLite, seuil par serveur).
 
@@ -7269,9 +7268,14 @@ class AutoMod(commands.Cog, name="Automod"):
 
         if suppression and getattr(guild.get_member(actor_id), "bot", False) is True:
             base = min(base, 2)
-        # Un serveur réglé plus strict que le seuil par défaut garde son réglage.
-        if renommage and base >= NUKE_ACTION_THRESHOLD:
-            base = max(base, NUKE_RENAME_THRESHOLD)
+        # Seulement si l'auteur n'a fait que renommer, et si le serveur n'a pas choisi un autre seuil que 3.
+        autres = self.__dict__.setdefault(
+            "_nuke_hors_renommages", FenetreGlissante(fenetre=NUKE_ACTION_WINDOW, purge_toutes=100)
+        )
+        if not renommage:
+            autres.ajouter((guild.id, actor_id))
+        elif base == NUKE_ACTION_THRESHOLD and not autres.compter((guild.id, actor_id)):
+            base = NUKE_RENAME_THRESHOLD
         # 07/11/2026 : pendant un raid (mode raid actif), l'anti-nuke se déclenche plus tôt.
         return raid_mode.seuil_nuke(guild.id, base)
 
