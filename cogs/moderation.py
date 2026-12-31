@@ -34,7 +34,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import config
-from utils import embeds, checks, helpers, design_system, log_service
+from utils import embeds, checks, fermeture_salon, helpers, design_system, log_service
 from utils.slash_privacy import reponse_privee
 from utils.audit_trail import journaliser, noter_acteur
 from utils import sentrix_panels as panels
@@ -2358,18 +2358,17 @@ class Moderation(commands.Cog):
         else:
             await self._reply(ctx, f"Mode lent : {helpers.format_duration(secondes)} entre deux messages dans {ctx.channel.mention}.")
 
-    @commands.hybrid_command(name="lock", description="Verrouiller le salon (empêche @everyone d'écrire).", with_app_command=False)
+    @commands.hybrid_command(name="lock", description="Verrouiller le salon : seul le staff peut écrire.", with_app_command=False)
     # AUTORISATION -> utils/access_matrix.py (matrice unique).
     # VALIDATION METIER -> le bot doit réellement posséder la permission Discord.
     @checks.action_validation(bot_permissions=("manage_channels",), target="channel_target")
-    async def lock(self, ctx: commands.Context, raison: str = "Aucune raison fournie"):
+    async def lock(self, ctx: commands.Context, *, raison: str = "Aucune raison fournie"):
         await self._ack(ctx)
         error = checks.check_channel_target(ctx.author, ctx.channel)
         if error:
             return await self._reply(ctx, error, ephemere=True)
-        overwrite = ctx.channel.overwrites_for(ctx.guild.default_role)
-        overwrite.send_messages = False
-        await ctx.channel.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=raison)
+        if not await self._changer_acces(ctx, "send_messages", ouvrir=False, raison=raison):
+            return
         await self.log_simple(ctx, "channel_lock", "🔒 Salon verrouillé", {
             "📍 Salon": f"{ctx.channel.mention}\n`{ctx.channel.id}`",
             "📝 Raison": raison,
@@ -2385,41 +2384,42 @@ class Moderation(commands.Cog):
         error = checks.check_channel_target(ctx.author, ctx.channel)
         if error:
             return await self._reply(ctx, error, ephemere=True)
-        overwrite = ctx.channel.overwrites_for(ctx.guild.default_role)
-        overwrite.send_messages = None
-        await ctx.channel.set_permissions(ctx.guild.default_role, overwrite=overwrite)
+        if not await self._changer_acces(ctx, "send_messages", ouvrir=True):
+            return
         await self.log_simple(ctx, "channel_unlock", "🔓 Salon déverrouillé", {
             "📍 Salon": f"{ctx.channel.mention}\n`{ctx.channel.id}`",
         })
         await self._reply(ctx, f"{ctx.channel.mention} est déverrouillé.")
 
-    @commands.hybrid_command(name="hide", description="Cacher le salon aux membres (@everyone).", with_app_command=False)
+    @commands.hybrid_command(name="hide", description="Cacher le salon à tous, sauf au staff.", with_app_command=False)
     @checks.has_permission_or_modrole("manage_channels")
     async def hide(self, ctx: commands.Context):
         await self._ack(ctx)
-        if await self._set_everyone_visibility(ctx, visible=False):
+        if await self._changer_acces(ctx, "view_channel", ouvrir=False):
             await self._reply(ctx, f"{ctx.channel.mention} est maintenant caché aux membres.")
 
-    @commands.hybrid_command(name="show", description="Rendre le salon à nouveau visible.", with_app_command=False)
+    @commands.hybrid_command(name="show", aliases=["unhide"], description="Rendre le salon à nouveau visible.", with_app_command=False)
     @checks.has_permission_or_modrole("manage_channels")
     async def show(self, ctx: commands.Context):
         await self._ack(ctx)
-        if await self._set_everyone_visibility(ctx, visible=True):
+        if await self._changer_acces(ctx, "view_channel", ouvrir=True):
             await self._reply(ctx, f"{ctx.channel.mention} est à nouveau visible.")
 
     # Code d'erreur Discord renvoyé quand on tente de cacher un salon déclaré dans
     # l'onboarding communautaire (« Onboarding channels must be readable by everyone »).
     _ONBOARDING_CHANNEL_ERROR = 350003
 
-    async def _set_everyone_visibility(self, ctx: commands.Context, *, visible: bool) -> bool:
-        """Applique la permission « voir le salon » de @everyone ; retourne False (après
-        une phrase courte) quand Discord refuse — ce n'est pas une erreur technique."""
-        overwrite = ctx.channel.overwrites_for(ctx.guild.default_role)
-        overwrite.view_channel = None if visible else False
+    async def _changer_acces(self, ctx: commands.Context, droit: str, *, ouvrir: bool, raison: str = "") -> bool:
+        """Ferme ou rouvre le salon à tous ; retourne False (après une phrase
+        courte) quand Discord refuse — ce n'est pas une erreur technique."""
+        motif = f"{ctx.author} : {raison or ctx.command.name}"[:512]
         try:
-            await ctx.channel.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"{ctx.author} : {'show' if visible else 'hide'}")
+            if ouvrir:
+                refusees = await fermeture_salon.rouvrir(self.bot, ctx.channel, droit, motif)
+            else:
+                refusees = await fermeture_salon.fermer(self.bot, ctx.channel, ctx.author, droit, motif)
         except discord.Forbidden:
-            await self._reply(ctx, "Il manque à SentriX la permission **Gérer les salons** ici.", ephemere=True)
+            await self._reply(ctx, "Il manque à SentriX la permission **Gérer les salons** ou **Gérer les rôles** ici.", ephemere=True)
             return False
         except discord.HTTPException as exc:
             if getattr(exc, "code", None) == self._ONBOARDING_CHANNEL_ERROR:
@@ -2431,6 +2431,10 @@ class Moderation(commands.Cog):
                 )
                 return False
             raise
+        if refusees:
+            noms = ", ".join(c.name for c in refusees[:10])
+            await self._reply(ctx, f"Discord a refusé la modification pour : {noms}.", ephemere=True)
+            return False
         return True
 
     # ---------------------------------------------------------------- DIVERS

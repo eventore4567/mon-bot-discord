@@ -27,7 +27,7 @@ from discord.ext import commands, tasks
 
 from services import moderation as moderation_service
 from utils import audit_entries
-from utils import checks, helpers, log_service
+from utils import checks, fermeture_salon, helpers, log_service
 from utils import sentrix_emojis as sxemoji
 from utils import sentrix_panels as panels
 from utils import watch_events
@@ -1456,29 +1456,30 @@ class EmergencyConfirmView(OwnedView):
                 "SentriX n’a pas la permission Gérer les salons ici.",
                 ephemeral=True,
             )
-        everyone = interaction.guild.default_role
-        if self.action == "lock":
-            await channel.set_permissions(
-                everyone,
-                send_messages=False,
-                reason=f"Urgence SentriX confirmée par {interaction.user}",
-            )
-            message = f"{channel.mention} est verrouillé."
-        elif self.action == "unlock":
-            overwrite = channel.overwrites_for(everyone)
-            overwrite.send_messages = None
-            await channel.set_permissions(
-                everyone,
-                overwrite=overwrite,
-                reason=f"Fin urgence SentriX par {interaction.user}",
-            )
-            message = f"{channel.mention} est déverrouillé."
-        else:
-            await channel.edit(
-                slowmode_delay=10,
-                reason=f"Urgence SentriX confirmée par {interaction.user}",
-            )
-            message = f"Mode lent 10 s activé dans {channel.mention}."
+        if self.action in ("lock", "unlock"):
+            await interaction.response.defer(ephemeral=True)
+            try:
+                if self.action == "lock":
+                    refusees = await fermeture_salon.fermer(
+                        self.suite.bot, channel, interaction.user, "send_messages",
+                        f"Urgence SentriX confirmée par {interaction.user}",
+                    )
+                else:
+                    refusees = await fermeture_salon.rouvrir(
+                        self.suite.bot, channel, "send_messages", f"Fin urgence SentriX par {interaction.user}",
+                    )
+            except discord.HTTPException:
+                return await interaction.followup.send("Discord a refusé la modification de ce salon.", ephemeral=True)
+            etat = "verrouillé" if self.action == "lock" else "déverrouillé"
+            message = f"{channel.mention} est {etat}."
+            if refusees:
+                message = "Discord a refusé la modification pour : " + ", ".join(c.name for c in refusees[:10]) + "."
+            return await interaction.followup.send(message, ephemeral=True)
+        await channel.edit(
+            slowmode_delay=10,
+            reason=f"Urgence SentriX confirmée par {interaction.user}",
+        )
+        message = f"Mode lent 10 s activé dans {channel.mention}."
         await panels.texte_court(interaction.response, message, ephemere=True)
 
 

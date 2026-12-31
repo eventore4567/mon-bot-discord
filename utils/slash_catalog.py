@@ -170,7 +170,7 @@ CATALOG: tuple[SlashEntry, ...] = (
     _e("moderation hackban", "hackban", "Ban a user who is not in the server."),
     _e("moderation unwarn", "unwarn", "Remove one warning from a member."),
     _e("moderation hide", "hide", "Hide the channel from members."),
-    _e("moderation show", "show", "Make the channel visible again."),
+    _e("moderation unhide", "show", "Make the channel visible again."),
     _e("moderation move", "move", "Move a member to a voice channel."),
     _e("moderation disconnect", "disconnect", "Disconnect a member from voice."),
 
@@ -732,7 +732,7 @@ _MENU_SIMPLIFIE_KEEP: dict[str, frozenset[str]] = {
     # Une racine à frozenset(()) disparaît entièrement du menu.
     "moderation": frozenset({
         "tempban", "warnings", "warnings-clear", "unwarn", "sanctions", "center",
-        "lock", "unlock", "slowmode", "nick", "hide", "show", "snipe",
+        "lock", "unlock", "slowmode", "nick", "hide", "unhide", "snipe",
         "disconnect", "dm-status",
     }),
     "security": frozenset({"antinuke", "lockdown", "panic", "panic-off", "scan", "fix", "permissions", "strict"}),
