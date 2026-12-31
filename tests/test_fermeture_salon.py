@@ -364,6 +364,22 @@ async def test_refus_de_discord_est_dit_et_ne_laisse_rien_a_moitie():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fermer,ouvrir,droit", CAS)
+async def test_role_staff_refuse_mais_membre_autorise_garde_son_acces(fermer, ouvrir, droit):
+    """Sur Discord, l'autorisation de « Membre » l'emporte sur le refus du rôle staff (Codex, PR 835)."""
+    m = _monde(droit)
+    modo = _membre(95, m.staff, m.membre)
+    m.staff.members = [modo]
+    m.salon.regles[m.staff] = OW(**{droit: False})
+    lire_membre, m.salon.guild.get_member = m.salon.guild.get_member, lambda i: modo if i == 95 else lire_membre(i)
+    avant = m.salon.overwrites
+    await m.lance(fermer)
+    assert m.lit(m.membre) is False and m.lit(m.staff) is False and m.lit(modo) is True
+    await m.lance(ouvrir)
+    assert m.salon.overwrites == avant
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("cible", ["moi", "everyone"])
 async def test_second_hide_refuse_laisse_le_salon_cache(cible):
     m = _monde("view_channel")

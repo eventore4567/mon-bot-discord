@@ -138,10 +138,12 @@ async def _fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -
     # droit (rôle Muet), le rôle n'est pas autorisé, seuls ceux qui l'avaient le sont.
     a_garder: dict = {}
     for role in guild.roles:
-        if role.id not in staff or getattr(salon.overwrites_for(role), droit) is not None:
+        if role.id not in staff:
             continue
         menaces = [m for m in role.members if m not in (guild.me, auteur) and a_le_droit(m) and not garde_acces(m)]
-        if menaces and all(a_le_droit(m) for m in role.members):
+        # Un refus posé sur le rôle staff est un choix du serveur : il n'est jamais retiré.
+        libre = getattr(salon.overwrites_for(role), droit) is None
+        if menaces and libre and all(a_le_droit(m) for m in role.members):
             a_garder[role] = None
         else:
             a_garder.update(dict.fromkeys(menaces))
