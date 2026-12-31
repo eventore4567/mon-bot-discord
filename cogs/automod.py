@@ -1636,6 +1636,7 @@ def velocite_ponderee(arrivees: int, arrivees_neuves: int) -> float:
     return anciennes + int(arrivees_neuves) * RAID_POIDS_COMPTE_NEUF
 NUKE_ACTION_WINDOW = 30  # secondes
 NUKE_ACTION_THRESHOLD = 3  # actions destructrices avant déclenchement
+NUKE_RENAME_THRESHOLD = 6  # renommages de salons par une personne (31/12/2026 : ban probable d’un staff fermant ses tickets)
 #: Une alerte « admin non sanctionné » au propriétaire au plus toutes les 6 h par serveur.
 ALERTE_ADMIN_INTERVALLE = 6 * 3600
 RISK_DECAY_SECONDS = 900
@@ -7253,8 +7254,10 @@ class AutoMod(commands.Cog, name="Automod"):
             return False
         return True
 
-    @staticmethod
-    def seuil_nuke(guild: discord.Guild, actor_id: int, base: int, suppression: bool = False) -> int:
+    def seuil_nuke(
+        self, guild: discord.Guild, actor_id: int, base: int, suppression: bool = False, renommage: bool = False,
+        fenetre: int = NUKE_ACTION_WINDOW,
+    ) -> int:
         """Le seuil réel, commun aux trois compteurs (mémoire, SQLite, seuil par serveur).
 
         27/12/2026 : il n'était calculé que dans le compteur mémoire, remplacé en
@@ -7266,13 +7269,22 @@ class AutoMod(commands.Cog, name="Automod"):
 
         if suppression and getattr(guild.get_member(actor_id), "bot", False) is True:
             base = min(base, 2)
+        # Seulement si l'auteur n'a fait que renommer, et si le serveur n'a pas choisi un autre seuil que 3.
+        # shortcut: en mémoire, un redémarrage en plein raid l'oublie ; à mettre en base si cela arrive.
+        autres = self.__dict__.setdefault("_nuke_hors_renommages", FenetreGlissante(fenetre=120, purge_toutes=100))
+        if not renommage:
+            autres.ajouter((guild.id, actor_id))
+        elif base == NUKE_ACTION_THRESHOLD and not autres.compter((guild.id, actor_id), fenetre=fenetre):
+            base = NUKE_RENAME_THRESHOLD
         # 07/11/2026 : pendant un raid (mode raid actif), l'anti-nuke se déclenche plus tôt.
         return raid_mode.seuil_nuke(guild.id, base)
 
-    async def record_nuke_action(self, guild: discord.Guild, actor_id: int, *, suppression: bool = False) -> bool:
+    async def record_nuke_action(
+        self, guild: discord.Guild, actor_id: int, *, suppression: bool = False, renommage: bool = False
+    ) -> bool:
         """Retourne True si le seuil d'actions destructrices est dépassé pour cet auteur."""
         return self.nuke_tracker.ajouter((guild.id, actor_id)) >= self.seuil_nuke(
-            guild, actor_id, NUKE_ACTION_THRESHOLD, suppression
+            guild, actor_id, NUKE_ACTION_THRESHOLD, suppression, renommage
         )
 
     async def cree_par_auteur(self, guild: discord.Guild, actor_id: int, objet_id: int, action) -> bool:
@@ -8021,7 +8033,8 @@ class AutoMod(commands.Cog, name="Automod"):
                 await after.edit(overwrites=before.overwrites, reason="SentriX permission guard : restauration permissions salon")
             except (discord.Forbidden, discord.HTTPException):
                 pass
-        if await self.record_nuke_action(after.guild, actor.id):
+        renommage = not overwrites_changed and getattr(actor, "bot", False) is not True
+        if await self.record_nuke_action(after.guild, actor.id, renommage=renommage):
             await self.punish_nuker(after.guild, actor.id, reason)
 
     @commands.Cog.listener()

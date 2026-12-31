@@ -185,7 +185,7 @@ def _install_persistent_antinuke(bot: commands.Bot) -> None:
     lock = asyncio.Lock()
 
     async def persistent_record_nuke_action(
-        guild: discord.Guild, actor_id: int, *, suppression: bool = False
+        guild: discord.Guild, actor_id: int, *, suppression: bool = False, renommage: bool = False
     ) -> bool:
         now_ts = int(time.time())
         cutoff = now_ts - NUKE_ACTION_WINDOW
@@ -205,7 +205,9 @@ def _install_persistent_antinuke(bot: commands.Bot) -> None:
                     (guild.id, actor_id, cutoff),
                 )
                 count = int(row["n"] if row else 0)
-                triggered = count >= automod.seuil_nuke(guild, actor_id, NUKE_ACTION_THRESHOLD, suppression)
+                triggered = count >= automod.seuil_nuke(
+                    guild, actor_id, NUKE_ACTION_THRESHOLD, suppression, renommage
+                )
                 if triggered:
                     # Une même rafale ne doit pas déclencher dix sanctions/logs identiques.
                     await bot.db.execute(
@@ -229,7 +231,7 @@ def _install_persistent_antinuke(bot: commands.Bot) -> None:
                 "Compteur anti-nuke persistant indisponible sur %s; fallback mémoire.",
                 guild.id,
             )
-            return await original_record(guild, actor_id, suppression=suppression)
+            return await original_record(guild, actor_id, suppression=suppression, renommage=renommage)
 
     automod.record_nuke_action = persistent_record_nuke_action
     automod._sentrix_persistent_antinuke = True
