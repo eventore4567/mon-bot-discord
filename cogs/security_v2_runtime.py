@@ -636,8 +636,10 @@ def _patch_dynamic_counter(bot: commands.Bot) -> None:
     ) -> bool:
         try:
             policy = await _policy_en_cache(bot, guild.id)
-            threshold = _self.seuil_nuke(guild, int(actor_id), policy["action_threshold"], suppression, renommage)
             window = policy["window_seconds"]
+            threshold = _self.seuil_nuke(
+                guild, int(actor_id), policy["action_threshold"], suppression, renommage, window
+            )
             cle = (guild.id, int(actor_id))
             memoire.ajouter(cle)
             vus = memoire.compter(cle, fenetre=window)

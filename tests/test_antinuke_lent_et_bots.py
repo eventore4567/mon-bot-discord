@@ -149,6 +149,17 @@ def test_le_seuil_choisi_par_le_serveur_reste_respecte(reglage, attendu):
     assert _renommer(monde, 12) == attendu
 
 
+@pytest.mark.parametrize("fenetre,rang", [(120, 1), (30, 6)])
+def test_une_suppression_compte_sur_toute_la_duree_reglee(fenetre, rang):
+    """Deux suppressions 60 s plus tôt : le renommage est la 3e action en 120 s, la 1re en 30 s."""
+    monde = _monde()
+    monde[0].db.c.execute("INSERT INTO antinuke_policy VALUES (10, 3, ?)", (fenetre,))
+    maintenant = time.time()
+    with patch.object(time, "time", return_value=maintenant - 60):
+        assert _supprimer(monde, [_id(30 * JOUR, n) for n in range(2)]) == 0
+    assert _renommer(monde, 8) == rang
+
+
 def test_bot_de_tickets_qui_ferme_ses_propres_salons_n_est_pas_sanctionne():
     siens = [_id(30 * JOUR, n) for n in range(15)]
     assert _supprimer(_monde(bot=True, creations=siens), siens) == 0
