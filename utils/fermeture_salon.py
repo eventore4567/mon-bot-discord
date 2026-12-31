@@ -6,7 +6,9 @@ chaque cible est gardé en base, pour que +unlock / +unhide le remettent tel que
 """
 from __future__ import annotations
 
+import asyncio
 import time
+from collections import defaultdict
 
 import discord
 
@@ -22,6 +24,8 @@ _SCHEMA = (
 _CLE = "guild_id=? AND channel_id=? AND droit=? AND role_id=?"
 
 
+#: Un +unlock lancé pendant un +lock effaçait l'origine d'un rôle pas encore fermé.
+_verrous: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 _recents: dict[int, float] = {}
 _RECENT_S = 15.0
 
@@ -74,20 +78,42 @@ async def fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) ->
 
     Lève l'erreur Discord si @everyone lui-même ne peut pas être modifié.
     """
+    async with _verrous[salon.id]:
+        return await _fermer(bot, salon, auteur, droit, raison)
+
+
+async def rouvrir(bot, salon, droit: str, raison: str) -> list:
+    """Remet chaque cible dans son état d'avant ; renvoie celles que Discord a refusées."""
+    async with _verrous[salon.id]:
+        return await _rouvrir(bot, salon, droit, raison)
+
+
+async def _fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -> list:
     guild = salon.guild
     everyone = guild.default_role
     staff = await _staff(bot, guild)
 
+    def a_le_droit(cible) -> bool:
+        return getattr(salon.permissions_for(cible), droit)
+
+    # Un rôle staff qui n'avait accès que par @everyone ou « Membre » le perdrait avec eux.
+    a_garder = [
+        r for r in guild.roles
+        if r.id in staff and not r.is_bot_managed() and not r.permissions.administrator
+        and getattr(salon.overwrites_for(r), droit) is None
+        and (a_le_droit(r) or (r.members and all(a_le_droit(m) for m in r.members)))
+    ]
+
     def garde_acces(membre) -> bool:
         return membre.id == guild.owner_id or membre.guild_permissions.administrator or any(
-            r.id in staff and getattr(salon.overwrites_for(r), droit) for r in membre.roles
+            r in a_garder or (r.id in staff and getattr(salon.overwrites_for(r), droit)) for r in membre.roles
         )
 
     # SentriX et l'auteur gardent l'accès qu'ils ont, sinon personne ne pourrait rouvrir d'ici.
     # shortcut: un auteur retiré du staff garde cet accès jusqu'à la réouverture du salon.
     cibles = [
         (m, True) for m in (guild.me, auteur)
-        if getattr(salon.permissions_for(m), droit) and not garde_acces(m)
+        if a_le_droit(m) and not garde_acces(m)
     ]
     cibles.append((everyone, False))
     for cible, regle in salon.overwrites.items():
@@ -101,6 +127,7 @@ async def fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) ->
             continue  # membre parti du serveur
         if not exempte:
             cibles.append((cible, False))
+    cibles += [(role, True) for role in a_garder]
 
     await bot.db.execute(_SCHEMA)
     refusees = []
@@ -128,15 +155,13 @@ async def fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) ->
             else:
                 await bot.db.execute(f"DELETE FROM salons_fermes WHERE {_CLE}", cle)
             if cible == everyone:
-                await rouvrir(bot, salon, droit, raison, seulement_memorise=True)
+                await _rouvrir(bot, salon, droit, raison, seulement_memorise=True)
                 raise
-            if not voulu:
-                refusees.append(cible)
+            refusees.append(cible)
     return refusees
 
 
-async def rouvrir(bot, salon, droit: str, raison: str, *, seulement_memorise: bool = False) -> list:
-    """Remet chaque cible dans son état d'avant ; renvoie celles que Discord a refusées."""
+async def _rouvrir(bot, salon, droit: str, raison: str, *, seulement_memorise: bool = False) -> list:
     guild = salon.guild
     await bot.db.execute(_SCHEMA)
     lignes = await _lignes(bot, salon, droit)

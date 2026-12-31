@@ -5,6 +5,7 @@ explicitement continuait de voir et d'écrire dans le salon.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import sqlite3
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ def _role(ident, *, staff=False, bot=False):
     role = Mock(spec=discord.Role, id=ident, managed=bot, permissions=discord.Permissions(manage_messages=staff))
     role.name = f"role{ident}"
     role.is_bot_managed.return_value = bot
+    role.members = []
     return role
 
 
@@ -134,7 +136,7 @@ async def test_deux_fermetures_puis_ouverture_rendent_l_etat_exact(fermer, ouvri
 async def test_l_auteur_et_sentrix_gardent_l_acces_pour_rouvrir():
     m = _monde("view_channel")
     m.moi.guild_permissions = discord.Permissions(manage_channels=True)
-    m.salon.regles.pop(m.staff)
+    m.auteur.roles = []
     avant = m.salon.overwrites
     await m.lance("hide")
     assert m.lit(m.auteur) is True and m.lit(m.moi) is True and m.lit(m.everyone) is False
@@ -179,6 +181,40 @@ async def test_changement_fait_a_la_main_garde_et_membre_parti_nettoye():
     await m.lance("show")
     assert m.lit(m.invite) is None and m.lit(m.membre) is True
     assert m.auteur not in m.salon.overwrites
+
+
+@pytest.mark.asyncio
+async def test_staff_qui_n_avait_acces_que_par_un_role_ferme_le_garde():
+    """Salon privé ouvert à « Membre » : le rôle staff seul n'y a rien (Codex, PR 835)."""
+    m = _monde("view_channel", False)
+    m.salon.regles.pop(m.staff)
+    m.staff.members = [m.auteur]
+    m.salon.permissions_for = lambda x: discord.Permissions(manage_channels=True, view_channel=x is not m.staff)
+    avant = m.salon.overwrites
+    await m.lance("hide")
+    assert m.lit(m.membre) is False and m.lit(m.staff) is True and m.auteur not in m.salon.overwrites
+    await m.lance("show")
+    assert m.salon.overwrites == avant
+
+
+@pytest.mark.asyncio
+async def test_ouverture_lancee_pendant_la_fermeture():
+    """Sans attente, +unlock effaçait l'origine de « Membre » avant sa fermeture (Codex, PR 835)."""
+    m = _monde("send_messages")
+    avant, poser = m.salon.overwrites, m.salon.set_permissions
+
+    async def lent(cible, **k):
+        await asyncio.sleep(0.02 if m.salon.regles[m.everyone].send_messages is None else 0.005)
+        await poser(cible, **k)
+
+    m.salon.set_permissions = lent
+    fermeture = asyncio.create_task(m.lance("lock"))
+    await asyncio.sleep(0.023)
+    assert m.lit(m.everyone) is False
+    await asyncio.gather(fermeture, m.lance("unlock"))
+    assert m.salon.overwrites == avant
+    await m.lance("lock")
+    assert m.lit(m.membre) is False
 
 
 @pytest.mark.asyncio
