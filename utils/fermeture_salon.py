@@ -174,6 +174,17 @@ async def _fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -
 
     await bot.db.execute(_SCHEMA)
     lignes = {int(l["role_id"]): l for l in await _lignes(bot, salon, droit)}
+
+    async def remettre_ligne(cible) -> None:
+        cle, ligne = (guild.id, salon.id, droit, cible.id), lignes.get(cible.id)
+        if ligne:
+            await bot.db.execute(
+                f"UPDATE salons_fermes SET avant=?, pose=? WHERE {_CLE}", (int(ligne["avant"]), int(ligne["pose"]), *cle)
+            )
+        else:
+            await bot.db.execute(f"DELETE FROM salons_fermes WHERE {_CLE}", cle)
+
+    faits = []
     for cible, voulu in cibles:
         cle = (guild.id, salon.id, droit, cible.id)
         actuel = getattr(salon.overwrites_for(cible), droit)
@@ -192,23 +203,30 @@ async def _fermer(bot, salon, auteur: discord.Member, droit: str, raison: str) -
         try:
             await _poser(salon, cible, droit, voulu, raison)
         except discord.HTTPException:
-            if ligne:
-                await bot.db.execute(f"UPDATE salons_fermes SET pose=? WHERE {_CLE}", (int(ligne["pose"]), *cle))
-            else:
-                await bot.db.execute(f"DELETE FROM salons_fermes WHERE {_CLE}", cle)
+            await remettre_ligne(cible)
             if cible in (everyone, guild.me):  # sans son propre accès, SentriX ne pourrait plus rouvrir
-                await _rouvrir(bot, salon, droit, raison, seulement_memorise=True)
+                # Seulement ce que cette commande a changé : un salon déjà fermé le reste.
+                if faits:
+                    salon = await guild.fetch_channel(salon.id)
+                for fait, etat in reversed(faits):
+                    try:
+                        await _poser(salon, fait, droit, etat, raison)
+                    except discord.HTTPException:
+                        continue  # la ligne reste : +unlock finira le travail
+                    await remettre_ligne(fait)
                 raise
             refusees.append(cible)
+        else:
+            faits.append((cible, actuel))
     return refusees
 
 
-async def _rouvrir(bot, salon, droit: str, raison: str, *, seulement_memorise: bool = False) -> list:
+async def _rouvrir(bot, salon, droit: str, raison: str) -> list:
     guild = salon.guild
     salon = await guild.fetch_channel(salon.id)
     await bot.db.execute(_SCHEMA)
     lignes = await _lignes(bot, salon, droit)
-    if not lignes and not seulement_memorise:
+    if not lignes:
         # Fermé avant le 31/12/2026, ou à la main : ancien comportement.
         await _poser(salon, guild.default_role, droit, None, raison)
         return []

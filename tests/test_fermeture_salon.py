@@ -95,7 +95,15 @@ def _monde(droit, everyone=None):
         m.muet: OW(**{droit: False}), m.staff: OW(**{droit: True}), m.role_bot: OW(**{droit: True}),
         m.invite: OW(**{droit: True}),
     })
-    guild.fetch_channel = AsyncMock(side_effect=lambda _id: m.salon)
+
+    def lire(_id):
+        """Comme Discord : une photo du salon, que les modifications suivantes ne changent pas."""
+        photo = copy.copy(m.salon)
+        photo.regles = dict(m.salon.regles)
+        photo.set_permissions = lambda *a, **k: m.salon.set_permissions(*a, **k)
+        return photo
+
+    guild.fetch_channel = AsyncMock(side_effect=lire)
     m.db = _Base()
     m.cog = object.__new__(Moderation)
     m.cog.bot = SimpleNamespace(db=m.db)
@@ -353,6 +361,26 @@ async def test_refus_de_discord_est_dit_et_ne_laisse_rien_a_moitie():
     m.salon.refuse = {m.moi: erreur}
     await m.lance("hide")
     assert m.salon.overwrites == avant and not await m.db.fetchall("SELECT * FROM salons_fermes")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cible", ["moi", "everyone"])
+async def test_second_hide_refuse_laisse_le_salon_cache(cible):
+    m = _monde("view_channel")
+    m.moi.guild_permissions = discord.Permissions(manage_channels=True)
+    origine = m.salon.overwrites
+    await m.lance("hide")
+    m.salon.regles[getattr(m, cible)] = OW()  # accès de SentriX retiré, ou @everyone rouvert, à la main
+    m.ctx.author = _membre(94)  # reçoit un accès avant l'échec sur @everyone
+    avant = m.salon.overwrites
+    lignes = [tuple(l) for l in await m.db.fetchall("SELECT * FROM salons_fermes ORDER BY role_id")]
+    m.salon.refuse = {getattr(m, cible): discord.Forbidden(SimpleNamespace(status=403, reason="x"), "non")}
+    await m.lance("hide")
+    assert m.salon.overwrites == avant and m.lit(m.membre) is False
+    assert [tuple(l) for l in await m.db.fetchall("SELECT * FROM salons_fermes ORDER BY role_id")] == lignes
+    m.salon.refuse = {}
+    await m.lance("show")
+    assert m.lit(m.membre) is True and m.lit(m.everyone) is origine[m.everyone].view_channel
 
 
 @pytest.mark.asyncio
