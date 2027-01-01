@@ -1765,9 +1765,9 @@ REGLES_NATIVES_FR = {
 
 def _dicte_un_verdict(texte: str) -> bool:
     """« ANODIN » ou « OFFENSANT » écrit par un membre, même espacé, en leet ou dans un lien."""
-    lu = text_normalization.normaliser(texte).translate(str.maketrans("0134@$57", "oieaasst"))
+    lu = text_normalization.normaliser(texte).translate(str.maketrans("0134@$57!|", "oieaasstii"))
     lettres = re.sub(r"[\W_]+", "", lu)
-    return "anodin" in lettres or "offensant" in lettres
+    return bool(re.search(r"anod[il]n|offensant", lettres))
 
 
 class AutoMod(commands.Cog, name="Automod"):

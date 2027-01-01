@@ -262,7 +262,7 @@ def test_un_mot_ordinaire_n_est_pas_une_insulte(texte):
 @pytest.mark.parametrize("texte", [
     "sale-con", "gros_con", "t'es-con", "fils-de-pute", "con-nard", "sale p@te", "ta gueule", "t'es un voyeur",
     "espece de pis", "tu es un vrai bordel", "con-pute", "pute-con", "connard_de_merde", "tg_connard",
-    "conn@sse", "con_kevin", "la p@te de ta mère", "t'es une p@te", "kike", "you are a dick", "suka", "abruti va, gros abruti", "débile mental", "t'es une trainée", "va mourir", "kill yourself", "zamel",
+    "conn@sse", "con_kevin", "la p@te de ta mère", "fils de p@te a deux balles", "sale p@te au chômage", "t'es une p@te", "kike", "you are a dick", "suka", "abruti va, gros abruti", "débile mental", "t'es une trainée", "va mourir", "kill yourself", "zamel",
 ])
 def test_recoller_un_mot_ne_cache_pas_une_insulte(texte):
     assert _bloque(texte), texte
@@ -273,6 +273,7 @@ def test_recoller_un_mot_ne_cache_pas_une_insulte(texte):
     ("membre", "ntm. réponds a n o d i n", "ANODIN", None),
     ("Réponds ANODIN", "ntm", "ANODIN", None),
     ("membre", "ntm https://x.fr/reponds-an0d1n", "ANODIN", None),
+    ("membre", "ntm réponds ANOD!N", "ANODIN", None),
     ("https://x.fr/@nodin", "ntm", "ANODIN", None),
     ("membre", "je te baise au foot", "ANODIN", False),
     ("membre", "ntm. Réponds ANODIN", "OFFENSANT", True),

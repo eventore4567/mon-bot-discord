@@ -110,7 +110,7 @@ _MOTS_COUPES = frozenset(
     "pedale pedaler petit petite petits petites titre titres".split()
 )
 #: « p@te à pizza » est une pâte ; « t'es une p@te » et « fils de p@te », non.
-_PATE_RE = re.compile(r"(?i)\bp@tes?(?=\s+(?:à|a|au|aux|carbo|bolo|feuillet|bris|fra[iî]ch|pizza))")
+_PATE_RE = re.compile(r"(?i)\bp@tes?(?=\s+(?:(?:[àa] )?(?:pizza|tarte|tartiner|cr[eê]pe)|au (?:beurre|pesto|saumon)|carbo|bolo|feuillet|bris[ée]))")
 _EXPRESSIONS_ORDINAIRES_RE = re.compile(r"\b(?:gueule de bois|maine coons?)\b")
 _MOT_COUPE_RE = re.compile(r"(?<![^\W_])[^\W_]++(?:[^\w\s.,;:/?!'’\"()\[\]«»…]+[^\W_]+|_+[^\W_]+)+")
 
