@@ -531,12 +531,17 @@ async def panneau_public(
 
     # Discord limite tout le message à 4 000 caractères : on retire le pied, puis le titre.
     vue = construire(rubriques_numerotees(rules), titre, pied) or construire(rules, titre) or construire(rules)
-    return {"view": vue, "files": [fichier] if fichier else []}
+    return {
+        "view": vue, "files": [fichier] if fichier else [],
+        # Contrairement à un embed, ce format notifierait un @everyone écrit dans le règlement.
+        "allowed_mentions": discord.AllowedMentions.none(),
+    }
 
 
 def en_edition(charge: dict[str, object]) -> dict[str, object]:
     """Les mêmes arguments pour ``message.edit`` : l'ancien embed et ses fichiers partent."""
-    return {"content": None, "embeds": [], "attachments": charge["files"], "view": charge["view"]}
+    return {"content": None, "embeds": [], "attachments": charge["files"], "view": charge["view"],
+            "allowed_mentions": charge["allowed_mentions"]}
 
 
 async def rafraichir_reglements(bot) -> int:
@@ -571,7 +576,7 @@ async def rafraichir_reglements(bot) -> int:
                 bot, guild, rules, ligne["image_url"], titre=ligne.get("title"),
                 couleur=discord.Colour.blurple() if ligne.get("title") else None,
             )
-            await message.edit(**en_edition(charge), allowed_mentions=discord.AllowedMentions.none())
+            await message.edit(**en_edition(charge))
             refaits += 1
             await asyncio.sleep(1)
         except Exception as exc:  # noqa: BLE001 — un serveur en échec ne bloque pas les suivants
@@ -644,7 +649,6 @@ async def _publish_public_panel(
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             previous_message = None
 
-    sans_ping = discord.AllowedMentions.none()  # citer un rôle dans le règlement ne notifie personne
 
     async def publier(envoyer):
         """Si Discord refuse l'image, le règlement paraît quand même, sans elle."""
@@ -659,7 +663,7 @@ async def _publish_public_panel(
             return await envoyer(await panneau_public(bot, guild, rules, ""))
 
     if previous_message is not None and previous_channel.id == channel.id:
-        await publier(lambda charge: previous_message.edit(**en_edition(charge), allowed_mentions=sans_ping))
+        await publier(lambda charge: previous_message.edit(**en_edition(charge)))
         return previous_message
 
     if previous_message is not None:
@@ -670,7 +674,7 @@ async def _publish_public_panel(
     # Jamais deux règlements dans le même salon : les anciens panneaux SentriX
     # (bouton « J'ai lu les règles ») dont on a perdu la trace sont retirés.
     await remove_stale_rules_panels(channel)
-    return await publier(lambda charge: channel.send(**charge, allowed_mentions=sans_ping))
+    return await publier(lambda charge: channel.send(**charge))
 
 
 class RulesModal(discord.ui.Modal):

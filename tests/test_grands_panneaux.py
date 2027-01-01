@@ -375,3 +375,10 @@ def test_un_long_texte_du_serveur_n_est_pas_coupe_dans_l_apercu(db):
     charge = db.jouer(d.charge(db, 1))
     assert cadre._incompatible(charge, content=None, embed=charge["embed"], collapsible=True)
     assert cadre._native_one_card_kwargs(charge)["embed"] is charge["embed"]
+
+
+def test_le_reglement_ne_notifie_personne_quel_que_soit_l_ecran(db):
+    """Assistant et dashboard envoient ces arguments tels quels : un @everyone du texte doit rester muet."""
+    charge = db.jouer(rules.panneau_public(_bot(db), SimpleNamespace(id=1), "@everyone lisez", ""))
+    for arguments in (charge, rules.en_edition(charge)):
+        assert arguments["allowed_mentions"].to_dict() == {"parse": []}
