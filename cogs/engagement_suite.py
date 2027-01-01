@@ -909,12 +909,15 @@ class EngagementSuite(commands.Cog):
                     await self.advance_stat(member.guild.id, member.id, "voice_seconds", seconds, points=max(1, seconds // 300))
             return
         if before.channel != after.channel and after.channel is not None:
+            stamp = time.monotonic()
             started = self._voice_started.get(key)
+            # Enregistrer le nouveau segment avant l'écriture asynchrone :
+            # un départ peut être traité pendant que le stockage répond.
+            self._voice_started[key] = stamp
             if started is not None:
-                seconds = max(0, int(time.monotonic() - started))
+                seconds = max(0, int(stamp - started))
                 if seconds >= 30:
                     await self.advance_stat(member.guild.id, member.id, "voice_seconds", seconds, points=max(1, seconds // 300))
-            self._voice_started[key] = time.monotonic()
 
     @commands.Cog.listener()
     async def on_ready(self):
