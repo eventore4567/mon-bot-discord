@@ -16,21 +16,31 @@ def xp_required_for_level(level: int) -> int:
     return 5 * (level ** 2) + 50 * level + 100
 
 
+def _xp_before_level(level: int) -> int:
+    """Exact sum of the XP costs for nonnegative levels 0 through level - 1."""
+    pairs = level * (level - 1)
+    return 5 * pairs * (2 * level - 1) // 6 + 25 * pairs + 100 * level
+
+
 def calculate_level_from_total_xp(total_xp: int) -> tuple[int, int, int]:
-    remaining = max(0, int(total_xp))
-    level = 0
-    needed = xp_required_for_level(level)
-    while remaining >= needed:
-        remaining -= needed
-        level += 1
-        needed = xp_required_for_level(level)
-    return level, remaining, needed
+    total = max(0, int(total_xp))
+    if total < 100:
+        return 0, total, xp_required_for_level(0)
+    low, high = 1, 2
+    while _xp_before_level(high) <= total:
+        low, high = high, high * 2
+    while high - low > 1:
+        mid = (low + high) // 2
+        if _xp_before_level(mid) <= total:
+            low = mid
+        else:
+            high = mid
+    return low, total - _xp_before_level(low), xp_required_for_level(low)
 
 
 def total_xp_for(level: int, current_xp: int) -> int:
     level = max(0, int(level))
-    total = sum(xp_required_for_level(l) for l in range(level))
-    return total + max(0, int(current_xp))
+    return _xp_before_level(level) + max(0, int(current_xp))
 
 
 def progress_percent(current: int, needed: int) -> int:
