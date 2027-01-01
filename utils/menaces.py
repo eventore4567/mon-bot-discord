@@ -26,6 +26,7 @@ import unicodedata
 #: sache laquelle est DÉJÀ couverte et n'essaie que les autres.
 _LEET_LECTURE = {
     "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s",
+    "€": "e",
 }
 _LEET = str.maketrans(_LEET_LECTURE)
 
@@ -76,7 +77,8 @@ _VIOLENCE = (
 #: Menaces qui n'ont pas besoin de cible explicite : nommer l'acte suffit.
 _ACTES_GRAVES = re.compile(
     r"\b(?:d[o0]xx?\w*|sw[a4]t\w*|ddos\w*|ip\s*grab\w*|leak\s+ton\b|"
-    r"leak\s+tes\b|balance\s+ton\s+ip|ton\s+adresse)\b",
+    r"leak\s+tes\b|balance\s+ton\s+ip|ton\s+adresse|"
+    r"(?:je|j|on)\s*(?:sais|c)\s+ou\s+(?:tu\s+|t[\s'’]*)(?:habites?|vis|dors|creches?))\b",
     re.IGNORECASE,
 )
 

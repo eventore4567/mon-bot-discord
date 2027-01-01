@@ -125,3 +125,43 @@ def test_ni_que_ordinaire_n_est_pas_l_insulte_coupee():
         assert DATASET.match(texte) is None, texte
     for texte in ("ni que ta mère", "wsh ni que ta mere", "n i q u e ta mere"):
         assert DATASET.match(texte) is not None, texte
+
+
+@pytest.mark.parametrize("texte", [
+    # « @Drayko nktmr » (capture du 01/01/2027) : une famille, pas une liste de formes.
+    "<@1303426483297194106> nktmr", "NKTMR", "nktmrrrr", "nktm", "nqtmr", "niktmr", "niqtm", "jnktm", "jntm",
+    "nktmrlp", "nktamere", "nktgm", "nktrc", "nktmorts", "jbztmr", "bstmr", "n.k.t.m.r", "n k t m r", "n1ktmr",
+    "nik tmr", "nk ta mere", "nique ta mr", "va nktmr", "nique ta m3re", "nique bien ta mere", "jnique ta mere",
+    "tmrlp", "tmlap", "fdpt", "fdpute", "fils2pute", "fils 2 chien", "fils dpute", "ftgl", "ta gle",
+    "J'ai trouvé ton @dr€ss€ je vais venir Nike ta daronne", "nike ta reum", "niquer ton père", "baise ta sœur",
+    "nik tes parents", "niquez vos mères", "s@lope", "$alope", "sale put€", "n!que ta mère", "nique ta m€re!",
+    "vatefairefoutre", "fck u", "t'es un déchet", "espèce de clochard", "sale attardé", "bande de putes",
+])
+def test_une_abreviation_inventee_est_reconnue(texte):
+    assert _bloque(texte), texte
+
+
+@pytest.mark.parametrize("texte", [
+    "on joue tmr ?", "à tmr", "tmr 18h entrainement", "on les nique tmr 3-0", "c'est un jeu f2p", "nkt",
+    "jsuis tkt", "nvm", "nike tm", "nikon", "nikita arrive", "nokia 3310", "sors les déchets", "ordure ménagère",
+    "le chien est sale", "mon frère est autiste", "t'es autiste ?", "le mur est d'un blanc sale",
+    "mes nike ta vu", "j'ai payé 20€ mes nike", "truc@machin.fr", "salut!ça va", "donne 5$ à ta sœur", "ma sœur arrive",
+    "je baisse ta musique", "ton père baisse le son",
+    "ferme la porte", "ta mere va bien ?", "ta race de chien préférée ?", "m4 et ak47", "1v1 en b4", "h1z1",
+])
+def test_les_mots_proches_des_abreviations_passent(texte):
+    assert not _bloque(texte), texte
+
+
+def test_aucun_mot_ordinaire_du_depot_ne_ressemble_a_une_abreviation():
+    """Les familles sont des motifs : vérifiées sur tous les mots de la documentation."""
+    import re
+    from pathlib import Path
+
+    racine = Path(__file__).resolve().parents[1]
+    mots = {
+        mot for fichier in (*racine.glob("*.md"), *racine.glob("docs/**/*.md"))
+        for mot in re.findall(r"[a-z0-9]+", fichier.read_text(encoding="utf-8", errors="ignore").lower())
+    }
+    assert len(mots) > 1000
+    assert sorted(mot for mot in mots if complements.sens_abrege(mot)) == []

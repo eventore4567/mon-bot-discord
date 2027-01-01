@@ -206,6 +206,10 @@ def normalize_message(text: str) -> str:
 _LEET_TOKEN = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
 
 
+#: « s@lope », « put€ », « n!que » : avant que la ponctuation ne devienne un espace.
+_SYMBOLES = str.maketrans({"@": "a", "€": "e", "$": "s", "!": "i"})
+
+
 _REPETITIONS_RE = re.compile(r"(.)\1+")
 
 
@@ -284,6 +288,7 @@ GROUPES_COMPLEMENTAIRES = (
     (4, ("ta", "mere", "chienne")), (4, ("ta", "mere", "pute")), (4, ("ta", "mere", "salope")),
     (4, ("ta", "soeur", "chienne")), (4, ("ta", "soeur", "pute")), (4, ("ta", "soeur", "salope")),
     (4, ("ta", "daronne", "pute")), (4, ("ta", "daronne", "chienne")),
+    (1, ("nique", "ta", "mere")),
 )
 
 PHRASES_COMPLEMENTAIRES = (
@@ -302,8 +307,15 @@ def developper_abreviations(normalized: str) -> str:
     if not normalized:
         return normalized
     mots = normalized.split()
-    developpes = [ABREVIATIONS.get(_compacter_repetitions(mot), ABREVIATIONS.get(mot, mot)) for mot in mots]
-    return " ".join(developpes)
+    developpes = [
+        ABREVIATIONS.get(_compacter_repetitions(mot), ABREVIATIONS.get(mot))
+        or complements.sens_abrege(_compacter_repetitions(mot)) or mot
+        for mot in mots
+    ]
+    texte = " ".join(developpes)
+    for motif, sens in complements.FAMILLES_EN_MORCEAUX:
+        texte = motif.sub(sens, texte)
+    return texte
 
 
 def est_expression_de_jeu(texte: str) -> bool:
@@ -439,6 +451,17 @@ class MultilingualModerationDataset:
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
             logger.exception("Impossible de charger le dataset multilingue AutoMod : %s", self.path)
 
+    def _lire_symboles(self, text: str) -> str:
+        """Un symbole n'est lu comme une lettre que si le mot obtenu est connu : « 20€ » reste « 20€ »."""
+        mots = text.split()
+        for index, mot in enumerate(mots):
+            nu = mot.strip(".,;:?*_~|\"'").rstrip("!")
+            if nu.translate(_SYMBOLES) != nu:
+                lu = normalize_message(nu.translate(_SYMBOLES))
+                if lu in self._vocabulaire or complements.sens_abrege(lu):
+                    mots[index] = lu
+        return " ".join(mots)
+
     def _corriger(self, normalized: str) -> str:
         """Ramène les mots étirés, collés ou épelés à la forme que l'index connaît."""
         mots: list[str] = []
@@ -450,13 +473,19 @@ class MultilingualModerationDataset:
             if suite:
                 # « f.d.p », « n t m », « t g » : recollé seulement si le tout est connu.
                 colle = "".join(suite)
-                connu = colle == "tg" or (len(suite) >= 3 and colle in self._vocabulaire)
+                connu = colle == "tg" or (len(suite) >= 3 and (
+                    colle in self._vocabulaire or complements.sens_abrege(colle) is not None
+                ))
                 mots.extend([colle] if connu else suite)
                 suite = []
             if not mot:
                 break
             if mot not in self._vocabulaire:
                 mot = next((f for f in _formes_etirees(mot) if f in self._vocabulaire), mot)
+            if mot not in self._vocabulaire and len(mot) >= 4 and not mot.isalpha() and not mot.isdigit():
+                lu = mot.translate(_LEET_TOKEN)  # « m3re », « n1ktmr »
+                if lu in self._vocabulaire or complements.sens_abrege(lu):
+                    mot = lu
             if mot not in self._vocabulaire and len(mot) > 5:
                 lu = mot.translate(_LEET_TOKEN)
                 if not any(e in lu for e in complements.RACINES_EXCEPTIONS):
@@ -526,7 +555,7 @@ class MultilingualModerationDataset:
         if not self.loaded or not isinstance(text, str) or not text.strip():
             return None
 
-        normalized = normalize_message(text)
+        normalized = normalize_message(self._lire_symboles(text))
         if not normalized:
             return None
         normalized = developper_abreviations(self._corriger(normalized))

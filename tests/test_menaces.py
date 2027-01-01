@@ -40,6 +40,10 @@ from utils import menaces  # noqa: E402
         ("je vais te swat", "menace_dox"),
         ("jte viiiiiol", "menace_violence"),       # lettres répétées
         ("JTE V1OL", "menace_violence"),            # leet et majuscules
+        # 01/01/2027, capture : le « € » n'était pas lu comme un E.
+        ("J'ai trouvé ton @dr€ss€ je vais venir Nike ta daronne", "menace_dox"),
+        ("je sais où tu habites", "menace_dox"),
+        ("jsp mais je sais ou t'habites", "menace_dox"),
     ],
 )
 def test_une_menace_reelle_est_vue(message, attendu):
@@ -55,6 +59,8 @@ def test_une_menace_reelle_est_vue(message, attendu):
         "on va te carry t'inquiète",
         "bien joué la team",
         "tu vas te faire carry lol",
+        "tu habites où ?",
+        "ça coûte 20€ sur le site",
         "",
     ],
 )
