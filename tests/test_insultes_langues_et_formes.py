@@ -251,6 +251,7 @@ def test_un_message_truffe_de_symboles_reste_rapide():
     "t'as con-tacté le staff ?", "le con-texte", "le salon #con-cours", "con_fig", "dis-pute", "com*pute", "dé*puté",
     "fal-con", "se*con*de", "pd*f", "le tg_bot", "p@te à pizza", "c'est quoi ton adresse mail",
     "le boss va mourir", "il va mourir", "la bulle va crever",
+    "je te démontre le résultat", "je vais te démontrer comment faire",
 ])
 def test_un_mot_ordinaire_n_est_pas_une_insulte(texte):
     from utils.menaces import menace_probable

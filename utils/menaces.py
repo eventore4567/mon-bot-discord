@@ -70,7 +70,7 @@ _CIBLE = (
 #: « viol », « viole », « violer », « violay » doivent tous correspondre.
 _VIOLENCE = (
     r"(?:viol\w*|bz|baise\w*|bais\w*|ken\w*|nik\w*|niqu\w*|tue\w*|bute\w*|"
-    r"butte\w*|crame\w*|crev\w*|demont\w*|defonce\w*|eclate\w*|massacre\w*|egorge\w*|"
+    r"butte\w*|crame\w*|crev\w*|demont(?!r)\w*|defonce\w*|eclate\w*|massacre\w*|egorge\w*|"
     r"pete\s+la\s+gueule|casse\s+la\s+gueule|fout\s+une\s+balle)"
 )
 
