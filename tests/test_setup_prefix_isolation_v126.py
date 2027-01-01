@@ -76,7 +76,9 @@ def test_private_setup_entrypoint_and_admin_custom_management():
     assert 'policy="setup:entrypoint-only"' not in access
     assert 'policy="guild-owner:setup-recovery"' in access
     assert '"customcmd:administrator"' in access
-    assert 'if name == "setup":' in guard
+    # 01/01/2027 : /clear rejoint /setup parmi les commandes visibles de tous ; l'accès, lui, ne change pas.
+    assert 'SLASH_VISIBLES_PAR_TOUS = frozenset({"setup", "clear"})' in guard
+    assert "if name in SLASH_VISIBLES_PAR_TOUS:" in guard
     assert "return None" in guard
     inv = (ROOT / "cogs/setup_invitations.py").read_text(encoding="utf-8")
     assert "return await panels.envoyer(target, view, ephemere=True)" in inv

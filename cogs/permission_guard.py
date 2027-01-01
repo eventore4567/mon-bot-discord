@@ -68,6 +68,11 @@ def interaction_root_name(interaction: discord.Interaction) -> str:
     return ""
 
 
+#: Visibles de tous dans le menu slash, sans rien ouvrir : le refus se fait à l'exécution.
+#: 01/01/2027 : Discord cachait /clear au propriétaire du bot quand il n'a pas « Gérer les messages ».
+SLASH_VISIBLES_PAR_TOUS = frozenset({"setup", "clear"})
+
+
 def _default_permissions_for(name: str) -> discord.Permissions | None:
     """Permission Discord a afficher pour une commande slash, tiree de la matrice.
 
@@ -80,8 +85,8 @@ def _default_permissions_for(name: str) -> discord.Permissions | None:
     """
     from cogs.permission_setup_hardening_v65 import CATEGORY_REQUIRED_PERMISSION
 
-    if name == "setup":
-        # Le refus est affiché par le /setup, en réponse éphémère.
+    if name in SLASH_VISIBLES_PAR_TOUS:
+        # Le refus est affiché à l'exécution, en réponse éphémère.
         return None
     if name == "customcmd":
         return discord.Permissions(administrator=True)
@@ -125,8 +130,8 @@ def apply_slash_default_permissions(bot: commands.Bot) -> int:
         name = access_matrix.resolve_name(
             getattr(command, "qualified_name", ""), getattr(command, "name", "")
         )
-        if name == "setup":
-            # Le panneau est protégé à l'exécution, mais sa commande doit être
+        if name in SLASH_VISIBLES_PAR_TOUS:
+            # La commande est protégée à l'exécution, mais elle doit être
             # visible à tous pour que le refus privé soit compréhensible.
             command.default_permissions = None
             continue

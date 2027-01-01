@@ -250,7 +250,7 @@ def auditer_affichage_slash(bot) -> int:
     qu'ils n'ont pas. Trois d'entre elles etaient enregistrees APRES la passe
     d'alignement de permission_guard et restaient donc visibles.
     """
-    from cogs.permission_guard import apply_slash_default_permissions
+    from cogs.permission_guard import SLASH_VISIBLES_PAR_TOUS, apply_slash_default_permissions
 
     # main.py rejoue cette passe juste avant tree.sync() ; on reproduit ce
     # dernier etat, sinon l'audit jugerait un instantane intermediaire.
@@ -261,6 +261,7 @@ def auditer_affichage_slash(bot) -> int:
         for c in bot.tree.get_commands()
         if getattr(c, "default_permissions", None) is None
         and M.access_tier(c.qualified_name) != "public"
+        and c.qualified_name not in SLASH_VISIBLES_PAR_TOUS  # choix du propriétaire, refus à l'exécution
     ]
     if not exposees:
         print("\nOK : aucune commande slash non publique visible de tous.")
