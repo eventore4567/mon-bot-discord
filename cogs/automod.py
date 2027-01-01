@@ -5362,7 +5362,7 @@ class AutoMod(commands.Cog, name="Automod"):
             consigne_moderation = (
                 "Tu modères un serveur Discord francophone. Décide si le DERNIER message est une "
                 "vraie insulte, une attaque ou une MENACE envers quelqu'un (y compris abrégée : "
-                "ntm, fdp, tg, bztmr, « jte viol », « jte d0x »…), ou s'il est anodin : vanne "
+                "ntm, nktmr, nqtm, fdp, tg, bztmr, « jte viol », « jte d0x »…), ou s'il est anodin : vanne "
                 "entre amis clairement sur le ton du jeu, expression (« je te baise au foot » = "
                 "je te bats), frustration contre un jeu, citation, question.\n"
                 "Une menace de violence physique, de viol, ou de divulgation de données "
