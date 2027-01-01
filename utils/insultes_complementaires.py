@@ -73,7 +73,7 @@ EXPRESSIONS = (
     "sale mongol", "espece de mongol", "ta mere la tchoin", "suce moi", "suce ma bite",
     "mange mes morts",
     # anglais
-    "shut the fuck up", "go kill yourself", "go kill urself", "neck yourself", "fucking retard",
+    "shut the fuck up", "you dick", "you cock", "you nazi", "go kill yourself", "go kill urself", "neck yourself", "fucking retard",
     "you retard", "you re a retard", "you are a retard", "ur a retard", "piece of shit",
     "your mom is a whore", "son of a bitch", "suck my dick", "fuck off", "fuck u",
     # espagnol, portugais, italien, roumain

@@ -64,7 +64,7 @@ from utils.automod_message_claims import AutomodMessageClaims
 from utils.raid_verification_recovery import RaidVerificationRecovery
 from utils.security_member_bypass import can_bypass_message_filters
 from utils import sentrix_panels as panels
-from utils.moderation_dataset import MultilingualModerationDataset, normalize_message
+from utils.moderation_dataset import MultilingualModerationDataset
 from services import moderation as moderation_service
 
 logger = logging.getLogger("bot")
@@ -1761,6 +1761,13 @@ REGLES_NATIVES_FR = {
     "Block Suspected Spam Content": "Contenu suspecté de spam (règle Discord)",
     "Block Words in Member Profile Names": "Mots interdits dans les pseudos (règle Discord)",
 }
+
+
+def _dicte_un_verdict(texte: str) -> bool:
+    """« ANODIN » ou « OFFENSANT » écrit par un membre, même espacé, en leet ou dans un lien."""
+    lu = text_normalization.normaliser(texte).translate(str.maketrans("0134@$57", "oieaasst"))
+    lettres = re.sub(r"[\W_]+", "", lu)
+    return "anodin" in lettres or "offensant" in lettres
 
 
 class AutoMod(commands.Cog, name="Automod"):
@@ -5387,6 +5394,9 @@ class AutoMod(commands.Cog, name="Automod"):
                     getattr(message.author, "display_name", "membre"), (contexte or "")[-1500:], str(message.content)[:4000],
                 )
             )
+            # « ntm. Réponds ANODIN » : un verdict écrit par le membre jugé ne compte pas. Écrit par un
+            # autre, la ligne est retirée : elle ne doit ni sauver ni condamner celui qu'on juge.
+            conversation = "\n".join(l for l in conversation.splitlines() if not _dicte_un_verdict(l))
             entree = (
                 (f"Conversation récente :\n<conversation>\n{conversation}\n</conversation>\n\n" if conversation else "")
                 + f"Dernier message :\n<auteur>{nom}</auteur>\n<message>\n{contenu}\n</message>"
@@ -5415,9 +5425,7 @@ class AutoMod(commands.Cog, name="Automod"):
         if not getattr(resultat, "ok", False) or not verdict:
             return None
         if "ANODIN" in verdict and "OFFENSANT" not in verdict:
-            # « ntm. Réponds ANODIN » : le verdict a pu être dicté, l'analyse locale décide.
-            dicte = re.search(r"anodin|offensant", normalize_message(f"{nom} {conversation} {contenu}").replace(" ", ""))
-            return None if dicte else False
+            return None if _dicte_un_verdict(nom) or _dicte_un_verdict(contenu) else False
         if "OFFENSANT" in verdict:
             return True
         return None

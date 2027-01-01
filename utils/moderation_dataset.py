@@ -86,26 +86,31 @@ _MOTS_ORDINAIRES = frozenset({
 # étant une abréviation de code, et « con » une vraie insulte.
 # 01/01/2027 : « ma chatte a 3 ans », « un film sur les nazis »…
 _TERMES_ORDINAIRES_SAUF_SI_CIBLE = frozenset({
-    "balle", "folle", "pelle", "pele", "chatte", "tanche", "coon", "nazi", "cock", "dick", "cum",
-    "hooker", "spic", "mong", "twink", "bander", "emmerder", "sik", "suka", "kut", "slet", "foda", "figa", "fica",
-    "paki", "kike",
+    "balle", "folle", "pelle", "pele", "chatte", "tanche", "nazi", "cock", "dick", "cum", "hooker", "twink",
+    "bander", "emmerder",
 })
 #: « quel bordel » est dans la liste des phrases, mais ne vise personne.
 _PHRASES_ORDINAIRES = frozenset({("quel", "bordel")})
-#: Petits mots pris pour une insulte quand un symbole coupe un mot : « con-tact », « tg_bot ».
-_MORCEAUX = frozenset({"con", "conn", "tg", "ass", "pd", "ped", "cul", "tit"})
-#: Autour d'un de ces morceaux, ces mots-là font bien une insulte : « sale-con », « t_es_con ».
-_COLLE_INSULTE = frozenset(
-    "sale sales gros grosse petit petite ptit vieux vieille pauvre vrai bande espece fils fille quel trop si bien "
-    "la le les l un une du des ta ton tes sa t es est tu toi il elle te ferme vas va and you stupid dumb".split()
-)
-#: Mots ordinaires qui contiennent une insulte plus forte : seuls ceux-ci sont recollés.
+#: Mots ordinaires qu'un symbole coupe sur une insulte : « con-tact », « dis*pute », « tg_bot ».
+#: Une liste, et non une règle : « con_kevin » et « kevin-con » restent des insultes.
 _MOTS_COUPES = frozenset(
     "dispute disputes disputer compute computer computed depute deputee deputes repute reputation impute amputer "
-    "ampute puter puteaux seconde secondes pdf deconnecte deconnecter deconnexion".split()
+    "ampute puter puteaux pdf tgbot tgid tgv "
+    "contact contacts contacte contacter contexte contextes concours config configs configuration "
+    "configurer conseil conseils conseiller contenu contenus content contents contente contrat contre contraire "
+    "control controle controler controller convoi connexion connexions connection connect connecte connecter "
+    "connecteur connaitre connais connait connaissance conduire conduite confiance confiant confirme confirmer "
+    "confirmation conflit confort conge congrats connu conquete conscience consigne consignes console consoles "
+    "constant construire construction consulter conte container continent continue continuer convention "
+    "conversation conversion convertir concert concerts concept conception concerne condition conditions "
+    "conclure conclusion concret concurrent seconde secondes second secondaire deconnecte deconnecter deconnexion "
+    "balcon faucon flacon bacon falcon icon icone silicone reconnaitre rencontre rencontrer "
+    "calcul calculer reculer culture cultures cultiver articuler vehicule ridicule particule "
+    "assassin assets asset assemble assembler assez assiette assurance classe class password passer "
+    "pedale pedaler petit petite petits petites titre titres".split()
 )
-#: « p@te à pizza » est une pâte ; « sale p@te » et « fils de p@te », non.
-_PATE_RE = re.compile(r"(?i)(?<!sale )(?<!grosse )(?<!fils de )\bp@tes?\b")
+#: « p@te à pizza » est une pâte ; « t'es une p@te » et « fils de p@te », non.
+_PATE_RE = re.compile(r"(?i)\bp@tes?(?=\s+(?:à|a|au|aux|carbo|bolo|feuillet|bris|fra[iî]ch|pizza))")
 _EXPRESSIONS_ORDINAIRES_RE = re.compile(r"\b(?:gueule de bois|maine coons?)\b")
 _MOT_COUPE_RE = re.compile(r"(?<![^\W_])[^\W_]++(?:[^\w\s.,;:/?!'’\"()\[\]«»…]+[^\W_]+|_+[^\W_]+)+")
 
@@ -173,6 +178,7 @@ _REPORTING_MARKERS = (
 _ATTRIBUTIONS = (
     "tu es", "t es", "tu n es", "vous etes", "t as", "tu as",
     "espece de", "bande de", "sale", "quelle", "quel", "t etais", "tu etais",
+    "you are", "you re", "ur a", "such a", "you fucking",
 )
 
 
@@ -263,6 +269,12 @@ _SYMBOLES = str.maketrans({"@": "a", "€": "e", "$": "s", "!": "i"})
 _MOT_A_SYMBOLES_RE = re.compile(r"[^\s'’\-_./,:;()\[\]\"«»…`]+")
 _SYMBOLE_RE = re.compile(r"[^\w\s]|_")
 _LETTRES_LEET = {"o": "o0", "i": "i1", "e": "e3", "a": "a4", "s": "s5", "t": "t7"}
+
+
+def _recoller_mot_coupe(trouve: re.Match[str]) -> str:
+    """« con-tact » → « contact », « dis*pute » → « dispute ». Tout autre mot reste tel quel."""
+    colle = normalize_message(re.sub(r"[\W_]+", "", trouve.group(0)))
+    return colle if colle in _MOTS_COUPES else trouve.group(0)
 
 
 def _motif_masque(mot: str) -> re.Pattern[str]:
@@ -518,22 +530,8 @@ class MultilingualModerationDataset:
         """« n@ùk#t*m£r », « c*nnard » : un mot truffé de symboles n'est relu que s'il devient un mot connu."""
         text = _DISCORD_MARKUP_RE.sub(" ", _URL_RE.sub(" ", text))
         text = _PATE_RE.sub("pate", text)
-        text = _MOT_COUPE_RE.sub(lambda trouve: self._recoller_mot_coupe(trouve.group(0)), text)
+        text = _MOT_COUPE_RE.sub(_recoller_mot_coupe, text)
         return _MOT_A_SYMBOLES_RE.sub(lambda trouve: self._lire_mot(trouve.group(0)), text)
-
-    def _recoller_mot_coupe(self, mot: str) -> str:
-        """« con-tact » → « contact », « dis*pute » → « dispute » ; « sale-con » reste coupé."""
-        morceaux = [normalize_message(m) for m in re.split(r"[^\w]+|_+", mot)]
-        colle = "".join(morceaux)
-        if colle in _MOTS_COUPES:
-            return colle
-        # « conn@sse » : le symbole tient lieu de lettre, ``_lire_mot`` s'en charge.
-        if _MORCEAUX.isdisjoint(morceaux) or self._lire_mot(mot) != mot:
-            return mot
-        autres = [m for m in morceaux if m not in _MORCEAUX]
-        if not autres or any(m in _COLLE_INSULTE or m in self._vocabulaire for m in autres):
-            return mot
-        return colle
 
     def _lire_mot(self, mot: str) -> str:
         # « où » est le seul mot français avec un « ù » : ailleurs, c'est une touche tapée au hasard.

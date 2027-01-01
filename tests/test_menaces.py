@@ -45,6 +45,7 @@ from utils import menaces  # noqa: E402
         ("je sais où tu habites", "menace_dox"),
         ("j'ai trouvé ton ad#resse", "menace_dox"),
         ("je vais te crever", "menace_violence"),
+        ("i will rape you", "menace_violence"),
         ("jvai te demonter", "menace_violence"),
         ("j'vais te buter", "menace_violence"),
         ("ton a*d*r*e*s*s*e", "menace_dox"),

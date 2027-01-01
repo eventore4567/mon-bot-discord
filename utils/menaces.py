@@ -93,7 +93,7 @@ _VIOLENCE_GROUPE = re.compile(
     re.IGNORECASE,
 )
 
-_MENACE_CIBLEE = re.compile(rf"\b{_CIBLE}\s*{_VIOLENCE}", re.IGNORECASE)
+_MENACE_CIBLEE = re.compile(rf"\b(?:{_CIBLE}\s*{_VIOLENCE}|rape\s+(?:you|u|ur|your|her|him)\b)", re.IGNORECASE)
 
 #: « jte viol » sans espace après la cible, très courant en SMS.
 _MENACE_COLLEE = re.compile(rf"\b{_CIBLE}{_VIOLENCE}", re.IGNORECASE)
