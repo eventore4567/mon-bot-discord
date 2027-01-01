@@ -767,7 +767,19 @@ class Economy(commands.Cog, name="Economy"):
         await self._send_shop_setup(ctx)
 
     async def _send_shop_setup(self, ctx: commands.Context):
-        await sx_panels.envoyer(ctx, sx_panels.depuis_embed(embeds.info('**Configurer la boutique de rôles**\n`+shoprole add @VIP 500` — ajoute un rôle au prix choisi\n`+shoprole add @VIP @Booster 500` — ajoute plusieurs rôles au même prix\n`+shoprole price @VIP 750` — change le prix\n`+shoprole remove @VIP` — retire le rôle de la boutique\n`+shoprole list` — affiche la configuration\n`+shoppanel` — publie le menu interactif dans le salon\n\nAprès cela, les membres choisissent directement un rôle dans le menu : aucune commande à taper.')))
+        await sx_panels.envoyer(
+            ctx,
+            sx_panels.depuis_embed(embeds.info(
+                "**Configurer la boutique de rôles**\n"
+                "Ouvrez `/setup` → Économie → Boutique. Choisissez un rôle, puis :\n"
+                "- **Ajouter un rôle** — indiquez son prix.\n"
+                "- **Changer le prix** ou **Retirer le rôle** — modifiez la boutique.\n"
+                "- **Voir la boutique** — consultez la configuration.\n"
+                "- **Publier la boutique** — choisissez le salon du menu interactif.\n\n"
+                "Après cela, les membres choisissent directement un rôle dans le menu : "
+                "aucune commande à taper."
+            )),
+        )
 
     async def _shop_role_options(self, guild: discord.Guild) -> list[list[discord.SelectOption]]:
         rows = await self.bot.db.fetchall(
