@@ -3164,9 +3164,11 @@ class Ai(commands.Cog, name="Ai"):
         if await self._channel_blocks_ai(message.guild.id, message.channel.id):
             return
 
+        from utils import ai_conversation
+
         question = content
         if mentioned:
-            question = re.sub(r"<@!?\d+>", "", question, count=1).strip()
+            question = ai_conversation.sans_mention_du_bot(question, bot_id)
         elif name_trigger:
             question = content[name_match.end():].lstrip(" ,:-").strip()
         # Une image postée en réponse à une capture déjà visible est aussi
@@ -3248,8 +3250,8 @@ class Ai(commands.Cog, name="Ai"):
         # send_sentrix_reply : ne JAMAIS leur passer de nouveaux paramètres.
         # L'image validée circule uniquement dans le contexte de cette tâche.
         images = await _images_from_discord_attachments(attachments)
+        question = ai_conversation.mentions_en_pseudos(question, message)
         token = _PASSIVE_IMAGE_CONTEXT.set(tuple(images))
-        from utils import ai_conversation
         jeton_salon = ai_conversation.CONTEXTE_SALON.set("")
         try:
             async with message.channel.typing():

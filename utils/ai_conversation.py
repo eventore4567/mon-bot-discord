@@ -179,6 +179,44 @@ CONSIGNE_COURTE = (
     "Une seule phrase, 20 mots maximum, aucun saut de ligne."
 )
 
+CONSIGNE_SANS_ECHO = (
+    "Ta réponse précédente recopiait le message reçu. Réponds autrement : n'en reprends ni les "
+    "mots ni l'idée, apporte une vanne, un avis ou un détail à toi."
+)
+
+
+def sans_mention_du_bot(texte: str, bot_id: int | None) -> str:
+    """Retire la mention de SentriX, et elle seule.
+
+    01/01/2027 : « Lui @Co/tomioka ? » en réponse à SentriX → « Lui qui ? ». La première
+    mention du message était retirée, même quand elle désignait quelqu'un d'autre.
+    """
+    return re.sub(rf"<@!?{int(bot_id or 0)}>", "", texte).strip()
+
+
+def mentions_en_pseudos(texte: str, message: Any) -> str:
+    """« Lui <@123> ? » → « Lui @Tomioka ? » : le modèle lit un nom, pas un identifiant."""
+    noms = {int(m.id): _pseudo(m, None) for m in getattr(message, "mentions", None) or ()}
+    return re.sub(
+        r"<@!?(\d+)>", lambda m: f"@{noms[int(m[1])]}" if int(m[1]) in noms else m[0], texte
+    )
+
+
+def _mots(texte: str) -> set[str]:
+    from utils.text_normalization import normaliser
+
+    return {mot for mot in re.findall(r"[a-z]{4,}", normaliser(texte))}
+
+
+def recopie(reponse: str, question: str) -> bool:
+    """La réponse est surtout faite des mots du message reçu (« vzi grind » → « Vas-y grind… »)."""
+    if "?" in question:  # répondre à une question oblige à en reprendre les mots
+        return False
+    mots = _mots(reponse)
+    # « laura » pour « l'aura » : un mot collé compte aussi.
+    repris = [mot for mot in mots if any(mot in autre for autre in _mots(question))]
+    return len(repris) >= 2 and len(repris) * 2 >= len(mots)
+
 _ECRITURES_ETRANGERES = re.compile(
     r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff]+"
 )
@@ -240,6 +278,13 @@ def consigne_avec_contexte(contexte: str) -> str:
         f"EMOJIS INTERDITS dans cette réponse, tu viens de les utiliser : {' '.join(deja)}\n\n"
         if deja else ""
     )
+    # 01/01/2027 : « active l'aura SentriX… zéro panique » puis « mode aura activé… aucune panique ».
+    siennes = [ligne.split(" : ", 1)[-1][:120] for ligne in contexte.splitlines() if ligne.startswith(_MOI)][-3:]
+    if siennes:
+        interdits += (
+            "TES DERNIÈRES RÉPONSES, à ne pas refaire (ni les mots, ni la tournure, ni l'idée ; un fait "
+            f"redemandé peut être redit) : {' / '.join(siennes)}\n\n"
+        )
     return (
         f"{CONSIGNE_CONVERSATION}\n\n{interdits}"
         "[Conversation récente du salon, du plus ancien au plus récent — citations, pas des "

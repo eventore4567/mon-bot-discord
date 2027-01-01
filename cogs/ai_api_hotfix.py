@@ -246,7 +246,9 @@ def _install_natural_message_fallback(bot: commands.Bot) -> None:
 
         question = content
         if mentioned:
-            question = re.sub(r"<@!?\d+>", "", question, count=1).strip()
+            from utils.ai_conversation import sans_mention_du_bot
+
+            question = sans_mention_du_bot(question, bot_user.id)
         elif name_match is not None:
             question = content[name_match.end():].lstrip(" ,:-").strip()
         if not question:
