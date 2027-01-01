@@ -651,7 +651,9 @@ def test_une_demande_orale_qui_change_le_serveur_demande_un_clic(vocal):
     cog = object.__new__(ai.Ai)
     cog.bot = SimpleNamespace(user=None)
     cog._pending_actions = {}
-    message = SimpleNamespace(guild=None, author=SimpleNamespace(id=1), reply=AsyncMock())
+    # 01/01/2027 : le droit est vérifié avant tout ; la personne qui parle doit donc l'avoir ici.
+    auteur = SimpleNamespace(id=1, guild_permissions=discord.Permissions(manage_channels=True))
+    message = SimpleNamespace(guild=None, author=auteur, reply=AsyncMock())
     action = ai_actions.ParsedAction("channel.create_text", {"name": "jeux"}, confidence=99, source="local")
 
     class Execute(Exception):

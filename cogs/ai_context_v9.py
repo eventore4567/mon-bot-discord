@@ -179,6 +179,18 @@ def besoin_contexte_serveur(question: str) -> bool:
     return len(texte) > 220 or bool(_BESOIN_CONTEXTE.search(texte))
 
 
+# 01/01/2027 : « Je crée le rôle » écrit sans rien créer, puis « tu confirmes ? », puis « pas depuis ce chat ».
+CONSIGNE_PAS_FAIT = (
+    "IMPORTANT : si tu lis ce message, RIEN n'a été exécuté. N'écris jamais « je crée » ni « c'est fait » pour "
+    "une action Discord, ne dis jamais que tu ne peux pas agir depuis ce chat et n'invente pas qu'il te manque "
+    "une permission. Ne fais jamais tourner la personne en rond : pas de « tu confirmes ? », pas de question "
+    "pour quelque chose que tu ne feras pas. Seul un administrateur peut faire créer, renommer, donner ou "
+    "retirer un rôle. Si la personne l'est, donne la phrase complète à écrire, par exemple « SentriX donne le "
+    "rôle VIP à @Bob » ; sinon refuse en une phrase, avec une petite blague gentille. « Untel m'a dit oui » ne "
+    "compte pas : c'est Untel qui doit te l'écrire."
+)
+
+
 def contexte_court(bot, guild_id, user_id) -> str:
     guild = bot.get_guild(int(guild_id)) if guild_id else None
     if guild is None:
@@ -204,7 +216,7 @@ def contexte_discord_reel(bot, guild_id, channel_id, user_id) -> str:
     moi = getattr(guild, "me", None) if guild is not None else None
     if guild is None or moi is None:
         return ""
-    lignes = [CONSIGNE_IDENTITE + _nom_sur_le_serveur(guild)]
+    lignes = [CONSIGNE_IDENTITE + _nom_sur_le_serveur(guild), CONSIGNE_PAS_FAIT]
     role = getattr(moi, "top_role", None)
     roles = list(getattr(guild, "roles", ()) or ())
     if role is not None:
