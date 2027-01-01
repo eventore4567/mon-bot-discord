@@ -165,7 +165,7 @@ def test_un_grand_panneau_envoye_se_relit_et_se_modifie_sans_perdre_son_image(db
 
 
 def test_le_reglement_ne_s_ouvre_pas_dans_l_editeur_d_embeds(db):
-    vue, _ = db.jouer(rules.panneau_public(_bot(db), SimpleNamespace(id=1), "Respect", ""))
+    vue = db.jouer(rules.panneau_public(_bot(db), SimpleNamespace(id=1), "Respect", ""))["view"]
     message = _publie(vue)
     assert rules._is_rules_panel(message)            # le doublon reste détecté en grand format
     assert EmbedDraft.from_message(message) is None  # son bouton serait perdu
@@ -177,16 +177,23 @@ def _bot(db, guild=None):
 
 
 def test_le_reglement_numerote_passe_en_rubriques(db):
-    vue, _ = db.jouer(rules.panneau_public(
-        _bot(db), SimpleNamespace(id=1), "1. Respect\nSoyez cool.\n2) Pub\nInterdite.", "https://a.b/r.png"))
+    vue = db.jouer(rules.panneau_public(
+        _bot(db), SimpleNamespace(id=1), "1. Respect\nSoyez cool.\n2) Pub\nInterdite.", "https://a.b/r.png"))["view"]
     texte = _tout(vue)
     assert "# Règlement du serveur" in texte and "### 1. Respect" in texte and "### 2) Pub" in texte
     assert "https://a.b/r.png" in texte and "verify_panel_btn" in texte
 
 
 def test_le_plus_long_reglement_reste_publiable(db):
-    vue, _ = db.jouer(rules.panneau_public(_bot(db), SimpleNamespace(id=1), "1. a\nb\n" * 487 + "x" * 491, ""))
-    assert vue is not None
+    for texte in ("1. a\nb\n" * 487 + "x" * 491, "x" * 4000):  # 4 000 : limite du dashboard
+        charge = db.jouer(rules.panneau_public(_bot(db), SimpleNamespace(id=1), texte, None, titre="T" * 100))
+        assert "verify_panel_btn" in _tout(charge["view"])
+
+
+def test_un_journal_de_sentrix_ne_s_edite_pas_avec_embeds():
+    vue = discord.ui.LayoutView()
+    vue.add_item(discord.ui.Container(discord.ui.TextDisplay("Membre banni")))
+    assert EmbedDraft.from_message(_publie(vue)) is None
 
 
 def test_les_reglements_deja_publies_sont_refaits_une_seule_fois(db, monkeypatch):
@@ -218,10 +225,20 @@ def test_les_reglements_deja_publies_sont_refaits_une_seule_fois(db, monkeypatch
     db.jouer(db.execute(rules._SCHEMA))
     db.jouer(db.execute(
         "INSERT INTO dashboard_verification_panels (guild_id,rules_text,message_id,updated_at) VALUES (1,'Respect',5,0)"))
+    # Publié par l'assistant ou le dashboard : autre table. Un serveur en échec n'arrête pas les autres.
+    db.jouer(db.execute("INSERT INTO dashboard_verification_panels (guild_id,rules_text,message_id,updated_at) VALUES (0,'x',5,0)"))
+    bot.get_guild = lambda i: guild if i else SimpleNamespace(id=0)
     assert db.jouer(rules.rafraichir_reglements(bot)) == 1
     assert db.jouer(rules.rafraichir_reglements(bot)) == 0
     assert len(editions) == 1 and editions[0]["embeds"] == []
     assert not editions[0]["allowed_mentions"].everyone
+    message.flags.components_v2 = False
+    db.jouer(db.execute("DELETE FROM dashboard_verification_panels"))
+    db.jouer(db.execute(
+        "INSERT INTO verification_panels_v96 (guild_id,channel_id,message_id,role_id,title,rules_text,updated_at) "
+        "VALUES (1,10,5,3,'Nos règles','Respect',0)"))
+    assert db.jouer(rules.rafraichir_reglements(bot)) == 1
+    assert "# Nos règles" in _tout(editions[1]["view"])
 
 
 def test_une_image_s_envoie_depuis_l_appareil_dans_embeds(db):
@@ -289,3 +306,72 @@ def test_le_dashboard_publie_le_meme_grand_format(db, monkeypatch):
     boite = envois[0]["view"].to_components()[0]
     assert boite["accent_color"] == 0xFF0000
     assert boite["components"][0]["content"] == "# [Serveur](https://a.b)\nMembre"
+
+
+def test_la_photo_de_l_auteur_reste_affichee(db):
+    d = _brouillon()
+    d.author_name, d.author_icon_url, d.thumbnail_url = "Staff", "https://a.b/photo.png", None
+    assert "https://a.b/photo.png" in _tout(db.jouer(d.charge(db, 1))["view"])
+    d.thumbnail_url = "https://a.b/mini.png"  # une seule petite image : la miniature passe avant
+    assert "https://a.b/mini.png" in _tout(db.jouer(d.charge(db, 1))["view"])
+
+
+def test_l_image_d_un_message_publie_est_gardee_pour_le_modele(db):
+    signe = "https://cdn.discordapp.com/attachments/1/2/image.webp?ex=9"
+    lus = []
+
+    async def cdn(url):
+        lus.append(url)
+        return _png()
+
+    bot = SimpleNamespace(db=db, http=SimpleNamespace(get_from_cdn=cdn))
+    d = _brouillon()
+    d.image_url = db.jouer(images_perso.reprendre(bot, 1, signe))
+    assert lus == [signe] and d.image_url == signe.split("?")[0]
+    assert [f.filename for f in db.jouer(d.charge(db, 1))["files"]] == ["image.webp"]
+    # Seuls les fichiers de Discord sont téléchargés.
+    for autre in ("https://a.b/i.png", "https://cdn.discordapp.evil.com/i.png", "http://169.254.169.254/", None):
+        assert db.jouer(images_perso.reprendre(bot, 1, autre)) == autre
+    assert lus == [signe]
+
+
+@pytest.mark.parametrize("longueur, editions_attendues", [(4200, 0), (20, 1)])
+def test_un_grand_panneau_trop_long_n_est_pas_remplace_par_un_texte_coupe(db, monkeypatch, longueur, editions_attendues):
+    from cogs import embed_builder
+
+    editions, reponses = [], []
+    message = _publie(db.jouer(_brouillon().charge(db, 1))["view"])
+
+    async def edit(**kwargs):
+        editions.append(kwargs)
+
+    async def lire(_id):
+        return message
+
+    async def rien(*_a, **_k):
+        return None
+
+    async def envoyer(_cible, panneau_recu, **_k):
+        reponses.append(panneau_recu)
+
+    message.edit = edit
+    monkeypatch.setattr(embed_builder.panels, "envoyer", envoyer)
+    salon = SimpleNamespace(fetch_message=lire)
+    interaction = SimpleNamespace(
+        guild=SimpleNamespace(id=1, get_channel=lambda _i: salon), response=SimpleNamespace(defer=rien), followup=None,
+    )
+    cog = SimpleNamespace(bot=SimpleNamespace(db=db, user=SimpleNamespace(id=9)))
+    d = _brouillon()
+    d.description, d.target_channel_id, d.target_message_id = "x" * longueur, 10, 5
+    db.jouer(embed_builder.EmbedBuilder.do_edit_message(cog, interaction, d))
+    assert len(editions) == editions_attendues and len(reponses) == 1
+
+
+def test_un_long_texte_du_serveur_n_est_pas_coupe_dans_l_apercu(db):
+    from utils import unified_command_panels as cadre
+
+    d = _brouillon()
+    d.description, d.content = "x" * 4000, None
+    charge = db.jouer(d.charge(db, 1))
+    assert cadre._incompatible(charge, content=None, embed=charge["embed"], collapsible=True)
+    assert cadre._native_one_card_kwargs(charge)["embed"] is charge["embed"]

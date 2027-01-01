@@ -12,6 +12,7 @@ from typing import Any, Iterable
 import discord
 
 MAX_TEXTE = 4000  # limite Discord, tous les blocs de texte d'un message réunis
+MARQUE = 20270101  # « id » du cadre : reconnaît nos panneaux parmi les messages du bot
 MAX_COMPOSANTS = 40  # par message, boutons et traits compris
 
 _TRAIT = re.compile(r"(?m)^[ \t]*(?:-{3,}|_{3,}|—{2,}|─{3,})[ \t]*$")
@@ -101,7 +102,7 @@ def panneau(
     vue = discord.ui.LayoutView(timeout=None)
     if au_dessus:
         vue.add_item(_Texte(au_dessus))
-    boite = discord.ui.Container(accent_colour=couleur)
+    boite = discord.ui.Container(accent_colour=couleur, id=MARQUE)
     boite._sentrix_liseré_voulu = True  # la bande de couleur est un choix du serveur
     boite._sentrix_texte_du_serveur = True  # jamais envoyé au traducteur automatique
     if image:
@@ -132,16 +133,11 @@ def a_des_actions(message: Any) -> bool:
     return False
 
 
-def _stable(media: Any) -> str | None:
-    """Lien d'un fichier Discord sans sa signature, qui expire ; les autres liens restent entiers."""
-    url = getattr(media, "url", None)
-    return url.split("?", 1)[0] if url and re.match(r"https://(cdn|media)\.discordapp\.", url) else url
-
-
 def relire(message: Any) -> dict[str, Any] | None:
-    """Contenu d'un grand panneau déjà envoyé, pour pouvoir le modifier. ``None`` si ce n'en est pas un."""
+    """Contenu d'un grand panneau déjà envoyé, pour pouvoir le modifier. ``None`` si ce n'en est pas un
+    (un journal ou un autre panneau de SentriX ne s'édite pas ici)."""
     composants = list(getattr(message, "components", None) or ())
-    boite = next((c for c in composants if isinstance(c, discord.components.Container)), None)
+    boite = next((c for c in composants if isinstance(c, discord.components.Container) and c.id == MARQUE), None)
     if boite is None:
         return None
     lu: dict[str, Any] = {
@@ -152,10 +148,10 @@ def relire(message: Any) -> dict[str, Any] | None:
     blocs: list[str] = []
     for c in boite.children:
         if isinstance(c, discord.components.MediaGalleryComponent):
-            lu["image_url"] = _stable(c.items[0].media) if c.items else None
+            lu["image_url"] = c.items[0].media.url if c.items else None
         elif isinstance(c, discord.components.SectionComponent):
             blocs.extend(t.content for t in c.children)
-            lu["thumbnail_url"] = _stable(getattr(c.accessory, "media", None))
+            lu["thumbnail_url"] = getattr(getattr(c.accessory, "media", None), "url", None)
         elif isinstance(c, discord.components.TextDisplay):
             blocs.append(c.content)
         elif isinstance(c, discord.components.ActionRow):

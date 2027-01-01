@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import time
 
 import discord
@@ -56,8 +57,23 @@ async def enregistrer(db, guild_id: int, fichier: discord.Attachment) -> str:
         brut = await fichier.read()
     except discord.HTTPException as exc:
         raise ValueError("Discord n'a pas rendu l'image. Réessayez.") from exc
+    return await _garder(db, guild_id, fichier.url, brut)
+
+
+async def reprendre(bot, guild_id: int, url: str | None) -> str | None:
+    """L'image d'un message déjà publié : son lien Discord expire, on en garde une copie."""
+    if not url or not re.match(r"https://(cdn|media)\.discordapp\.(com|net)/", url):
+        return url
+    try:
+        brut = await bot.http.get_from_cdn(url)
+        return await _garder(bot.db, guild_id, url, brut) if len(brut) <= MAX_OCTETS else url
+    except (discord.HTTPException, ValueError):
+        return url  # lien déjà mort ou fichier illisible : rien à sauver
+
+
+async def _garder(db, guild_id: int, lien: str, brut: bytes) -> str:
     extension, data = await asyncio.to_thread(preparer, brut)
-    url, maintenant = sans_signature(fichier.url), int(time.time())
+    url, maintenant = sans_signature(lien), int(time.time())
     await db.execute(_SCHEMA)
     await db.execute(
         "INSERT INTO panneau_images (guild_id,url,extension,data,updated_at) VALUES (?,?,?,?,?) "
@@ -94,4 +110,4 @@ async def joindre(db, guild_id: int, url: str | None, nom: str, message: discord
     return url, None
 
 
-__all__ = ["enregistrer", "joindre", "preparer", "sans_signature"]
+__all__ = ["enregistrer", "joindre", "preparer", "reprendre", "sans_signature"]

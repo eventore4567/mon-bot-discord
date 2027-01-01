@@ -156,7 +156,8 @@ def install(dashboard) -> bool:
             if not isinstance(role, discord.Role):
                 return dashboard._json_error("Choisis d'abord le rôle attribué après vérification puis enregistre la configuration.", 409)
 
-            from cogs.verification import VerifyView, role_grant_problem
+            from cogs.verification import role_grant_problem
+            from cogs.verify_setup_interactive_v78 import en_edition, panneau_public
             problem = role_grant_problem(guild, role)
             if problem:
                 return dashboard._json_error(str(problem), 409)
@@ -186,10 +187,8 @@ def install(dashboard) -> bool:
                 if actor is None:
                     return dashboard._json_error("Ton membre Discord n'est pas disponible dans le cache du serveur ; actualise puis réessaie.", 409)
 
-            embed = discord.Embed(title=title, description=rules, colour=discord.Colour.blurple())
-            if image:
-                embed.set_image(url=image)
-            embed.set_footer(text="SentriX • Vérification sécurisée")
+            async def panneau() -> dict:  # avec le bouton de VerifyView
+                return await panneau_public(bot, guild, rules, image, titre=title, couleur=discord.Colour.blurple())
 
             await _ensure_table(bot.db)
             existing = await bot.db.fetchone("SELECT channel_id, message_id FROM verification_panels_v96 WHERE guild_id = ?", (guild.id,))
@@ -201,12 +200,12 @@ def install(dashboard) -> bool:
                     try:
                         old_message = await old_channel.fetch_message(int(existing["message_id"]))
                         if old_channel.id == channel.id:
-                            await old_message.edit(embed=embed, view=VerifyView())
+                            await old_message.edit(**en_edition(await panneau()))
                             sent = old_message
                     except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                         old_message = None
             if sent is None:
-                sent = await channel.send(embed=embed, view=VerifyView())
+                sent = await channel.send(**await panneau())
 
             await bot.db.set_guild_config(guild.id, "verify_role", role.id)
             await bot.db.set_guild_config(guild.id, "verification_role", role.id)

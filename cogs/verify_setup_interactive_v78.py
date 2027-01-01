@@ -507,56 +507,75 @@ def _is_rules_panel(message) -> bool:
     return False
 
 
-async def panneau_public(bot, guild, rules: str, image_url: str) -> tuple[discord.ui.LayoutView, list[discord.File]]:
-    """(vue, fichiers à joindre). Le règlement en grand (01/01/2027, capture « Server Rules ») : image du serveur, gros titre, rubriques."""
+async def panneau_public(
+    bot, guild, rules: str, image_url: str | None, *, titre: str | None = None, couleur=None,
+) -> dict[str, object]:
+    """Le règlement en grand (01/01/2027, capture « Server Rules ») : ``view`` et ``files`` à envoyer."""
     from cogs.verification import VerifyView
 
     from .language_runtime import LANG_EN, cached_language
 
-    couleur, pied = 0x4DA3FF, None
+    titre = titre or ("Server rules" if cached_language(bot, guild.id) == LANG_EN else "Règlement du serveur")
+    pied = None
     verification = bot.get_cog("Verification")
     if verification is not None and hasattr(verification, "_embed"):
-        modele = await verification._embed(guild.id, title="Règlement du serveur")
-        couleur, pied = modele.colour or couleur, modele.footer.text
-
+        modele = await verification._embed(guild.id, title=titre)
+        couleur, pied = couleur or modele.colour, modele.footer.text
     image, fichier = await joindre(bot.db, guild.id, image_url, "reglement")
 
-    def construire(texte: str, pied: str | None = None):
+    def construire(texte: str, titre: str | None = None, pied: str | None = None):
         return panneau(
-            titre="Server rules" if cached_language(bot, guild.id) == LANG_EN else "Règlement du serveur",
-            texte=f"---\n{texte}", image=image, couleur=couleur, pied=pied,
+            titre=titre, texte=f"---\n{texte}", image=image, couleur=couleur or 0x4DA3FF, pied=pied,
             boutons=VerifyView().children,
         )
 
-    # 3 900 caractères de règlement et le titre tiennent toujours ; les ajouts seulement s'il reste de la place.
-    return construire(rubriques_numerotees(rules), pied) or construire(rules), [fichier] if fichier else []
+    # Discord limite tout le message à 4 000 caractères : on retire le pied, puis le titre.
+    vue = construire(rubriques_numerotees(rules), titre, pied) or construire(rules, titre) or construire(rules)
+    return {"view": vue, "files": [fichier] if fichier else []}
+
+
+def en_edition(charge: dict[str, object]) -> dict[str, object]:
+    """Les mêmes arguments pour ``message.edit`` : l'ancien embed et ses fichiers partent."""
+    return {"content": None, "embeds": [], "attachments": charge["files"], "view": charge["view"]}
 
 
 async def rafraichir_reglements(bot) -> int:
     """Passe les règlements déjà publiés au grand format, sans les republier ni notifier."""
+    from web.dashboard_verification_v6 import _ensure_table
+
     await bot.db.execute(_SCHEMA)
-    refaits, sans_ping = 0, discord.AllowedMentions.none()
-    for ligne in await bot.db.fetchall(
-        "SELECT guild_id,rules_text,image_url,message_id FROM dashboard_verification_panels WHERE message_id IS NOT NULL"
-    ):
+    await _ensure_table(bot.db)
+    publies = [
+        *await bot.db.fetchall(
+            "SELECT guild_id,rules_text,image_url,message_id FROM dashboard_verification_panels WHERE message_id IS NOT NULL"
+        ),
+        *await bot.db.fetchall(
+            "SELECT guild_id,rules_text,image_url,message_id,channel_id,title FROM verification_panels_v96"
+        ),
+    ]
+    refaits = 0
+    for ligne in map(dict, publies):
         guild = bot.get_guild(int(ligne["guild_id"]))
         rules = str(ligne["rules_text"] or "").strip()
         if guild is None or not rules:
             continue
         try:
             conf = await bot.db.get_guild_config(guild.id)
-            salon = guild.get_channel(int(_conf(conf, "verification_channel", 0)))
+            salon = guild.get_channel(int(ligne.get("channel_id") or _conf(conf, "verification_channel", 0)))
             if not isinstance(salon, discord.TextChannel):
                 continue
             message = await salon.fetch_message(int(ligne["message_id"]))
             if message.flags.components_v2 or not _is_rules_panel(message):
                 continue
-            vue, fichiers = await panneau_public(bot, guild, rules, str(ligne["image_url"] or ""))
-            await message.edit(content=None, embeds=[], attachments=fichiers, view=vue, allowed_mentions=sans_ping)
+            charge = await panneau_public(
+                bot, guild, rules, ligne["image_url"], titre=ligne.get("title"),
+                couleur=discord.Colour.blurple() if ligne.get("title") else None,
+            )
+            await message.edit(**en_edition(charge), allowed_mentions=discord.AllowedMentions.none())
             refaits += 1
             await asyncio.sleep(1)
-        except discord.HTTPException as exc:
-            logger.info("Règlement laissé tel quel guild=%s : %s", guild.id, exc)
+        except Exception as exc:  # noqa: BLE001 — un serveur en échec ne bloque pas les suivants
+            logger.warning("Règlement laissé tel quel guild=%s : %s", guild.id, exc)
     return refaits
 
 
@@ -630,17 +649,17 @@ async def _publish_public_panel(
     async def publier(envoyer):
         """Si Discord refuse l'image, le règlement paraît quand même, sans elle."""
         try:
-            return await envoyer(*await panneau_public(bot, guild, rules, image_url))
+            return await envoyer(await panneau_public(bot, guild, rules, image_url))
         except discord.Forbidden:
             raise
         except discord.HTTPException:
             if not image_url:
                 raise
             logger.warning("Image du règlement refusée guild=%s : publié sans.", guild.id)
-            return await envoyer(*await panneau_public(bot, guild, rules, ""))
+            return await envoyer(await panneau_public(bot, guild, rules, ""))
 
     if previous_message is not None and previous_channel.id == channel.id:
-        await publier(lambda vue, fichiers: previous_message.edit(content=None, embeds=[], attachments=fichiers, view=vue, allowed_mentions=sans_ping))
+        await publier(lambda charge: previous_message.edit(**en_edition(charge), allowed_mentions=sans_ping))
         return previous_message
 
     if previous_message is not None:
@@ -651,7 +670,7 @@ async def _publish_public_panel(
     # Jamais deux règlements dans le même salon : les anciens panneaux SentriX
     # (bouton « J'ai lu les règles ») dont on a perdu la trace sont retirés.
     await remove_stale_rules_panels(channel)
-    return await publier(lambda vue, fichiers: channel.send(view=vue, files=fichiers, allowed_mentions=sans_ping))
+    return await publier(lambda charge: channel.send(**charge, allowed_mentions=sans_ping))
 
 
 class RulesModal(discord.ui.Modal):
@@ -681,13 +700,12 @@ class ImageModal(discord.ui.Modal):
         super().__init__(title="Image du règlement", timeout=300)
         self.parent_view = parent
         self.image = discord.ui.TextInput(
-            label="URL HTTPS de l'image (facultatif)",
             placeholder="https://.../reglement.png",
             default=parent.image_url[:1000],
             required=False,
             max_length=1000,
         )
-        self.add_item(self.image)
+        self.add_item(discord.ui.Label(text="URL HTTPS de l'image (facultatif)", component=self.image))
         self.fichier = discord.ui.FileUpload(required=False, min_values=0, max_values=1)
         self.add_item(discord.ui.Label(
             text="Ou votre image", description="PNG, JPG, WEBP ou GIF, 8 Mo maximum.", component=self.fichier,

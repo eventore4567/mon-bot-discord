@@ -40,7 +40,7 @@ from discord.ext import commands
 from utils import embeds, checks, design_system
 from utils import sentrix_panels as panels
 from utils.audit_trail import journaliser
-from utils.images_perso import enregistrer, joindre
+from utils.images_perso import enregistrer, joindre, reprendre
 from utils.panneau_perso import EmbedPerso, a_des_actions, lien, panneau, relire
 from database.db import now
 
@@ -252,7 +252,9 @@ class EmbedDraft:
         """Arguments d'envoi (ou d'édition de ``message``) : le grand panneau, ou l'embed
         classique si le texte dépasse la limite des grands panneaux."""
         image, grande = await joindre(db, guild_id, self.image_url, "image", message)
-        vignette, petite = await joindre(db, guild_id, self.thumbnail_url, "miniature", message)
+        # Un grand panneau n'a qu'une petite image : la miniature, sinon la photo de l'auteur.
+        petite_url = self.thumbnail_url or (self.author_icon_url if self.author_name else None)
+        vignette, petite = await joindre(db, guild_id, petite_url, "miniature", message)
         jointes = [f for f in (grande, petite) if f is not None]
         fichiers = {"attachments": jointes} if message else {"files": jointes} if jointes else {}
         pied = " · ".join(filter(None, (
@@ -270,7 +272,7 @@ class EmbedDraft:
         embed = self.to_embed()
         if embed is not None:
             embed.set_image(url=image)
-            embed.set_thumbnail(url=vignette)
+            embed.set_thumbnail(url=vignette if self.thumbnail_url else None)
         liens = self.build_link_view()
         return {
             "content": self.content or None, **fichiers,
@@ -576,13 +578,13 @@ class EmbedImagesModal(discord.ui.Modal, title="🖼️ Images"):
         super().__init__()
         self.view_ref = view
         d = view.draft
-        self.image_input = discord.ui.TextInput(label="Grande image : lien", default=d.image_url or "", required=False, max_length=MAX_URL_LEN)
+        self.image_input = discord.ui.TextInput(default=d.image_url or "", required=False, max_length=MAX_URL_LEN)
         self.image_fichier = discord.ui.FileUpload(required=False, min_values=0, max_values=1)
-        self.thumb_input = discord.ui.TextInput(label="Miniature : lien", default=d.thumbnail_url or "", required=False, max_length=MAX_URL_LEN)
+        self.thumb_input = discord.ui.TextInput(default=d.thumbnail_url or "", required=False, max_length=MAX_URL_LEN)
         self.thumb_fichier = discord.ui.FileUpload(required=False, min_values=0, max_values=1)
-        self.add_item(self.image_input)
+        self.add_item(discord.ui.Label(text="Grande image : lien", component=self.image_input))
         self.add_item(discord.ui.Label(text="Grande image : depuis votre appareil", component=self.image_fichier))
-        self.add_item(self.thumb_input)
+        self.add_item(discord.ui.Label(text="Miniature : lien", component=self.thumb_input))
         self.add_item(discord.ui.Label(text="Miniature : depuis votre appareil", component=self.thumb_fichier))
 
     async def on_submit(self, interaction: discord.Interaction):
@@ -1305,7 +1307,11 @@ class EmbedBuilder(commands.Cog, name="EmbedBuilder"):
             msg = await channel.fetch_message(draft.target_message_id)
             if msg.author.id != self.bot.user.id:
                 return await panels.envoyer(interaction.followup, panels.depuis_embed(embeds.error("Ce message n'appartient pas à SentriX — impossible de le modifier.")), ephemere=True)
-            await msg.edit(**await draft.charge(self.bot.db, interaction.guild.id, msg), allowed_mentions=discord.AllowedMentions.none())
+            charge = await draft.charge(self.bot.db, interaction.guild.id, msg)
+            if msg.flags.components_v2 and "embed" in charge:  # un grand panneau ne redevient pas un embed
+                return await panels.envoyer(interaction.followup, panels.depuis_embed(embeds.error(
+                    "Texte trop long : 4 000 caractères maximum pour ce message. Rien n'a été modifié.")), ephemere=True)
+            await msg.edit(**charge, allowed_mentions=discord.AllowedMentions.none())
             await panels.envoyer(interaction.followup, panels.depuis_embed(embeds.success('● Message mis à jour.')), ephemere=True)
         except discord.NotFound:
             await panels.envoyer(interaction.followup, panels.depuis_embed(embeds.error('Le message a été supprimé entre-temps.')), ephemere=True)
@@ -1494,7 +1500,7 @@ class EmbedBuilder(commands.Cog, name="EmbedBuilder"):
         if guild_id != ctx.guild.id:
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error('Ce message appartient à un autre serveur.')))
         channel = ctx.guild.get_channel(channel_id)
-        if not channel:
+        if not channel or not channel.permissions_for(ctx.author).view_channel:
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error("Le salon de ce message n'existe plus (ou je ne le vois pas).")))
         try:
             message = await channel.fetch_message(message_id)
@@ -1507,6 +1513,8 @@ class EmbedBuilder(commands.Cog, name="EmbedBuilder"):
         draft = EmbedDraft.from_message(message)
         if draft is None:
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error("Ce message n'est pas un embed modifiable ici.")))
+        draft.image_url = await reprendre(self.bot, ctx.guild.id, draft.image_url)
+        draft.thumbnail_url = await reprendre(self.bot, ctx.guild.id, draft.thumbnail_url)
         draft.target_message_id = message.id
         draft.target_channel_id = channel.id
         await self.open_builder(ctx, draft)
