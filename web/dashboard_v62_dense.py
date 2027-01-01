@@ -130,28 +130,13 @@ async def handle_v62_get(request: web.Request) -> web.Response:
 
 
 async def _publish_verification(bot, guild: discord.Guild, *, channel: discord.TextChannel, rules: str, image_url: str, old_message_id: int | None):
-    from cogs.verification import VerifyView
+    from cogs.verify_setup_interactive_v78 import _publish_public_panel
 
-    cog = bot.get_cog("Verification")
-    description = rules.strip()
-    if cog is not None and hasattr(cog, "_embed"):
-        embed = await cog._embed(guild.id, title="Règlement & vérification", description=description)
-    else:
-        from utils import embeds
-        embed = embeds.brand("Règlement & vérification", description)
-    if image_url:
-        embed.set_image(url=image_url)
-    view = VerifyView()
-
-    if old_message_id:
-        try:
-            message = await channel.fetch_message(int(old_message_id))
-            await message.edit(embed=embed, view=view)
-            return message.id, "mis à jour"
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            pass
-    message = await channel.send(embed=embed, view=view)
-    return message.id, "publié"
+    message = await _publish_public_panel(
+        bot, guild, channel, rules=rules.strip(), image_url=image_url,
+        previous_channel_id=channel.id, message_id=old_message_id,
+    )
+    return message.id, "mis à jour" if message.id == old_message_id else "publié"
 
 
 async def _ticket_panel_send(bot, guild: discord.Guild, panel_id: int):

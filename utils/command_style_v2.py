@@ -168,13 +168,17 @@ def _enrich_ping(embed: discord.Embed, command: Any) -> None:
 
 
 def est_bandeau_image(embed: Any) -> bool:
-    """Bannière seule (image, sans titre ni texte) : elle ne reçoit ni titre ni footer.
+    """Bannière seule (image, sans titre ni texte) ou embed écrit par un serveur : rien à ajouter.
 
     10/11/2026 : la fine bannière de l'éditeur d'embed devenait une carte vide
     « Information … SentriX » au-dessus du vrai panneau.
     """
+    from .panneau_perso import EmbedPerso
+
     if not isinstance(embed, discord.Embed):
         return False
+    if isinstance(embed, EmbedPerso):
+        return True
     image = getattr(getattr(embed, "image", None), "url", None)
     return bool(image) and not (embed.title or embed.description or embed.fields or getattr(embed.author, "name", None))
 

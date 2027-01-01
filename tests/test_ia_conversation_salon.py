@@ -187,4 +187,5 @@ def test_repondre_a_une_reponse_de_l_ia_sans_ping_la_relance():
     assert "reponse_a_l_ia = reply_to_bot and isinstance(referenced, discord.Message) and (" in source
     assert "and not referenced.embeds" in source
     assert "reponses_ia.est_reponse_ia(referenced)" in source
-    assert "if not mentioned and not name_trigger and not reponse_a_l_ia and not (" in source
+    # 01/01/2027 : la réponse écrite juste après une question de SentriX (« Quel nom… ? ») compte aussi.
+    assert "if not mentioned and not name_trigger and not reponse_a_l_ia and not reponse_attendue and not (" in source

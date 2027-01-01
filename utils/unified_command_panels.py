@@ -23,6 +23,7 @@ from discord.ext import commands
 
 from . import command_visuals as visuals
 from . import sentrix_panels as panels
+from .panneau_perso import EmbedPerso
 
 logger = logging.getLogger("bot.unified-command-panels")
 
@@ -132,6 +133,8 @@ def _extract_embed(kwargs: dict[str, Any]) -> tuple[discord.Embed | None, bool]:
 def _native_one_card_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
     """Remove image-only banner embeds while preserving classic interactive payloads."""
     output = dict(kwargs)
+    if isinstance(output.get("embed"), EmbedPerso):
+        return output
     embed, collapsible = _extract_embed(output)
     if collapsible and embed is not None:
         output.pop("embeds", None)
@@ -247,8 +250,8 @@ class UnifiedCommandPanel(discord.ui.LayoutView):
 
 def _incompatible(kwargs: dict[str, Any], *, content: object, embed: discord.Embed | None, collapsible: bool) -> bool:
     view = kwargs.get("view")
-    if view is not None:
-        return True
+    if view is not None or isinstance(kwargs.get("embed"), EmbedPerso):
+        return True  # un embed écrit par le serveur s'affiche tel quel
     if not collapsible:
         return True
     if content is not None and embed is not None:

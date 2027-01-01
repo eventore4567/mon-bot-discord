@@ -186,6 +186,8 @@ def _textes_vue(vue: Any) -> list[tuple[Any, str]]:
     pile = list(getattr(vue, "children", ()) or ())
     while pile:
         item = pile.pop()
+        if getattr(item, "_sentrix_texte_du_serveur", False):
+            continue
         pile.extend(getattr(item, "children", ()) or ())
         accessoire = getattr(item, "accessory", None)
         if accessoire is not None:
@@ -205,7 +207,11 @@ def _textes_vue(vue: Any) -> list[tuple[Any, str]]:
 
 
 def _textes_embed(embed: Any) -> list[tuple[Any, str]]:
+    from .panneau_perso import EmbedPerso
+
     cibles: list[tuple[Any, str]] = []
+    if isinstance(embed, EmbedPerso):
+        return cibles
     for attr in ("title", "description"):
         if getattr(embed, attr, None):
             cibles.append((embed, attr))

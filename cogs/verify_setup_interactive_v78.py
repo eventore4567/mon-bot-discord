@@ -15,6 +15,8 @@ import discord
 from discord.ext import commands
 
 from utils import sentrix_panels as panels
+from utils.images_perso import enregistrer, joindre
+from utils.panneau_perso import panneau, rubriques_numerotees
 
 logger = logging.getLogger("bot.verify-setup-v78")
 
@@ -496,11 +498,90 @@ def _is_rules_panel(message) -> bool:
     me = getattr(getattr(message, "guild", None), "me", None)
     if me is None or getattr(message.author, "id", None) != me.id:
         return False
-    for row in getattr(message, "components", ()) or ():
-        for child in getattr(row, "children", ()) or ():
-            if getattr(child, "custom_id", None) == "verify_panel_btn":
-                return True
+    pile = list(getattr(message, "components", ()) or ())
+    while pile:
+        composant = pile.pop()
+        if getattr(composant, "custom_id", None) == "verify_panel_btn":
+            return True
+        pile.extend(getattr(composant, "children", ()) or ())
     return False
+
+
+async def panneau_public(
+    bot, guild, rules: str, image_url: str | None, *, titre: str | None = None, couleur=None,
+) -> dict[str, object]:
+    """Le règlement en grand (01/01/2027, capture « Server Rules ») : ``view`` et ``files`` à envoyer."""
+    from cogs.verification import VerifyView
+
+    from .language_runtime import LANG_EN, cached_language
+
+    titre = titre or ("Server rules" if cached_language(bot, guild.id) == LANG_EN else "Règlement du serveur")
+    pied = None
+    verification = bot.get_cog("Verification")
+    if verification is not None and hasattr(verification, "_embed"):
+        modele = await verification._embed(guild.id, title=titre)
+        couleur, pied = couleur or modele.colour, modele.footer.text
+    image, fichier = await joindre(bot.db, guild.id, image_url, "reglement")
+
+    def construire(texte: str, titre: str | None = None, pied: str | None = None):
+        return panneau(
+            titre=titre, texte=f"---\n{texte}", image=image, couleur=couleur or 0x4DA3FF, pied=pied,
+            boutons=VerifyView().children,
+        )
+
+    # Discord limite tout le message à 4 000 caractères : on retire le pied, puis le titre.
+    vue = construire(rubriques_numerotees(rules), titre, pied) or construire(rules, titre) or construire(rules)
+    return {
+        "view": vue, "files": [fichier] if fichier else [],
+        # Contrairement à un embed, ce format notifierait un @everyone écrit dans le règlement.
+        "allowed_mentions": discord.AllowedMentions.none(),
+    }
+
+
+def en_edition(charge: dict[str, object]) -> dict[str, object]:
+    """Les mêmes arguments pour ``message.edit`` : l'ancien embed et ses fichiers partent."""
+    return {"content": None, "embeds": [], "attachments": charge["files"], "view": charge["view"],
+            "allowed_mentions": charge["allowed_mentions"]}
+
+
+async def rafraichir_reglements(bot) -> int:
+    """Passe les règlements déjà publiés au grand format, sans les republier ni notifier."""
+    from web.dashboard_verification_v6 import _ensure_table
+
+    await bot.db.execute(_SCHEMA)
+    await _ensure_table(bot.db)
+    publies = [
+        *await bot.db.fetchall(
+            "SELECT guild_id,rules_text,image_url,message_id FROM dashboard_verification_panels WHERE message_id IS NOT NULL"
+        ),
+        *await bot.db.fetchall(
+            "SELECT guild_id,rules_text,image_url,message_id,channel_id,title FROM verification_panels_v96"
+        ),
+    ]
+    refaits = 0
+    for ligne in map(dict, publies):
+        guild = bot.get_guild(int(ligne["guild_id"]))
+        rules = str(ligne["rules_text"] or "").strip()
+        if guild is None or not rules:
+            continue
+        try:
+            conf = await bot.db.get_guild_config(guild.id)
+            salon = guild.get_channel(int(ligne.get("channel_id") or _conf(conf, "verification_channel", 0)))
+            if not isinstance(salon, discord.TextChannel):
+                continue
+            message = await salon.fetch_message(int(ligne["message_id"]))
+            if message.flags.components_v2 or not _is_rules_panel(message):
+                continue
+            charge = await panneau_public(
+                bot, guild, rules, ligne["image_url"], titre=ligne.get("title"),
+                couleur=discord.Colour.blurple() if ligne.get("title") else None,
+            )
+            await message.edit(**en_edition(charge))
+            refaits += 1
+            await asyncio.sleep(1)
+        except Exception as exc:  # noqa: BLE001 — un serveur en échec ne bloque pas les suivants
+            logger.warning("Règlement laissé tel quel guild=%s : %s", guild.id, exc)
+    return refaits
 
 
 async def remove_stale_rules_panels(channel, *, limit: int = 50) -> int:
@@ -560,8 +641,6 @@ async def _publish_public_panel(
     message_id: int | None,
 ) -> discord.Message:
     """Publie ou met à jour le vrai panneau public de vérification."""
-    from cogs.verification import VerifyView
-
     previous_channel = guild.get_channel(previous_channel_id) if previous_channel_id else None
     previous_message = None
     if message_id and isinstance(previous_channel, discord.TextChannel):
@@ -570,44 +649,21 @@ async def _publish_public_panel(
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             previous_message = None
 
-    verification_cog = bot.get_cog("Verification")
-    if verification_cog is not None and hasattr(verification_cog, "_embed"):
-        public_embed = await verification_cog._embed(
-            guild.id,
-            title="Règlement du serveur",
-            description=rules,
-        )
-    else:
-        public_embed = discord.Embed(
-            title="Règlement du serveur",
-            description=rules,
-            colour=discord.Colour(0x4DA3FF),
-        )
-    banner = None
-    if image_url:
-        public_embed.set_image(url=image_url)
-    else:
-        # Bannière SentriX en pièce jointe : l'image par URL est effacée par
-        # la couche visuelle globale. Si Discord refuse le message avec elle,
-        # on republie sans : le panneau ne doit jamais manquer pour une image.
-        banner = _rules_banner_file()
-        if banner is not None:
-            public_embed.set_image(url=f"attachment://{_RULES_BANNER_NAME}")
 
-    def without_banner():
-        public_embed.set_image(url=None)
+    async def publier(envoyer):
+        """Si Discord refuse l'image, le règlement paraît quand même, sans elle."""
+        try:
+            return await envoyer(await panneau_public(bot, guild, rules, image_url))
+        except discord.Forbidden:
+            raise
+        except discord.HTTPException:
+            if not image_url:
+                raise
+            logger.warning("Image du règlement refusée guild=%s : publié sans.", guild.id)
+            return await envoyer(await panneau_public(bot, guild, rules, ""))
 
     if previous_message is not None and previous_channel.id == channel.id:
-        try:
-            await previous_message.edit(
-                embed=public_embed, view=VerifyView(),
-                attachments=[banner] if banner is not None else [],
-            )
-        except discord.HTTPException:
-            if banner is None:
-                raise
-            without_banner()
-            await previous_message.edit(embed=public_embed, view=VerifyView(), attachments=[])
+        await publier(lambda charge: previous_message.edit(**en_edition(charge)))
         return previous_message
 
     if previous_message is not None:
@@ -618,35 +674,7 @@ async def _publish_public_panel(
     # Jamais deux règlements dans le même salon : les anciens panneaux SentriX
     # (bouton « J'ai lu les règles ») dont on a perdu la trace sont retirés.
     await remove_stale_rules_panels(channel)
-    if banner is not None:
-        try:
-            return await channel.send(embed=public_embed, view=VerifyView(), file=banner)
-        except discord.Forbidden:
-            raise
-        except discord.HTTPException:
-            logger.warning("Panneau du règlement refusé avec bannière guild=%s : republié sans.", guild.id)
-            without_banner()
-    return await channel.send(embed=public_embed, view=VerifyView())
-
-
-_RULES_BANNER_NAME = "sentrix-reglement.png"
-
-
-def _rules_banner_file():
-    """La bande neutre ultra-fine des logs pour le panneau du règlement, ou None.
-
-    27/10/2026 (Jayden, capture) : l'ancienne bannière « special » avec l'écusson
-    était trop haute ; il veut la même bande quasi invisible que les journaux.
-    """
-    try:
-        from utils.premium_log_banners import get_premium_log_banner
-
-        path = get_premium_log_banner()
-        if path.is_file():
-            return discord.File(str(path), filename=_RULES_BANNER_NAME)
-    except Exception:
-        logger.debug("Bannière du règlement indisponible", exc_info=True)
-    return None
+    return await publier(lambda charge: channel.send(**charge))
 
 
 class RulesModal(discord.ui.Modal):
@@ -676,20 +704,29 @@ class ImageModal(discord.ui.Modal):
         super().__init__(title="Image du règlement", timeout=300)
         self.parent_view = parent
         self.image = discord.ui.TextInput(
-            label="URL HTTPS de l'image (facultatif)",
             placeholder="https://.../reglement.png",
             default=parent.image_url[:1000],
             required=False,
             max_length=1000,
         )
-        self.add_item(self.image)
+        self.add_item(discord.ui.Label(text="URL HTTPS de l'image (facultatif)", component=self.image))
+        self.fichier = discord.ui.FileUpload(required=False, min_values=0, max_values=1)
+        self.add_item(discord.ui.Label(
+            text="Ou votre image", description="PNG, JPG, WEBP ou GIF, 8 Mo maximum.", component=self.fichier,
+        ))
+
+    async def choisie(self, db, guild_id: int) -> str:
+        """Lien de l'image choisie ; le fichier envoyé l'emporte sur l'URL."""
+        if self.fichier.values:
+            return await enregistrer(db, guild_id, self.fichier.values[0])
+        return _safe_image(str(self.image.value))
 
     async def on_submit(self, interaction: discord.Interaction):
-        try:
-            self.parent_view.image_url = _safe_image(str(self.image.value))
-        except ValueError as exc:
-            return await interaction.response.send_message(str(exc), ephemeral=True)
         await interaction.response.defer(ephemeral=True)
+        try:
+            self.parent_view.image_url = await self.choisie(interaction.client.db, interaction.guild.id)
+        except ValueError as exc:
+            return await interaction.followup.send(str(exc), ephemeral=True)
         await self.parent_view.refresh_message()
         await interaction.followup.send(
             "Image mise à jour." if self.parent_view.image_url else "Image retirée du règlement.",
