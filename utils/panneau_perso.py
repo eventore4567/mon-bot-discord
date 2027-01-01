@@ -13,6 +13,8 @@ import discord
 
 MAX_TEXTE = 4000  # limite Discord, tous les blocs de texte d'un message réunis
 MARQUE = 20270101  # « id » du cadre : reconnaît nos panneaux parmi les messages du bot
+MARQUE_CHAMPS = MARQUE * 10  # le bloc des champs, pour les rouvrir un par un ; loin des id que Discord numérote
+FIN_CHAMP = "\u2063\n"  # caractère invisible : un « ### » écrit dans un champ n'en crée pas un autre
 MAX_COMPOSANTS = 40  # par message, boutons et traits compris
 
 _TRAIT = re.compile(r"(?m)^[ \t]*(?:-{3,}|_{3,}|—{2,}|─{3,})[ \t]*$")
@@ -37,7 +39,7 @@ class _Texte(discord.ui.TextDisplay):
 
     def to_component_dict(self) -> dict[str, Any]:
         # utils/titres_discrets rapetisse les titres du bot ; celui du serveur reste grand.
-        return {"type": self.type.value, "content": self._contenu}
+        return {"type": self.type.value, "content": self._contenu, **({"id": self.id} if self.id else {})}
 
 
 class _Lien(discord.ui.Button):
@@ -85,15 +87,15 @@ def panneau(
         # L'introduction reste sous le titre ; un texte qui commence par un trait ou une rubrique en est séparé.
         colle = blocs and not _TRAIT.match((texte or "").lstrip()) and not _RUBRIQUE.match(blocs[0])
         blocs[:1 if colle else 0] = [f"{entete}\n{blocs[0]}" if colle else entete]
-    rubriques = "\n".join(f"### {nom}\n{valeur}" for nom, valeur in champs)
-    if rubriques:
-        blocs.append(rubriques)
+    rubriques = FIN_CHAMP.join(f"### {nom}\n{valeur}" for nom, valeur in champs)
     boutons = list(boutons)
     rangees = (len(boutons) + 4) // 5
     libres = MAX_COMPOSANTS - 1 - bool(au_dessus) - bool(image) - 2 * bool(vignette) - rangees - len(boutons)
-    places = (libres + 1) // 2 - bool(pied)  # un trait entre deux blocs
+    places = (libres + 1) // 2 - bool(pied) - bool(rubriques)  # un trait entre deux blocs
     if len(blocs) > places > 0:
         blocs[places - 1:] = ["\n\n".join(blocs[places - 1:])]
+    if rubriques:
+        blocs.append(rubriques)
     if pied:
         blocs.append(f"-# {pied}")
     if places < 1 or sum(map(len, blocs)) + len(au_dessus or "") > MAX_TEXTE or not (blocs or image):
@@ -110,10 +112,11 @@ def panneau(
     for index, bloc in enumerate(blocs):
         if index:
             boite.add_item(discord.ui.Separator())
+        bloc = _Texte(bloc, id=MARQUE_CHAMPS if bloc is rubriques else None)
         if vignette and not index:
-            boite.add_item(discord.ui.Section(_Texte(bloc), accessory=discord.ui.Thumbnail(vignette)))
+            boite.add_item(discord.ui.Section(bloc, accessory=discord.ui.Thumbnail(vignette)))
         else:
-            boite.add_item(_Texte(bloc))
+            boite.add_item(bloc)
     for debut in range(0, len(boutons), 5):
         boite.add_item(discord.ui.ActionRow(*boutons[debut:debut + 5]))
     vue.add_item(boite)
@@ -143,17 +146,27 @@ def relire(message: Any) -> dict[str, Any] | None:
     lu: dict[str, Any] = {
         "content": "\n".join(c.content for c in composants if isinstance(c, discord.components.TextDisplay)) or None,
         "colour": boite.accent_colour.value if boite.accent_colour else None,
-        "buttons": [], "title": None, "footer_text": None, "image_url": None, "thumbnail_url": None,
+        "buttons": [], "fields": [], "title": None, "footer_text": None, "image_url": None, "thumbnail_url": None,
     }
     blocs: list[str] = []
+
+    def noter(bloc: Any) -> None:
+        if bloc.id != MARQUE_CHAMPS:
+            blocs.append(bloc.content)
+            return
+        for champ in bloc.content.split(FIN_CHAMP):
+            nom, _, valeur = champ.removeprefix("### ").partition("\n")
+            lu["fields"].append({"name": nom, "value": valeur, "inline": False})
+
     for c in boite.children:
         if isinstance(c, discord.components.MediaGalleryComponent):
             lu["image_url"] = c.items[0].media.url if c.items else None
         elif isinstance(c, discord.components.SectionComponent):
-            blocs.extend(t.content for t in c.children)
+            for t in c.children:
+                noter(t)
             lu["thumbnail_url"] = getattr(getattr(c.accessory, "media", None), "url", None)
         elif isinstance(c, discord.components.TextDisplay):
-            blocs.append(c.content)
+            noter(c)
         elif isinstance(c, discord.components.ActionRow):
             lu["buttons"] += [
                 {"label": b.label or "", "emoji": str(b.emoji) if b.emoji else None, "url": b.url, "style": "link"}

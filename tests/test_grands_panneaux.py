@@ -392,3 +392,15 @@ def test_le_nom_de_l_auteur_et_le_titre_se_relisent(db):
     d.author_name = "Staff"
     relu = EmbedDraft.from_message(_publie(db.jouer(d.charge(db, 1))["view"]))
     assert (relu.author_name, relu.title) == ("Staff", d.title) and "Staff" not in relu.description
+
+
+@pytest.mark.parametrize("texte", ["Bonjour", None, "\n---\n".join(f"Partie {i}" for i in range(30))])
+def test_les_champs_se_rouvrent_un_par_un(db, texte):
+    d = _brouillon()
+    d.description, d.footer_text = texte, "Pied"
+    d.fields = [{"name": "Horaires", "value": "### 9h\nà 18h", "inline": False},
+                {"name": "Contact", "value": "Le staff", "inline": False}]
+    relu = EmbedDraft.from_message(_publie(db.jouer(d.charge(db, 1))["view"]))
+    assert relu.fields == d.fields and relu.footer_text == "Pied"
+    assert "Horaires" not in (relu.description or "") and "Le staff" not in (relu.description or "")
+    assert _publie(db.jouer(relu.charge(db, 1))["view"]) is not None  # se republie tel quel
