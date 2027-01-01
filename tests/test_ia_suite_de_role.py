@@ -74,7 +74,7 @@ def salon():
     serveur = Serveur()
     cog = ai.Ai.__new__(ai.Ai)
     cog.bot = SimpleNamespace(user=BOT, get_cog=lambda _n: None)
-    cog._pending_actions, cog._recent_targets, cog._questions_posees = {}, {}, {}
+    cog._pending_actions, cog._recent_targets = {}, {}
     cog._reponses_attendues = {}
 
     def dire(auteur, texte, cite=None):
@@ -108,7 +108,7 @@ def _ia(texte):
 def test_la_conversation_des_captures_cree_puis_donne_le_role(salon):
     _, [question] = salon.dire(salon.admin, "Faire un rôle")
     assert "nom" in question.content
-    gere, [cree] = salon.dire(salon.staff, "Soumise2vortex", question)  # une autre personne du staff répond
+    gere, [cree] = salon.dire(salon.admin, "Soumise2vortex", question)
     assert gere and [r.name for r in salon.serveur.roles] == ["Soumise2vortex"]
     assert salon.dire(salon.staff, "Et donne le moi", cree)[0] and salon.staff.recus == ["Soumise2vortex"]
     assert salon.dire(salon.admin, f"Donne le à {salon.membre.mention}", cree)[0]
@@ -121,7 +121,7 @@ def test_sans_la_permission_rien_n_est_cree_ni_donne(salon):
     gere, [refus] = salon.dire(salon.membre, "crée un rôle")
     assert gere and "Administrateur" in refus.content  # refusé avant de demander un nom
     _, [question] = salon.dire(salon.admin, "crée un rôle")
-    assert "Administrateur" in salon.dire(salon.membre, "Soumise2vortex", question)[1][0].content
+    assert salon.dire(salon.membre, "Soumise2vortex", question) == (False, [])
     assert salon.serveur.roles == []
     asyncio.run(salon.serveur.create_role("VIP"))
     for texte in ("donne le moi", "oui", "Oui donne le rôle", f"donne le à {salon.membre.mention}"):
@@ -238,3 +238,10 @@ def test_laisser_tomber_ne_cree_pas_de_role(salon):
     assert gere and reponse.content == "OK, j’oublie." and not salon.serveur.roles
     for nom in ("Humain", "Stop motion", "Rien à dire", "Non binaire"):
         assert not ai_actions.abandonne(nom)
+
+
+def test_personne_ne_termine_la_demande_d_un_autre(salon):
+    """Relecture de sécurité : un membre lançait la demande, l'admin qui répondait l'exécutait avec ses droits."""
+    _, [question] = salon.dire(salon.admin, "fais un rôle")
+    assert salon.dire(salon.staff, "Soumise2vortex", question) == (False, []) and not salon.serveur.roles
+    assert salon.dire(salon.admin, "Soumise2vortex", question)[0] and len(salon.serveur.roles) == 1

@@ -871,9 +871,7 @@ class Ai(commands.Cog, name="Ai"):
         # Il est volontairement en RAM : ce n'est pas une donnée métier et il expire vite.
         self._pending_actions: dict[tuple[int, int], tuple[float, ai_actions.ParsedAction]] = {}
         self._recent_targets: dict[tuple[int, int], tuple[float, int]] = {}
-        # Questions posées par SentriX (« Quel nom… ? »), par message : y répondre les complète.
         self._reponses_attendues: dict[int, tuple[float, int]] = {}  # salon → (expire, personne)
-        self._questions_posees: dict[int, tuple[float, tuple[int, int], ai_actions.ParsedAction]] = {}
         # Turbo IA : évite de relire la même identité créateur et de retokeniser tout le
         # catalogue de commandes à chaque message naturel.
         self._creator_cache: tuple[float, object | None] | None = None
@@ -1377,17 +1375,12 @@ class Ai(commands.Cog, name="Ai"):
         member: discord.Member | None = None,
     ) -> None:
         self._remember_pending(message, action)
-        question = await message.reply(
+        await message.reply(
             ai_actions.missing_prompt(action.intent, slot, target=member),
             mention_author=False,
             allowed_mentions=discord.AllowedMentions.none(),
         )
-        maintenant = time.monotonic()
-        posees = {i: q for i, q in self._questions_posees.items() if q[0] > maintenant}
-        if getattr(question, "id", None):
-            posees[question.id] = (maintenant + 120.0, self._pending_key(message), action)
-        self._questions_posees = posees
-        self._reponses_attendues[message.channel.id] = (maintenant + 60.0, message.author.id)
+        self._reponses_attendues[message.channel.id] = (time.monotonic() + 60.0, message.author.id)
 
     def _repond_a_la_question(self, message: discord.Message) -> bool:
         """« Humain » écrit juste après « Quel nom… ? », sans répondre ni mentionner : seulement le
@@ -1398,16 +1391,6 @@ class Ai(commands.Cog, name="Ai"):
             return False
         del attendues[message.channel.id]
         return attendue[0] > time.monotonic() and getattr(message, "reference", None) is None
-
-    def _question_citee(self, message: discord.Message) -> ai_actions.ParsedAction | None:
-        """L'action dont SentriX demandait un détail dans le message auquel on répond. Les droits
-        vérifiés ensuite sont ceux de la personne qui répond."""
-        cite = getattr(getattr(message, "reference", None), "message_id", None)
-        item = self._questions_posees.pop(cite, None) if cite else None
-        if item is None or item[0] <= time.monotonic():
-            return None
-        self._pending_actions.pop(item[1], None)  # la question est réglée, pour qui l'avait fait poser aussi
-        return item[2]
 
     def _suite_de_role(self, message: discord.Message, question: str) -> ai_actions.ParsedAction | None:
         """« donne-le moi » en réponse à SentriX qui vient de nommer UN rôle existant."""
@@ -2988,7 +2971,7 @@ class Ai(commands.Cog, name="Ai"):
         if suite is not None:
             self._pending_actions.pop(self._pending_key(message), None)
             return await self._handle_parsed_action(message, suite, prefix)
-        pending = self._question_citee(message) or self._take_pending(message)
+        pending = self._take_pending(message)
         if pending is not None and ai_actions.abandonne(question):
             self._pending_actions.pop(self._pending_key(message), None)
             await message.reply("OK, j’oublie.", mention_author=False)
