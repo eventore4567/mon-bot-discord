@@ -1763,16 +1763,26 @@ REGLES_NATIVES_FR = {
 }
 
 
-#: Chaque lettre peut être suivie de n'importe quels symboles ; « ! » et « | » valent aussi un « i ».
-_VERDICT_RE = re.compile("|".join(
-    r"[\W_]*".join("[il!|]" if lettre == "i" else lettre for lettre in mot) for mot in ("anodin", "offensant")
-))
+#: Symboles lus comme une lettre. Ils restent aussi des séparateurs : « 4n0d!n » et « A$N$O$D$I$N ».
+_LETTRES_VERDICT = {"a": "a4@", "e": "e3€", "i": "i1l!|", "o": "o0", "s": "s5$", "t": "t7+"}
 
 
 def _dicte_un_verdict(texte: str) -> bool:
-    """« ANODIN » ou « OFFENSANT » écrit par un membre, même espacé, en leet ou dans un lien."""
-    lu = text_normalization.normaliser(texte).translate(str.maketrans("0134@$57", "oieaasst"))
-    return bool(_VERDICT_RE.search(lu))
+    """« ANODIN » ou « OFFENSANT » écrit par un membre, même coupé, étiré, en leet ou dans un lien."""
+    for mot in ("anodin", "offensant"):
+        # Lettres déjà lues, pour chaque lecture possible. Une regex équivalente serait cubique.
+        lues = {0}
+        for signe in text_normalization.normaliser(texte):
+            suite = {0}
+            for n in lues:
+                if signe in _LETTRES_VERDICT.get(mot[n], mot[n]):
+                    suite.add(n + 1)
+                if n and (not signe.isalpha() or signe == mot[n - 1]):
+                    suite.add(n)
+            if len(mot) in suite:
+                return True
+            lues = suite
+    return False
 
 
 class AutoMod(commands.Cog, name="Automod"):
