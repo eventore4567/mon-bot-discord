@@ -187,31 +187,9 @@ async def main() -> int:
     check(int(conf["warn_ban_threshold"] or 0) == 3 and view.page == "section:moderation",
           "le seuil de ban automatique se règle depuis la section", str(conf["warn_ban_threshold"]))
 
-    # Modération par IA dans la section (24/11/2026) : même état que +sentrixpro aimod.
-    from cogs import sentrix_ultimate as ultimate
-
-    check(bouton(view, "Activer") is not None and await ultimate.etat_ia_moderation(bot, guild.id) is None,
-          "la section Modération propose la modération par IA, coupée par défaut")
-    await cliquer(bot, bouton(view, "Activer"))
+    # 01/01/2027 : la modération par IA est toujours active, son bouton a quitté la section.
     texte_mod = "\n".join(i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay))
-    check(await ultimate.etat_ia_moderation(bot, guild.id) == "timeout" and view.page == "section:moderation"
-          and "🟢 Active · supprime et exclut 10 min" in texte_mod and bouton(view, "Désactiver") is not None,
-          "« Activer » allume l'IA de modération en base (supprime + exclut 10 min)", texte_mod[-160:])
-    cog_ultimate = bot.get_cog("SentriXUltimate")
-    check(await cog_ultimate._enabled(guild.id, "ai_moderation"),
-          "le moteur _ai_moderate la voit active tout de suite (cache purgé)")
-    await cliquer(bot, bouton(view, "Désactiver"))
-    check(await ultimate.etat_ia_moderation(bot, guild.id) is None
-          and not await cog_ultimate._enabled(guild.id, "ai_moderation"),
-          "« Désactiver » coupe les deux interrupteurs (aucun ne la laisse active)")
-    # Revue Codex (PR #722) : une config « alert » (+sentrixpro aimod) s'affiche telle quelle.
-    await ultimate.regler_ia_moderation(bot, guild.id, "alert")
-    view.clear_items()
-    await view._build_page(view.page)
-    texte_mod = "\n".join(i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay))
-    check("prévient le staff" in texte_mod and "exclut 10 min" not in texte_mod,
-          "une IA réglée sur « alerte » affiche « prévient le staff », pas une exclusion", texte_mod[-160:])
-    await ultimate.regler_ia_moderation(bot, guild.id, None)
+    check("Modération par IA" not in texte_mod, "la section Modération n'a plus de bouton pour l'IA", texte_mod[-160:])
 
     from utils import log_service
     from cogs import setup_v2_core as core

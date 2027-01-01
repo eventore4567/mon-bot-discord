@@ -43,7 +43,6 @@ MODULES = {
     "seasons": ("Saisons communautaires", True),
     "server_goals": ("Objectifs serveur", True),
     "auto_rewards": ("Récompenses automatiques", True),
-    "ai_moderation": ("IA de modération", False),
     "ticket_summary": ("Résumé automatique des tickets", True),
     "staff_digest": ("Résumé quotidien staff", False),
     "status_center": ("Page statut SentriX", True),
@@ -114,55 +113,8 @@ def _reponse(titre: str, description: str, *, kind: str = "brand") -> discord.Em
     return embeds._base(titre, description, kind=kind)
 
 
-IA_MOD_ACTIONS = ("alert", "delete", "timeout")
-
-
-async def etat_ia_moderation(bot, guild_id: int) -> str | None:
-    """Action de la modération par IA (alert/delete/timeout), ou None si coupée.
-
-    Même règle que _ai_moderate : active si ultimate_ai_mod OU le module
-    ultimate « ai_moderation » le dit.
-    """
-    try:
-        cfg = await bot.db.fetchone("SELECT enabled,action FROM ultimate_ai_mod WHERE guild_id=?", (int(guild_id),))
-        mod = await bot.db.fetchone(
-            "SELECT enabled FROM ultimate_modules WHERE guild_id=? AND module='ai_moderation'", (int(guild_id),),
-        )
-    except Exception:  # noqa: BLE001 — tables absentes sur une base neuve : coupée
-        return None
-    if not (bool(int(_get(cfg, "enabled", 0) or 0)) or bool(int(_get(mod, "enabled", 0) or 0))):
-        return None
-    action = str(_get(cfg, "action", "alert") or "alert")
-    return action if action in IA_MOD_ACTIONS else "alert"
-
-
-async def regler_ia_moderation(bot, guild_id: int, action: str | None) -> None:
-    """Active la modération par IA avec ``action``, ou la coupe (None).
-
-    Écrit les DEUX interrupteurs (comme ``+sentrixpro aimod``) : sinon l'un
-    des deux la laisserait active. Le seuil de confiance réglé est conservé.
-    """
-    if action is not None and action not in IA_MOD_ACTIONS:
-        raise ValueError(f"action inconnue : {action}")
-    actif = action is not None
-    for sql in (
-        "CREATE TABLE IF NOT EXISTS ultimate_modules(guild_id INTEGER NOT NULL,module TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(guild_id,module))",
-        "CREATE TABLE IF NOT EXISTS ultimate_ai_mod(guild_id INTEGER PRIMARY KEY,enabled INTEGER NOT NULL DEFAULT 0,action TEXT NOT NULL DEFAULT 'alert',confidence REAL NOT NULL DEFAULT 0.88)",
-    ):
-        await bot.db.execute(sql)
-    await bot.db.execute(
-        "INSERT INTO ultimate_ai_mod(guild_id,enabled,action,confidence) VALUES(?,?,?,0.88) "
-        "ON CONFLICT(guild_id) DO UPDATE SET enabled=excluded.enabled, action=excluded.action",
-        (int(guild_id), int(actif), action or "alert"),
-    )
-    cog = bot.get_cog("SentriXUltimate")
-    if cog is not None:
-        await cog._set_module(int(guild_id), "ai_moderation", actif)
-    else:
-        await bot.db.execute(
-            "INSERT OR REPLACE INTO ultimate_modules(guild_id,module,enabled) VALUES(?,?,?)",
-            (int(guild_id), "ai_moderation", int(actif)),
-        )
+#: Analyses par IA et par serveur, chaque minute : un raid ne doit pas vider le quota.
+IA_MOD_PAR_MINUTE = 20
 
 
 class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
@@ -175,6 +127,7 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
         self.voice_started: dict[tuple[int, int], float] = {}
         self.active_members: dict[int, set[int]] = defaultdict(set)
         self.ai_busy: set[int] = set()
+        self.ai_appels: dict[int, deque] = defaultdict(deque)
         self.ticket_patch_installed = False
 
     async def cog_load(self):
@@ -393,7 +346,8 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
             (guild.id, now() - 86400),
         )
         count, severity = int(_get(row, "n", 0)), int(_get(row, "s", 0))
-        protections = sum([int(await self._enabled(guild.id, x)) for x in ("auto_lockdown", "anti_alt", "ai_moderation")])
+        # La troisième protection est la modération par IA, toujours active.
+        protections = 1 + sum([int(await self._enabled(guild.id, x)) for x in ("auto_lockdown", "anti_alt")])
         score = _clamp(100 - min(55, severity * 2) - (3 - protections) * 5, 0, 100)
         lock = await self.bot.db.fetchone("SELECT active,until_ts,reason FROM ultimate_lockdown WHERE guild_id=?", (guild.id,))
         return {"score": score, "events": count, "severity": severity, "protections": protections, "lockdown": bool(int(_get(lock, "active", 0))), "until": _get(lock, "until_ts"), "reason": _get(lock, "reason", "")}
@@ -558,10 +512,15 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
         self.ai_busy.add(message.id)
         try:
             cfg = await self.bot.db.fetchone("SELECT enabled,action,confidence FROM ultimate_ai_mod WHERE guild_id=?", (message.guild.id,))
-            enabled = bool(int(_get(cfg, "enabled", 0))) or await self._enabled(message.guild.id, "ai_moderation")
-            if not enabled: return
             if await self._ai_mod_exempt(message): return
-            action, threshold = str(_get(cfg, "action", "alert")), float(_get(cfg, "confidence", 0.88))
+            appels, instant = self.ai_appels[message.guild.id], time.monotonic()
+            while appels and instant - appels[0] > 60: appels.popleft()
+            if len(appels) >= IA_MOD_PAR_MINUTE: return
+            appels.append(instant)
+            # 01/01/2027 Jayden : « activée en permanence, pas besoin de réglage ». Un ancien
+            # « désactivée » ne compte plus ; une action choisie par +sentrixpro aimod, si.
+            action = str(_get(cfg, "action", "timeout")) if int(_get(cfg, "enabled", 0)) else "timeout"
+            threshold = float(_get(cfg, "confidence", 0.88))
             result = await ai_service.generate(
                 message.content[:1800], model_key=ai_service.MODEL_LUNA, reasoning_effort="none",
                 instructions=AI_MOD_INSTRUCTIONS, guild_id=message.guild.id, channel_id=message.channel.id,
@@ -816,16 +775,14 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
         await panels.envoyer(ctx, panels.depuis_embed(_reponse('Objectifs du serveur', 'Syntaxe : `goal add messages 10000 [argent] [@role]`, `goal list`, `goal remove <id>`.', kind='warning')))
 
     # AUTORISATION -> utils/access_matrix.py (voir le commentaire sur pro_security).
-    @sentrixpro.command(name="aimod", description="Activer la modération par IA et choisir son action.")
+    @sentrixpro.command(name="aimod", description="Choisir l'action de la modération par IA.")
     async def pro_aimod(self, ctx, mode: str, action: str = "alert"):
         action = action.casefold()
         if action not in {"alert","delete","timeout"}: return await panels.envoyer(ctx, panels.depuis_embed(_reponse('Modération par IA', 'Action : `alert`, `delete` ou `timeout`.', kind='warning')))
-        enabled = mode.casefold() in {"on","enable","1","true"}; await self.bot.db.execute("INSERT OR REPLACE INTO ultimate_ai_mod(guild_id,enabled,action,confidence) VALUES(?,?,?,0.88)", (ctx.guild.id, int(enabled), action)); await self._set_module(ctx.guild.id, "ai_moderation", enabled)
-        await journaliser(self.bot, ctx, "config_update", "🤖 Modération par IA reconfigurée", {
-            "⚙️ État": "activée" if enabled else "désactivée",
-            "🔨 Action": action,
-        })
-        await panels.envoyer(ctx, panels.depuis_embed(_reponse('Modération par IA', f"IA de modération {('activée' if enabled else 'désactivée')} • action : {action}.", kind='brand')))
+        if mode.casefold() not in {"on","enable","1","true"}: return await panels.envoyer(ctx, panels.depuis_embed(_reponse('Modération par IA', 'La modération par IA est toujours active.', kind='warning')))
+        await self.bot.db.execute("INSERT OR REPLACE INTO ultimate_ai_mod(guild_id,enabled,action,confidence) VALUES(?,1,?,0.88)", (ctx.guild.id, action))
+        await journaliser(self.bot, ctx, "config_update", "🤖 Modération par IA reconfigurée", {"🔨 Action": action})
+        await panels.envoyer(ctx, panels.depuis_embed(_reponse('Modération par IA', f"IA de modération activée • action : {action}.", kind='brand')))
 
     # AUTORISATION -> utils/access_matrix.py (voir le commentaire sur pro_security).
 

@@ -165,3 +165,57 @@ def test_aucun_mot_ordinaire_du_depot_ne_ressemble_a_une_abreviation():
     }
     assert len(mots) > 1000
     assert sorted(mot for mot in mots if complements.sens_abrege(mot)) == []
+
+
+@pytest.mark.parametrize("texte", [
+    # 01/01/2027 : « bloquer même avec @ ù # * £ ¨ < entre les lettres ».
+    "n@ùk#t*m£r", "n#k#t#m#r", "n£i£q£u£e ta mere", "n@i@q@u@e t@a m@e@r@e", "ni^que t^a me^re", "c#o#n#n#a#r#d",
+    "con£nard", "c*nnard", "c@nn@rd", "connùard", "sal¨ope", "sa<lope", "s@l@pe", "s@l0p3", "sale p*te", "sale p#te",
+    "fils de pu#te", "f#d#p", "f¨d¨p", "f<d<p", "enc*lé", "en#cu#lé", "b@t@rd", "ta gu*ule", "n*que ta mère",
+    "nique ta m*re", "con🔥nard", "f*ck you", "f u c k y o u", "b*tch",
+])
+def test_les_symboles_entre_les_lettres_ne_cachent_rien(texte):
+    assert _bloque(texte), texte
+
+
+@pytest.mark.parametrize("texte", [
+    "prix 20€ ou 30$", "a@b.fr", "jean.dupont@gmail.com", "50% de réduction", "#1 du jeu", "rock & roll", "5*3=15",
+    "a*b*c*d", "x^2 + y^2", "C# et F#", "<3 <3", "^^ salut ^^", "où es-tu ?", "l'ami* de paul", "*bonjour*", "pu#blic",
+    "regarde <#123456789012345678> et <:pute:123456789012345678>", "la mer!", "je vois la m*r", "b*te", "enc*re",
+])
+def test_les_symboles_ordinaires_passent(texte):
+    assert not _bloque(texte), texte
+
+
+CORPS = "Bonjour à tous, quelques informations utiles pour les membres de ce serveur. " * 20
+REMPLISSAGE = "Voici un exemple, je cite le règlement. " + CORPS
+
+
+@pytest.mark.parametrize("insulte", ["nktmr", "c#o#n#n#a#r#d", "nique ta daronne", "sale f*d*p", "t'es un conn*rd"])
+def test_une_insulte_est_vue_au_milieu_d_un_texte_immense(insulte):
+    """« exemple », « citation » à l'autre bout du texte excusaient l'insulte."""
+    resultat = DATASET.match(f"{REMPLISSAGE}{insulte} {CORPS}")
+    assert resultat is not None and resultat.confidence >= 0.70  # seuil de suppression
+    assert DATASET.match(REMPLISSAGE) is None
+
+
+def test_une_citation_au_debut_n_excuse_pas_l_insulte_qui_suit():
+    assert not _bloque("il m a dit nique ta mere")
+    assert _bloque("il m a dit nique ta mere " + "et puis voila la suite de mon histoire " * 3 + "nique ta race")
+
+
+def test_l_ia_relit_le_passage_insultant_et_pas_le_debut():
+    from cogs.automod import AutoMod
+
+    cog = AutoMod.__new__(AutoMod)
+    cog.moderation_dataset = DATASET
+    assert "nktmr" in cog._extrait_offensant(f"{REMPLISSAGE}nktmr {CORPS}")
+    assert "@dr€ss€" in cog._extrait_offensant(f"{REMPLISSAGE}j'ai ton @dr€ss€ {CORPS}")
+    assert cog._extrait_offensant(REMPLISSAGE) == REMPLISSAGE[:500]
+
+
+def test_un_message_truffe_de_symboles_reste_rapide():
+    for texte in ("a#b " * 1000, "#" * 4000, "c#" * 2000, "##c##o##n##n##a##r##x " * 180, "c@n!" * 1000):
+        debut = time.perf_counter()
+        DATASET.match(texte)
+        assert time.perf_counter() - debut < 0.5, texte[:20]
