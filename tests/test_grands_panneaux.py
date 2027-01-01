@@ -385,3 +385,10 @@ def test_le_reglement_ne_notifie_personne_quel_que_soit_l_ecran(db):
     charge = db.jouer(rules.panneau_public(_bot(db), SimpleNamespace(id=1), "@everyone lisez", ""))
     for arguments in (charge, rules.en_edition(charge)):
         assert arguments["allowed_mentions"].to_dict() == {"parse": []}
+
+
+def test_le_nom_de_l_auteur_et_le_titre_se_relisent(db):
+    d = _brouillon()
+    d.author_name = "Staff"
+    relu = EmbedDraft.from_message(_publie(db.jouer(d.charge(db, 1))["view"]))
+    assert (relu.author_name, relu.title) == ("Staff", d.title) and "Staff" not in relu.description

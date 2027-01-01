@@ -162,9 +162,9 @@ def relire(message: Any) -> dict[str, Any] | None:
     if blocs and blocs[-1].startswith("-# ") and "\n" not in blocs[-1]:
         lu["footer_text"] = blocs.pop()[3:]
     texte = "\n---\n".join(blocs)
-    grand = re.match(r"# ([^\n]{1,256})(?:\n|$)", texte)
+    grand = re.match(r"(?:\*\*([^\n]{1,256})\*\*\n)?# ([^\n]{1,256})(?:\n|$)", texte)
     if grand:
-        lu["title"], texte = grand[1], texte[grand.end():]
+        lu["author_name"], lu["title"], texte = grand[1], grand[2], texte[grand.end():]
     lu["description"] = texte or None
     return lu
 
