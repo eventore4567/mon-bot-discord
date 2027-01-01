@@ -1160,6 +1160,10 @@ def translate_embed_in_place(
     preserve_body: bool = False,
     protect: tuple[str, ...] = (),
 ) -> discord.Embed:
+    from utils.panneau_perso import EmbedPerso
+
+    if isinstance(embed, EmbedPerso):
+        return embed
     if embed.title:
         embed.title = english_ui_text(embed.title, setup=setup, protect=protect)
     if embed.description and not preserve_body:

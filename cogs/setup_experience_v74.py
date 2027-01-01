@@ -431,15 +431,16 @@ def _ModalTexteReglement(setup, brouillon):
 
 
 def _ModalImageReglement(setup, brouillon):
-    from .verify_setup_interactive_v78 import ImageModal, _safe_image
+    from .verify_setup_interactive_v78 import ImageModal
 
     modal = ImageModal(brouillon)
 
     async def on_submit(interaction: discord.Interaction):
+        await interaction.response.defer()
         try:
-            brouillon.image_url = _safe_image(str(modal.image.value))
+            brouillon.image_url = await modal.choisie(interaction.client.db, interaction.guild.id)
         except ValueError as exc:
-            return await interaction.response.send_message(str(exc), ephemeral=True)
+            return await interaction.followup.send(str(exc), ephemeral=True)
         await setup.refresh(interaction)
 
     modal.on_submit = on_submit

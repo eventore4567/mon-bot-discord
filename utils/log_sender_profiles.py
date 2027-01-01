@@ -257,8 +257,8 @@ async def send_with_profile(channel, view: discord.ui.View, files: list[discord.
 
 async def send_embed_with_identity(
     channel: discord.TextChannel, *, sender_name: str,
-    sender_avatar_url: str, content: str | None, embed: discord.Embed | None,
-    view: discord.ui.View | None = None,
+    sender_avatar_url: str, content: str | None = None, embed: discord.Embed | None = None,
+    view: discord.ui.View | discord.ui.LayoutView | None = None, files: list[discord.File] | None = None,
     allowed_mentions: discord.AllowedMentions | None = None,
 ):
     """Envoie un /embed avec un petit profil personnalisable, jamais un faux bot.
@@ -275,8 +275,12 @@ async def send_embed_with_identity(
             "Pour personnaliser le mini-profil, accordez à SentriX la permission "
             "Gérer les webhooks dans ce salon."
         )
+    # Un grand panneau (LayoutView) porte tout son contenu : Discord refuse content/embed à côté.
+    corps = {} if isinstance(view, discord.ui.LayoutView) else {"content": content, "embed": embed}
+    if files:
+        corps["files"] = files
     return await hook.send(
-        content=content, embed=embed, view=view,
+        **corps, view=view,
         username=name, avatar_url=avatar or None,
         allowed_mentions=allowed_mentions or discord.AllowedMentions.none(),
         wait=True,

@@ -164,7 +164,9 @@ async def handle_send_embed(request: web.Request) -> web.Response:
         return dashboard._json_error("Ajoutez au moins un titre, une description, une image, un champ ou un message.", 400)
 
     timestamp = datetime.now(timezone.utc) if bool(payload.get("timestamp")) else None
-    embed = discord.Embed(
+    from utils.panneau_perso import EmbedPerso
+
+    embed = EmbedPerso(
         title=clean["title"] or None,
         description=clean["description"] or None,
         colour=discord.Colour(colour),
@@ -189,20 +191,29 @@ async def handle_send_embed(request: web.Request) -> web.Response:
     for name, value, inline in fields:
         embed.add_field(name=name, value=value, inline=inline)
 
+    # Même grand format que /embeds ; l'embed classique seulement si le texte est trop long.
+    from cogs.embed_builder import EmbedDraft
+
+    brouillon = EmbedDraft.from_discord_embed(embed, clean["content"] or None)
+    if clean["title"] and clean["url"]:
+        brouillon.title = f"[{clean['title']}]({clean['url']})"
+    if clean["author_name"] and clean["author_url"]:
+        brouillon.author_name = f"[{clean['author_name']}]({clean['author_url']})"
+    brouillon.footer_text = clean["footer_text"] or None
+    brouillon.timestamp_enabled = timestamp is not None
+    charge = await brouillon.charge(request.app["bot"].db, guild.id)
+    if "embed" in charge:
+        charge["embed"] = embed
+
     try:
         if sender_name:
             from utils.log_sender_profiles import send_embed_with_identity
             message = await send_embed_with_identity(
                 channel, sender_name=sender_name, sender_avatar_url=sender_avatar,
-                content=clean["content"] or None, embed=embed,
-                allowed_mentions=discord.AllowedMentions.none(),
+                allowed_mentions=discord.AllowedMentions.none(), **charge,
             )
         else:
-            message = await channel.send(
-                content=clean["content"] or None,
-                embed=embed,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+            message = await channel.send(**charge, allowed_mentions=discord.AllowedMentions.none())
     except ValueError as exc:
         return dashboard._json_error(str(exc), 400)
     except discord.Forbidden:

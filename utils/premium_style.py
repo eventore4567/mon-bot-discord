@@ -386,7 +386,9 @@ def style_embed(
     log_type: str | None = None,
 ) -> discord.Embed:
     """Harmonise un embed existant sans supprimer ses données, images ou champs."""
-    if not isinstance(embed, discord.Embed):
+    from .command_style_v2 import est_bandeau_image
+
+    if not isinstance(embed, discord.Embed) or est_bandeau_image(embed):
         return embed
 
     category = infer_category(command=command, embed=embed, hint=category)

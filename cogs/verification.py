@@ -429,6 +429,13 @@ class Verification(commands.Cog, name="Verification"):
             guild = self.bot.get_guild(panel["guild_id"])
             if guild:
                 await self._refresh_self_role_panel(guild, panel["message_id"])
+        try:
+            from .verify_setup_interactive_v78 import rafraichir_reglements
+
+            refaits = await rafraichir_reglements(self.bot)
+            logger.info("Règlements passés au grand format : %s.", refaits)
+        except Exception:
+            logger.exception("Mise à jour des règlements publiés impossible.")
 
     async def _create_self_role_panel(self, ctx: commands.Context, title: str):
         title = title.strip()[:256] or "Choisissez vos notifications"
