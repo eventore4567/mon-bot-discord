@@ -62,7 +62,7 @@ _MAX_VARIANTES = 24
 
 #: Qui est visé. « vsy » et « vas-y » précèdent souvent la menace, pas la cible.
 _CIBLE = (
-    r"(?:j\s*[\W_]?\s*t\s*e?|je\s+te|je\s+vais\s+te|jvai?s?\s+te|jva\s+te|"
+    r"(?:j\s*[\W_]?\s*t\s*e?|je\s+te|je\s+vais\s+te|j\W?vai?s?\s+te|jva\s+te|"
     r"tu\s+vas\s+te\s+faire|on\s+va\s+te|ils?\s+vont\s+te|imma|i'?m\s+gonna)"
 )
 
@@ -70,14 +70,14 @@ _CIBLE = (
 #: « viol », « viole », « violer », « violay » doivent tous correspondre.
 _VIOLENCE = (
     r"(?:viol\w*|bz|baise\w*|bais\w*|ken\w*|nik\w*|niqu\w*|tue\w*|bute\w*|"
-    r"butte\w*|crame\w*|defonce\w*|eclate\w*|massacre\w*|egorge\w*|"
+    r"butte\w*|crame\w*|crev\w*|demont\w*|defonce\w*|eclate\w*|massacre\w*|egorge\w*|"
     r"pete\s+la\s+gueule|casse\s+la\s+gueule|fout\s+une\s+balle)"
 )
 
 #: Menaces qui n'ont pas besoin de cible explicite : nommer l'acte suffit.
 _ACTES_GRAVES = re.compile(
     r"\b(?:d[o0]xx?\w*|sw[a4]t\w*|ddos\w*|ip\s*grab\w*|leak\s+ton\b|"
-    r"leak\s+tes\b|balance\s+ton\s+ip|ton\s+adresse|"
+    r"leak\s+tes\b|balance\s+ton\s+ip|ton\s+adresse(?!\s+(?:e\W?)?mail)|"
     r"(?:je|j|on)\s*(?:sais|c)\s+ou\s+(?:tu\s+|t[\s'’]*)(?:habites?|vis|dors|creches?))\b",
     re.IGNORECASE,
 )

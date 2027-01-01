@@ -50,6 +50,25 @@ _AMBIGUOUS_STANDALONE_TERMS = frozenset({
     "ami", "amie", "amis", "amies", "hard", "del", "got",
 })
 
+# 01/01/2027 : relecture des 1 544 mots latins de la liste. Ceux-ci sont des mots, prénoms,
+# villes, jeux ou marques ordinaires ici : « tant pis », « chut », « râpé », « p'tit », « Pau »,
+# « Brad Pitt », « Sega ». Ils ne comptent que dits DE quelqu'un : « tu es un … », « espèce de … ».
+_MOTS_ORDINAIRES = frozenset({
+    "pis", "chut", "tit", "tits", "bordel", "rape", "perse", "pau", "franc", "bourre", "bourree", "gerbe", "gerber", "monta",
+    "montare", "calice", "rosette", "sas", "satan", "trique", "bonze", "voyeur", "domination", "intercourse",
+    "tanga", "tette", "topless", "pano", "panna", "pina", "pinto", "pico", "pesce", "vacca", "burro", "concha",
+    "olla", "orina", "saco", "martillo", "comer", "inferno", "infierno", "cocaina", "heroina", "drogas",
+    "peter", "johny", "pitt", "mona", "moona", "anita", "randi", "amador", "lolita", "sega", "playboy",
+    "octopussy", "stake", "gotten", "gol", "nicht", "nackt", "naakt", "mutta", "muts", "mose", "mufti", "maal",
+    "hol", "kur", "bur", "gat", "gote", "gotu", "griet", "lund", "muna", "pik", "pok", "poot", "poep", "poppen", "rov",
+    "saala", "sulin", "topa", "troia", "xana", "fava", "hawas", "aso", "asbak", "balen", "biga", "beurt", "cyc",
+    "dodel", "fing", "kun", "loffa", "mopse", "pallo", "palle", "palli", "pataka", "pippa", "piru", "potta", "reika",
+    "sike", "subba", "tavara", "tasak", "tirare", "toeter", "twinkie", "vogeln", "watje", "zinne", "aranha", "ariano",
+    "cadavere", "casci", "camisinha", "escort", "jutsku", "strapon", "viagra", "cialis", "vibrator", "penis", "vagina",
+    "vulva", "rectum", "clitoris", "semen", "genitals", "pubes", "nudity", "sexual", "sexually", "sexuality",
+    "homosexual", "heterosexual", "erotic", "erotism", "orgasm", "eunuch", "swastika",
+})
+
 # Mots parfaitement ordinaires en français que le dataset multilingue contient
 # comme insultes. Mesuré le 2026-10-14 sur 151 mots français courants : ces
 # trois-là, et eux seuls, faisaient supprimer des phrases banales —
@@ -65,7 +84,30 @@ _AMBIGUOUS_STANDALONE_TERMS = frozenset({
 # vérification sur les 12 760 mots du dépôt : la compaction ne crée que deux
 # détections nouvelles, « pelle »->« pele » et « conn »->« con » — la seconde
 # étant une abréviation de code, et « con » une vraie insulte.
-_TERMES_ORDINAIRES_SAUF_SI_CIBLE = frozenset({"balle", "folle", "pelle", "pele"})
+# 01/01/2027 : « ma chatte a 3 ans », « un film sur les nazis »…
+_TERMES_ORDINAIRES_SAUF_SI_CIBLE = frozenset({
+    "balle", "folle", "pelle", "pele", "chatte", "tanche", "coon", "nazi", "cock", "dick", "cum",
+    "hooker", "spic", "mong", "twink", "bander", "emmerder", "sik", "suka", "kut", "slet", "foda", "figa", "fica",
+    "paki", "kike",
+})
+#: « quel bordel » est dans la liste des phrases, mais ne vise personne.
+_PHRASES_ORDINAIRES = frozenset({("quel", "bordel")})
+#: Petits mots pris pour une insulte quand un symbole coupe un mot : « con-tact », « tg_bot ».
+_MORCEAUX = frozenset({"con", "conn", "tg", "ass", "pd", "ped", "cul", "tit"})
+#: Autour d'un de ces morceaux, ces mots-là font bien une insulte : « sale-con », « t_es_con ».
+_COLLE_INSULTE = frozenset(
+    "sale sales gros grosse petit petite ptit vieux vieille pauvre vrai bande espece fils fille quel trop si bien "
+    "la le les l un une du des ta ton tes sa t es est tu toi il elle te ferme vas va and you stupid dumb".split()
+)
+#: Mots ordinaires qui contiennent une insulte plus forte : seuls ceux-ci sont recollés.
+_MOTS_COUPES = frozenset(
+    "dispute disputes disputer compute computer computed depute deputee deputes repute reputation impute amputer "
+    "ampute puter puteaux seconde secondes pdf deconnecte deconnecter deconnexion".split()
+)
+#: « p@te à pizza » est une pâte ; « sale p@te » et « fils de p@te », non.
+_PATE_RE = re.compile(r"(?i)(?<!sale )(?<!grosse )(?<!fils de )\bp@tes?\b")
+_EXPRESSIONS_ORDINAIRES_RE = re.compile(r"\b(?:gueule de bois|maine coons?)\b")
+_MOT_COUPE_RE = re.compile(r"(?<![^\W_])[^\W_]++(?:[^\w\s.,;:/?!'’\"()\[\]«»…]+[^\W_]+|_+[^\W_]+)+")
 
 # Les tokens de 1–2 caractères sont beaucoup trop ambigus dans un dataset
 # multilingue pour justifier une suppression de message à eux seuls.
@@ -131,6 +173,13 @@ _REPORTING_MARKERS = (
 _ATTRIBUTIONS = (
     "tu es", "t es", "tu n es", "vous etes", "t as", "tu as",
     "espece de", "bande de", "sale", "quelle", "quel", "t etais", "tu etais",
+)
+
+
+#: Juste avant le mot : « tu es un », « t'es qu'une », « espèce de », « sale ».
+_DIT_DE_QUELQU_UN_RE = re.compile(
+    r"\b(?:(?:es|etes|etais|as|you are|you re|ur)(?: qu| que| vraiment| trop)? (?:un|une|des|a|an)"
+    r"(?: gros| grosse| sale| petit| petite)?|espece de|bande de|sale|sales)(?: |$)"
 )
 
 
@@ -468,7 +517,23 @@ class MultilingualModerationDataset:
     def _lire_symboles(self, text: str) -> str:
         """« n@ùk#t*m£r », « c*nnard » : un mot truffé de symboles n'est relu que s'il devient un mot connu."""
         text = _DISCORD_MARKUP_RE.sub(" ", _URL_RE.sub(" ", text))
+        text = _PATE_RE.sub("pate", text)
+        text = _MOT_COUPE_RE.sub(lambda trouve: self._recoller_mot_coupe(trouve.group(0)), text)
         return _MOT_A_SYMBOLES_RE.sub(lambda trouve: self._lire_mot(trouve.group(0)), text)
+
+    def _recoller_mot_coupe(self, mot: str) -> str:
+        """« con-tact » → « contact », « dis*pute » → « dispute » ; « sale-con » reste coupé."""
+        morceaux = [normalize_message(m) for m in re.split(r"[^\w]+|_+", mot)]
+        colle = "".join(morceaux)
+        if colle in _MOTS_COUPES:
+            return colle
+        # « conn@sse » : le symbole tient lieu de lettre, ``_lire_mot`` s'en charge.
+        if _MORCEAUX.isdisjoint(morceaux) or self._lire_mot(mot) != mot:
+            return mot
+        autres = [m for m in morceaux if m not in _MORCEAUX]
+        if not autres or any(m in _COLLE_INSULTE or m in self._vocabulaire for m in autres):
+            return mot
+        return colle
 
     def _lire_mot(self, mot: str) -> str:
         # « où » est le seul mot français avec un « ù » : ailleurs, c'est une touche tapée au hasard.
@@ -587,7 +652,7 @@ class MultilingualModerationDataset:
         normalized = normalize_message(self._lire_symboles(text))
         if not normalized:
             return None
-        normalized = developper_abreviations(self._corriger(normalized))
+        normalized = developper_abreviations(self._corriger(_EXPRESSIONS_ORDINAIRES_RE.sub("…", normalized)))
         if est_expression_de_jeu(text):
             # Seule l'expression est excusée : « je te baise au foot sale fdp » reste une insulte.
             normalized = " ".join(_BAISE_JEU_RE.sub(" ", normalized).split())
@@ -628,7 +693,7 @@ class MultilingualModerationDataset:
         for index, token in enumerate(tokens):
             for phrase in self._phrases_by_first.get(token, ()):
                 fin = index + len(phrase)
-                if tokens[index:fin] == phrase:
+                if tokens[index:fin] == phrase and phrase not in _PHRASES_ORDINAIRES:
                     autour = normalized if not long else " ".join(
                         tokens[max(0, index - _RAYON_CONTEXTE):fin + _RAYON_CONTEXTE]
                     )
@@ -684,6 +749,10 @@ class MultilingualModerationDataset:
                 ):
                     continue
                 if token in _AMBIGUOUS_STANDALONE_TERMS:
+                    continue
+                if token in _MOTS_ORDINAIRES and not _DIT_DE_QUELQU_UN_RE.search(
+                    " ".join(tokens[max(0, index - 4):index]) if index is not None else normalized
+                ):
                     continue
                 if index is None:
                     voisinage = normalized

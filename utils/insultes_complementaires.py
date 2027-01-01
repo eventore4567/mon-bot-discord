@@ -32,7 +32,7 @@ MOTS = (
     # arabe, darija, persan
     "شرموطة", "شرموط", "قحبة", "منيوك", "منيك", "متناك", "زامل", "کسکش", "مادرجنده",
     "sharmouta", "charmouta", "sharmuta", "kahba", "qahba", "nikomok", "nikmok",
-    "dinmok", "kosomak", "kousomak",
+    "dinmok", "kosomak", "kousomak", "zamel",
     # hindi, ourdou
     "bhenchod", "behenchod", "bhosdike", "chutiya", "chutiye", "gandu",
     # grec, coréen, japonais (le mot seul dans le message)
@@ -45,7 +45,7 @@ MOTS = (
 _TRAITER_DE = ("sale", "espece de", "t es un", "t es une", "tu es un", "tu es une")
 _NOMS = (
     "abruti", "abrutie", "attarde", "attardee", "cassos", "clochard", "clocharde", "triso", "dechet",
-    "raclure", "fiotte", "suceur", "suceuse", "tass", "truie", "bicot",
+    "raclure", "fiotte", "suceur", "suceuse", "tass", "truie", "bicot", "debile", "trainee",
 )
 
 _FAMILLE = (
@@ -58,6 +58,7 @@ EXPRESSIONS = (
     *(f"{debut} {nom}" for debut in _TRAITER_DE for nom in _NOMS),
     *(f"{verbe} {qui}" for verbe in ("nique", "niquer", "niquez", "baise", "baiser", "encule") for qui in _FAMILLE),
     # 01/01/2027
+    "gros abruti", "grosse abrutie", "pauvre abruti", "debile mental", "creve sale chien",
     "mange tes morts", "ta mere la p", "ta mere la pt", "ta mere la tass", "ferme ta bouche",
     "ta gle", "ta gl", "grosse pt", "sale pt", "sal pt", "bande de putes", "grosse truie",
     "sale autiste", "sale trisomique", "sale mongole", "sale porc", "sale chienne", "sale race",
@@ -154,6 +155,10 @@ FAMILLES_EN_MORCEAUX = (
      "nique ta mere"),
     (re.compile(r"\b(?:jnique|jnik|jniq|nikes?|niques|niker) (?=(?:ta|ton|tes|vos) )"), "nique "),
     (re.compile(r"\bfils (?:2|d) ?(?=pute|chien)"), "fils de "),
+    # Le message entier seulement : « le boss va mourir » est une phrase de jeu, et
+    # « please don't kill yourself » un message d'aide.
+    (re.compile(r"^(?:(?:allez )?va (?:mourir|crever)(?: toi)?|(?:just |pls |please )?kill (?:your ?self|urself))$"),
+     "suicide toi"),
 )
 
 
