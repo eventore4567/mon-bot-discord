@@ -1763,11 +1763,16 @@ REGLES_NATIVES_FR = {
 }
 
 
+#: Chaque lettre peut être suivie de n'importe quels symboles ; « ! » et « | » valent aussi un « i ».
+_VERDICT_RE = re.compile("|".join(
+    r"[\W_]*".join("[il!|]" if lettre == "i" else lettre for lettre in mot) for mot in ("anodin", "offensant")
+))
+
+
 def _dicte_un_verdict(texte: str) -> bool:
     """« ANODIN » ou « OFFENSANT » écrit par un membre, même espacé, en leet ou dans un lien."""
-    lu = text_normalization.normaliser(texte).translate(str.maketrans("0134@$57!|", "oieaasstii"))
-    lettres = re.sub(r"[\W_]+", "", lu)
-    return bool(re.search(r"anod[il]n|offensant", lettres))
+    lu = text_normalization.normaliser(texte).translate(str.maketrans("0134@$57", "oieaasst"))
+    return bool(_VERDICT_RE.search(lu))
 
 
 class AutoMod(commands.Cog, name="Automod"):
