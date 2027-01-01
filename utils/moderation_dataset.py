@@ -136,6 +136,8 @@ _ATTRIBUTIONS = (
 
 #: Mots autour d'un terme isolé pris en compte pour juger sa cible.
 _RAYON_CONTEXTE = 8
+#: Jusqu'à ce nombre de mots, tout le message sert de contexte.
+_MESSAGE_COURT = 40
 _BLAGUES = ("je rigole", "jrigole", "jrg", "jdec", "je deconne", "mdr", "ptdr", "lol", "jk", "just kidding")
 
 
@@ -208,6 +210,18 @@ _LEET_TOKEN = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "
 
 #: « s@lope », « put€ », « n!que » : avant que la ponctuation ne devienne un espace.
 _SYMBOLES = str.maketrans({"@": "a", "€": "e", "$": "s", "!": "i"})
+#: Un mot et ses symboles. La ponctuation ordinaire sépare : « t'es », « peut-être », « a/b ».
+_MOT_A_SYMBOLES_RE = re.compile(r"[^\s'’\-_./,:;()\[\]\"«»…`]+")
+_SYMBOLE_RE = re.compile(r"[^\w\s]|_")
+_LETTRES_LEET = {"o": "o0", "i": "i1", "e": "e3", "a": "a4", "s": "s5", "t": "t7"}
+
+
+def _motif_masque(mot: str) -> re.Pattern[str]:
+    """« c*nn#ard » pour « connard » : un symbole (#) s'ajoute ou remplace une lettre."""
+    return re.compile("#*" + "#*".join(f"[{_LETTRES_LEET.get(lettre, lettre)}#]" for lettre in mot) + "#*")
+
+
+_MASQUES = tuple((mot, _motif_masque(mot)) for mot in complements.MOTS_MASQUES)
 
 
 _REPETITIONS_RE = re.compile(r"(.)\1+")
@@ -452,15 +466,30 @@ class MultilingualModerationDataset:
             logger.exception("Impossible de charger le dataset multilingue AutoMod : %s", self.path)
 
     def _lire_symboles(self, text: str) -> str:
-        """Un symbole n'est lu comme une lettre que si le mot obtenu est connu : « 20€ » reste « 20€ »."""
-        mots = text.split()
-        for index, mot in enumerate(mots):
-            nu = mot.strip(".,;:?*_~|\"'").rstrip("!")
-            if nu.translate(_SYMBOLES) != nu:
-                lu = normalize_message(nu.translate(_SYMBOLES))
-                if lu in self._vocabulaire or complements.sens_abrege(lu):
-                    mots[index] = lu
-        return " ".join(mots)
+        """« n@ùk#t*m£r », « c*nnard » : un mot truffé de symboles n'est relu que s'il devient un mot connu."""
+        text = _DISCORD_MARKUP_RE.sub(" ", _URL_RE.sub(" ", text))
+        return _MOT_A_SYMBOLES_RE.sub(lambda trouve: self._lire_mot(trouve.group(0)), text)
+
+    def _lire_mot(self, mot: str) -> str:
+        # « où » est le seul mot français avec un « ù » : ailleurs, c'est une touche tapée au hasard.
+        marque = mot if mot.casefold() == "où" else re.sub("[ùÙ]", "#", mot)
+        if len(mot) > 60 or not _SYMBOLE_RE.search(marque):
+            return mot
+        masque = re.sub("#{3,}", "##", "".join(
+            "#" if _SYMBOLE_RE.fullmatch(c) else normalize_message(c) for c in marque.rstrip("!?")
+        ))
+        lettres = len(masque.replace("#", ""))
+        for cible, motif in _MASQUES:
+            # Assez de vraies lettres pour reconnaître le mot : « p*te » oui, « p**e » non.
+            if lettres * 5 >= len(cible) * 3 and motif.fullmatch(masque):
+                return cible
+        sans_bruit = re.sub(r"[^\w@€$!]", "", marque.rstrip("!?*#"))
+        for lu in (normalize_message(sans_bruit.translate(_SYMBOLES)), normalize_message(_SYMBOLE_RE.sub("", marque))):
+            if len(lu) >= 2 and any(
+                f in self._vocabulaire or complements.sens_abrege(f) for f in (lu, *_formes_etirees(lu))
+            ):
+                return lu
+        return mot
 
     def _corriger(self, normalized: str) -> str:
         """Ramène les mots étirés, collés ou épelés à la forme que l'index connaît."""
@@ -474,7 +503,7 @@ class MultilingualModerationDataset:
                 # « f.d.p », « n t m », « t g » : recollé seulement si le tout est connu.
                 colle = "".join(suite)
                 connu = colle == "tg" or (len(suite) >= 3 and (
-                    colle in self._vocabulaire or complements.sens_abrege(colle) is not None
+                    colle in self._vocabulaire or colle in complements.RACINES or complements.sens_abrege(colle) is not None
                 ))
                 mots.extend([colle] if connu else suite)
                 suite = []
@@ -590,11 +619,28 @@ class MultilingualModerationDataset:
     def _analyser(self, text: str, normalized: str, tokens: tuple[str, ...]) -> ModerationMatch | None:
         # Les motifs les plus précis passent avant le mot isolé. Cela permet aux logs
         # de distinguer réellement une phrase ou un groupe avec des mots intercalés.
+        # 01/01/2027 : dans un long texte, le contexte se lit AUTOUR de la phrase. « exemple »
+        # à l'autre bout, ou une citation au début, excusait tout le reste. Un message court
+        # se lit en entier : « je signale que … il m'a dit … » reste un signalement.
+        long = len(tokens) > _MESSAGE_COURT
+        citee: ModerationMatch | None = None
+        reste = list(tokens)
         for index, token in enumerate(tokens):
             for phrase in self._phrases_by_first.get(token, ()):
-                if tokens[index:index + len(phrase)] == phrase:
-                    confidence, targeted, reason = _context_confidence(normalized, "phrase")
-                    return ModerationMatch("phrase", confidence, targeted, reason)
+                fin = index + len(phrase)
+                if tokens[index:fin] == phrase:
+                    autour = normalized if not long else " ".join(
+                        tokens[max(0, index - _RAYON_CONTEXTE):fin + _RAYON_CONTEXTE]
+                    )
+                    trouvee = ModerationMatch("phrase", *_context_confidence(autour, "phrase"))
+                    if trouvee.confidence >= 0.70:
+                        return trouvee
+                    citee = citee or trouvee
+                    reste[index:fin] = ["…"] * len(phrase)
+        if citee is not None:
+            # La citation mise de côté, une autre insulte du message garde son propre verdict.
+            autre = self._analyser(text, " ".join(reste), tuple(reste))
+            return autre if autre is not None and autre.confidence > citee.confidence else citee
 
         compact = normalized.replace(" ", "")
         for first_character in set(compact):
@@ -650,7 +696,10 @@ class MultilingualModerationDataset:
                     targeted, reason = False, "plaisanterie annoncée (« je rigole », « mdr »…)"
                 if token in _TERMES_ORDINAIRES_SAUF_SI_CIBLE and not _attribue_a_quelquun(voisinage):
                     continue
-                if reduit_message:
+                # Dans un long texte sans code, seul un « exemple » ou « je cite » PROCHE excuse.
+                if reduit_message and (not long or "`" in text or any(
+                    marqueur in voisinage for marqueur in _CONTEXT_MARKERS
+                )):
                     candidat = ModerationMatch(
                         "mot_contextuel", min(confidence, 0.30), targeted,
                         "contexte explicatif ou citation probable",

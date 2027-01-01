@@ -99,6 +99,9 @@ _MENACE_CIBLEE = re.compile(rf"\b{_CIBLE}\s*{_VIOLENCE}", re.IGNORECASE)
 _MENACE_COLLEE = re.compile(rf"\b{_CIBLE}{_VIOLENCE}", re.IGNORECASE)
 
 
+_BRUIT = re.compile(r"(?<=[\w@€$])[#*£^¨<>%~+=&|°§¤]+(?=[\w@€$])")
+
+
 def normaliser(texte: str) -> str:
     """Sans accents, sans leet, lettres répétées réduites : « viiiiol » -> « viol »."""
     plat = unicodedata.normalize("NFKD", str(texte or ""))
@@ -120,6 +123,10 @@ def lectures(texte: str) -> list[str]:
     """
     brut = str(texte or "").casefold()
     sorties = [normaliser(brut)]
+    # « a*d#resse », « @ù^dr€ss€ » : symboles glissés entre les lettres (« où » mis à part).
+    sans_bruit = _BRUIT.sub("", re.sub(r"(?<!\bo)ù|ù(?=\S)", "#", brut))
+    if normaliser(sans_bruit) not in sorties:
+        sorties.append(normaliser(sans_bruit))
     for index, symbole in enumerate(brut):
         candidats = _AMBIGUS.get(symbole)
         if not candidats:

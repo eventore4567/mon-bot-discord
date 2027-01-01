@@ -162,9 +162,17 @@ def sens_abrege(mot: str) -> str | None:
     return next((sens for motif, sens in FAMILLES if motif.fullmatch(mot)), None)
 
 
+#: Mots lus même quand un symbole REMPLACE une lettre : « p*te », « c@nn@rd », « enc#lé ».
+#: « bite » et « con » n'y sont pas : « b*te » (bête) et « c*n » sont trop courts pour trancher.
+MOTS_MASQUES = (
+    "connard", "connards", "connasse", "encule", "encules", "enculer", "batard", "batards", "salope", "salopes",
+    "pute", "putes", "nique", "niquer", "gueule", "foutre", "mere", "daronne", "merde", "race", "suicide",
+    "fuck", "fucking", "motherfucker", "bitch", "asshole", "nigger", "nigga",
+)
+
 #: Formes courtes et fautes, remplacées avant l'analyse.
 ABREVIATIONS = {
-    "vatefairefoutre": "va te faire foutre", "vtfe": "va te faire encule", "tgle": "ta gueule", "ftgl": "ferme ta gueule",
+    "vatefairefoutre": "va te faire foutre", "fuckyou": "fuck you", "vtfe": "va te faire encule", "tgle": "ta gueule", "ftgl": "ferme ta gueule",
     "enkl": "encule", "enclr": "encule", "connrd": "connard", "salpe": "salope",
     "hdp": "hijo de puta", "hpta": "hijueputa", "stfu": "shut the fuck up",
     "vsf": "vai se foder", "vtnc": "vai tomar no cu",

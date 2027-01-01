@@ -5379,7 +5379,8 @@ class AutoMod(commands.Cog, name="Automod"):
             entree = (
                 (f"Conversation récente :\n{contexte[-1500:]}\n\n" if contexte else "")
                 + f"Dernier message ({getattr(message.author, 'display_name', 'membre')}) : "
-                + str(message.content)[:500]
+                # Le message entier : coupé à 500 caractères, l'IA ne voyait pas l'insulte placée plus loin.
+                + str(message.content)[:4000]
             )
             resultat = await asyncio.wait_for(
                 ai_service.generate(

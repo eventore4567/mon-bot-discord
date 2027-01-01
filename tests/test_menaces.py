@@ -43,6 +43,9 @@ from utils import menaces  # noqa: E402
         # 01/01/2027, capture : le « € » n'était pas lu comme un E.
         ("J'ai trouvé ton @dr€ss€ je vais venir Nike ta daronne", "menace_dox"),
         ("je sais où tu habites", "menace_dox"),
+        ("j'ai trouvé ton ad#resse", "menace_dox"),
+        ("ton a*d*r*e*s*s*e", "menace_dox"),
+        ("ton @ù^dr€$$€", "menace_dox"),
         ("jsp mais je sais ou t'habites", "menace_dox"),
     ],
 )
