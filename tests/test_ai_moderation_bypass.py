@@ -67,14 +67,15 @@ def test_membre_normal_reste_sanctionne():
     cog._security_alert.assert_awaited_once()
 
 
-def _analyser(ligne, fois=1):
+def _analyser(ligne, fois=1, auteurs=1):
     automod = SimpleNamespace(security_filter_applies_to=AsyncMock(return_value=True))
     cog, message = _cog(automod, _Db(ligne)), _message()
     message.author = MagicMock(spec=discord.Member, id=7, mention="<@7>", timeout=AsyncMock())
     reponse = SimpleNamespace(ok=True, text='{"unsafe": true, "confidence": 0.99, "reason": "insulte"}')
 
     async def jouer():
-        for _ in range(fois):
+        for tour in range(fois):
+            message.author.id = 100 + tour % auteurs
             await cog._ai_moderate(message)
 
     with patch.object(ai_service, "generate", AsyncMock(return_value=reponse)) as generate:
@@ -98,6 +99,11 @@ def test_une_action_choisie_est_conservee():
     message.author.timeout.assert_not_awaited()
 
 
-def test_un_raid_ne_vide_pas_le_quota_d_ia():
+def test_un_compte_n_epuise_pas_les_analyses_du_serveur():
     _, generate = _analyser(None, fois=50)
+    assert generate.await_count == 5
+
+
+def test_un_raid_ne_vide_pas_le_quota_d_ia():
+    _, generate = _analyser(None, fois=50, auteurs=50)
     assert generate.await_count == 20

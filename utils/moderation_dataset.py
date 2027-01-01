@@ -136,6 +136,8 @@ _ATTRIBUTIONS = (
 
 #: Mots autour d'un terme isolé pris en compte pour juger sa cible.
 _RAYON_CONTEXTE = 8
+#: Jusqu'à ce nombre de mots, tout le message sert de contexte.
+_MESSAGE_COURT = 40
 _BLAGUES = ("je rigole", "jrigole", "jrg", "jdec", "je deconne", "mdr", "ptdr", "lol", "jk", "just kidding")
 
 
@@ -617,20 +619,28 @@ class MultilingualModerationDataset:
     def _analyser(self, text: str, normalized: str, tokens: tuple[str, ...]) -> ModerationMatch | None:
         # Les motifs les plus précis passent avant le mot isolé. Cela permet aux logs
         # de distinguer réellement une phrase ou un groupe avec des mots intercalés.
-        # 01/01/2027 : contexte lu AUTOUR de la phrase, comme pour un mot. « exemple » à
-        # l'autre bout d'un texte immense, ou une citation au début, excusait tout le reste.
+        # 01/01/2027 : dans un long texte, le contexte se lit AUTOUR de la phrase. « exemple »
+        # à l'autre bout, ou une citation au début, excusait tout le reste. Un message court
+        # se lit en entier : « je signale que … il m'a dit … » reste un signalement.
+        long = len(tokens) > _MESSAGE_COURT
         citee: ModerationMatch | None = None
+        reste = list(tokens)
         for index, token in enumerate(tokens):
             for phrase in self._phrases_by_first.get(token, ()):
                 fin = index + len(phrase)
                 if tokens[index:fin] == phrase:
-                    autour = " ".join(tokens[max(0, index - _RAYON_CONTEXTE):fin + _RAYON_CONTEXTE])
+                    autour = normalized if not long else " ".join(
+                        tokens[max(0, index - _RAYON_CONTEXTE):fin + _RAYON_CONTEXTE]
+                    )
                     trouvee = ModerationMatch("phrase", *_context_confidence(autour, "phrase"))
                     if trouvee.confidence >= 0.70:
                         return trouvee
                     citee = citee or trouvee
+                    reste[index:fin] = ["…"] * len(phrase)
         if citee is not None:
-            return citee
+            # La citation mise de côté, une autre insulte du message garde son propre verdict.
+            autre = self._analyser(text, " ".join(reste), tuple(reste))
+            return autre if autre is not None and autre.confidence > citee.confidence else citee
 
         compact = normalized.replace(" ", "")
         for first_character in set(compact):
@@ -687,7 +697,7 @@ class MultilingualModerationDataset:
                 if token in _TERMES_ORDINAIRES_SAUF_SI_CIBLE and not _attribue_a_quelquun(voisinage):
                     continue
                 # Dans un long texte sans code, seul un « exemple » ou « je cite » PROCHE excuse.
-                if reduit_message and (len(tokens) <= 40 or "`" in text or any(
+                if reduit_message and (not long or "`" in text or any(
                     marqueur in voisinage for marqueur in _CONTEXT_MARKERS
                 )):
                     candidat = ModerationMatch(

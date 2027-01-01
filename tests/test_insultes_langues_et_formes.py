@@ -5,6 +5,7 @@ l'arabe, la darija, le russe courant, « connaaaard », « f.d.p », « grosconn
 from __future__ import annotations
 
 import os
+import asyncio
 import time
 
 os.environ.setdefault("DISCORD_TOKEN", "ci.fake.token")
@@ -199,23 +200,43 @@ def test_une_insulte_est_vue_au_milieu_d_un_texte_immense(insulte):
     assert DATASET.match(REMPLISSAGE) is None
 
 
-def test_une_citation_au_debut_n_excuse_pas_l_insulte_qui_suit():
+@pytest.mark.parametrize("insulte", ["nique ta race", "espece de connard"])
+def test_une_citation_au_debut_n_excuse_pas_l_insulte_qui_suit(insulte):
     assert not _bloque("il m a dit nique ta mere")
-    assert _bloque("il m a dit nique ta mere " + "et puis voila la suite de mon histoire " * 3 + "nique ta race")
+    assert _bloque("il m a dit nique ta mere " + "et puis voila la suite de mon histoire " * 8 + insulte)
 
 
-def test_l_ia_relit_le_passage_insultant_et_pas_le_debut():
+@pytest.mark.parametrize("texte", [
+    "il m'a dit hier soir vers 22 heures dans le salon général devant tout le monde et sans raison va te faire foutre",
+    "voici un exemple de ce qui est interdit sur ce serveur et qui sera sanctionné par le staff dès la fois une : fils de pute",
+])
+def test_un_signalement_de_quelques_lignes_reste_permis(texte):
+    assert not _bloque(texte)
+
+
+def test_l_ia_relit_le_message_entier():
+    """L'insulte placée après 500 caractères n'était pas dans ce que l'IA lisait."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
     from cogs.automod import AutoMod
+    from utils import ai_conversation, ai_service
 
     cog = AutoMod.__new__(AutoMod)
-    cog.moderation_dataset = DATASET
-    assert "nktmr" in cog._extrait_offensant(f"{REMPLISSAGE}nktmr {CORPS}")
-    assert "@dr€ss€" in cog._extrait_offensant(f"{REMPLISSAGE}j'ai ton @dr€ss€ {CORPS}")
-    assert cog._extrait_offensant(REMPLISSAGE) == REMPLISSAGE[:500]
+    cog.bot = SimpleNamespace(user=None)
+    message = SimpleNamespace(
+        content=f"{REMPLISSAGE}nktmr", guild=SimpleNamespace(id=1),
+        author=SimpleNamespace(id=2, display_name="membre"), channel=SimpleNamespace(id=3),
+    )
+    reponse = AsyncMock(return_value=SimpleNamespace(ok=True, text="OFFENSANT"))
+    with patch.object(ai_conversation, "transcription_recente", AsyncMock(return_value="")), \
+            patch.object(ai_service, "generate", reponse):
+        assert asyncio.run(cog._insulte_selon_contexte(message)) is True
+    assert "nktmr" in reponse.await_args.args[0]
 
 
 def test_un_message_truffe_de_symboles_reste_rapide():
-    for texte in ("a#b " * 1000, "#" * 4000, "c#" * 2000, "##c##o##n##n##a##r##x " * 180, "c@n!" * 1000):
+    for texte in ("a#b " * 1000, "#" * 4000, "c#" * 2000, "##c##o##n##n##a##r##x " * 180, "c@n!" * 1000, "il m a dit nique ta mere " * 160):
         debut = time.perf_counter()
         DATASET.match(texte)
         assert time.perf_counter() - debut < 0.5, texte[:20]

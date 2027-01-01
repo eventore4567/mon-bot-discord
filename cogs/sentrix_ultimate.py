@@ -113,8 +113,9 @@ def _reponse(titre: str, description: str, *, kind: str = "brand") -> discord.Em
     return embeds._base(titre, description, kind=kind)
 
 
-#: Analyses par IA et par serveur, chaque minute : un raid ne doit pas vider le quota.
-IA_MOD_PAR_MINUTE = 20
+#: Analyses par IA chaque minute, par serveur et par membre : un raid ne doit pas vider le
+#: quota, ni un seul compte épuiser la part du serveur. Les autres filtres continuent.
+IA_MOD_PAR_MINUTE, IA_MOD_PAR_MEMBRE = 20, 5
 
 
 class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
@@ -514,9 +515,10 @@ class SentriXUltimate(commands.Cog, name="SentriXUltimate"):
             cfg = await self.bot.db.fetchone("SELECT enabled,action,confidence FROM ultimate_ai_mod WHERE guild_id=?", (message.guild.id,))
             if await self._ai_mod_exempt(message): return
             appels, instant = self.ai_appels[message.guild.id], time.monotonic()
-            while appels and instant - appels[0] > 60: appels.popleft()
+            while appels and instant - appels[0][0] > 60: appels.popleft()
             if len(appels) >= IA_MOD_PAR_MINUTE: return
-            appels.append(instant)
+            if sum(auteur == message.author.id for _, auteur in appels) >= IA_MOD_PAR_MEMBRE: return
+            appels.append((instant, message.author.id))
             # 01/01/2027 Jayden : « activée en permanence, pas besoin de réglage ». Un ancien
             # « désactivée » ne compte plus ; une action choisie par +sentrixpro aimod, si.
             action = str(_get(cfg, "action", "timeout")) if int(_get(cfg, "enabled", 0)) else "timeout"

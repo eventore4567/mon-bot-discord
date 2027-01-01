@@ -5347,17 +5347,6 @@ class AutoMod(commands.Cog, name="Automod"):
             return "Mentions répétées (ping spam)."
         return None
 
-    def _extrait_offensant(self, texte: str) -> str:
-        """Les 500 caractères utiles : dans un texte immense, l'IA jugeait le début, jamais l'insulte."""
-        from utils import menaces
-
-        for debut in range(0, len(texte), 400) if len(texte) > 500 else ():
-            morceau = texte[debut:debut + 500]
-            trouve = self.moderation_dataset.match(morceau)
-            if (trouve and trouve.confidence >= 0.70) or menaces.menace_probable(morceau):
-                return morceau
-        return texte[:500]
-
     async def _insulte_selon_contexte(self, message) -> bool | None:
         """L'IA relit le message et la conversation : True offensant, False anodin.
 
@@ -5390,7 +5379,8 @@ class AutoMod(commands.Cog, name="Automod"):
             entree = (
                 (f"Conversation récente :\n{contexte[-1500:]}\n\n" if contexte else "")
                 + f"Dernier message ({getattr(message.author, 'display_name', 'membre')}) : "
-                + self._extrait_offensant(str(message.content))
+                # Le message entier : coupé à 500 caractères, l'IA ne voyait pas l'insulte placée plus loin.
+                + str(message.content)[:4000]
             )
             resultat = await asyncio.wait_for(
                 ai_service.generate(
