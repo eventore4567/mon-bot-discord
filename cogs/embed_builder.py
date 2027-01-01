@@ -26,6 +26,7 @@ permission Discord correspondante), toutes les limites Discord (titre/descriptio
 boutons/URLs) validées avant tout envoi, jamais de code arbitraire exécutable par un membre.
 """
 
+import copy
 import io
 import json
 import logging
@@ -347,6 +348,51 @@ class EmbedDraft:
         return d
 
 
+
+def parse_embed_import(data: dict) -> tuple[str, EmbedDraft]:
+    """Vérifie la forme du JSON avant les conversions/troncatures du brouillon."""
+    name = data.get("_name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Ce fichier doit contenir un nom de modèle (_name).")
+    for key in (
+        "content", "title", "description", "sender_name", "sender_avatar_url",
+        "author_name", "author_icon_url", "thumbnail_url", "image_url",
+        "footer_text", "footer_icon_url",
+    ):
+        value = data.get(key)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"{key} doit être un texte.")
+    colour = data.get("colour")
+    if colour is not None and (type(colour) is not int or not 0 <= colour <= 0xFFFFFF):
+        raise ValueError("La couleur doit être un entier RGB valide.")
+    timestamp = data.get("timestamp_enabled", False)
+    if type(timestamp) not in (bool, int) or timestamp not in (0, 1):
+        raise ValueError("timestamp_enabled doit être vrai ou faux.")
+    for key, maximum in (("fields", MAX_FIELDS), ("buttons", MAX_BUTTONS)):
+        entries = data.get(key)
+        if entries is None:
+            continue
+        if not isinstance(entries, list) or len(entries) > maximum:
+            raise ValueError(f"{key} doit être une liste de {maximum} éléments maximum.")
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError(f"Chaque élément de {key} doit être un objet.")
+            if key == "fields":
+                if not all(isinstance(entry.get(k), str) for k in ("name", "value")):
+                    raise ValueError("Chaque champ doit contenir un nom et un texte.")
+                inline = entry.get("inline", True)
+                if type(inline) not in (bool, int) or inline not in (0, 1):
+                    raise ValueError("inline doit être vrai ou faux.")
+            else:
+                url = entry.get("url")
+                if not isinstance(url, str) or not url.strip() or not valid_url(url):
+                    raise ValueError("Chaque bouton doit contenir une URL valide.")
+                for k in ("label", "emoji"):
+                    if entry.get(k) is not None and not isinstance(entry[k], str):
+                        raise ValueError(f"{k} du bouton doit être un texte.")
+    return name.strip(), EmbedDraft.from_dict(data)
+
+
 def apply_author_preset(
     draft: EmbedDraft,
     choice: str,
@@ -624,16 +670,7 @@ class EmbedSaveModal(discord.ui.Modal, title="💾 Sauvegarder le modèle"):
         errors = d.validate()
         if errors:
             return await panels.envoyer(interaction.response, panels.depuis_embed(embeds.error("Corrigez d'abord :\n• " + '\n• '.join(errors[:10]))), ephemere=True)
-        existing = await self.cog.get_template(interaction.guild.id, name)
-        if existing and existing["id"] != d.template_id:
-            return await panels.envoyer(interaction.response, panels.depuis_embed(embeds.error(f'Un modèle nommé « {name} » existe déjà sur ce serveur.')), ephemere=True)
-        if d.template_id and existing:
-            await self.cog.update_template(d.template_id, d)
-        else:
-            d.template_id = await self.cog.create_template(interaction.guild.id, interaction.user.id, name, d)
-        d.template_name = name
-        d.dirty = False
-        await self.view_ref.refresh(interaction)
+        await self.view_ref._persist_draft(interaction, name)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         await _report_ui_error(interaction, error, "modal Sauvegarder le modèle")
@@ -915,6 +952,7 @@ class EmbedBuilderView(discord.ui.View):
         super().__init__(timeout=DRAFT_TIMEOUT)
         self.cog = cog
         self.draft = draft
+        self._saving = False
         self.author_id = author_id
         self.message: discord.Message | None = None
         # Moins de boutons (Jayden, 22/10/2026) : les six réglages passent dans UN menu,
@@ -1056,15 +1094,64 @@ class EmbedBuilderView(discord.ui.View):
             content=self.draft.content or None, embed=preview_embed, view=link_view or discord.utils.MISSING, ephemeral=True,
         )
 
+    async def _persist_draft(self, interaction: discord.Interaction, name: str | None = None):
+        if self._saving:
+            return await panels.envoyer(interaction.response, panels.depuis_embed(
+                embeds.error("Une sauvegarde est déjà en cours.")), ephemere=True)
+        self._saving = True
+        try:
+            snapshot = copy.deepcopy(self.draft)
+            template_id = snapshot.template_id
+            if name is not None:
+                existing = await self.cog.get_template(interaction.guild.id, name)
+                if existing and existing["id"] != template_id:
+                    return await panels.envoyer(interaction.response, panels.depuis_embed(
+                        embeds.error(f'Un modèle nommé « {name} » existe déjà sur ce serveur.')), ephemere=True)
+                if not (template_id and existing):
+                    template_id = await self.cog.create_template(
+                        interaction.guild.id, interaction.user.id, name, snapshot)
+                    if type(template_id) is not int or template_id <= 0:
+                        raise RuntimeError("identifiant de création non confirmé")
+                else:
+                    cursor = await self.cog.update_template(template_id, snapshot)
+                    count = getattr(cursor, "rowcount", None)
+                    if type(count) is not int or count != 1:
+                        raise RuntimeError("mise à jour non confirmée")
+            else:
+                if type(template_id) is not int or template_id <= 0:
+                    raise RuntimeError("identifiant de modèle non confirmé")
+                cursor = await self.cog.update_template(template_id, snapshot)
+                count = getattr(cursor, "rowcount", None)
+                if type(count) is not int or count != 1:
+                    raise RuntimeError("mise à jour non confirmée")
+            self.draft.template_id = template_id
+            if name is not None:
+                self.draft.template_name = name
+            self.draft.dirty = self.draft.to_dict() != snapshot.to_dict()
+        except Exception as exc:
+            self.draft.dirty = True
+            logger.warning("Sauvegarde embed non confirmée (%s)", type(exc).__name__)
+            return await panels.envoyer(interaction.response, panels.depuis_embed(
+                embeds.error("Sauvegarde non confirmée. Vérifiez la liste des modèles avant de réessayer.")), ephemere=True)
+        finally:
+            self._saving = False
+        try:
+            return await self.refresh(interaction)
+        except discord.HTTPException:
+            message = "Modèle sauvegardé."
+            if self.draft.dirty:
+                message += " Les modifications suivantes restent à sauvegarder."
+            destination = interaction.followup if interaction.response.is_done() else interaction.response
+            return await panels.envoyer(destination, panels.depuis_embed(
+                embeds.success(message)), ephemere=True)
+
     @discord.ui.button(label="Sauvegarder", style=discord.ButtonStyle.success, emoji="💾", row=2)
     async def save(self, interaction: discord.Interaction, button: discord.ui.Button):
         errors = self.draft.validate()
         if errors:
             return await panels.envoyer(interaction.response, panels.depuis_embed(embeds.error("Corrigez d'abord :\n• " + '\n• '.join(errors[:10]))), ephemere=True)
         if self.draft.template_name:
-            await self.cog.update_template(self.draft.template_id, self.draft)
-            self.draft.dirty = False
-            return await self.refresh(interaction)
+            return await self._persist_draft(interaction)
         await interaction.response.send_modal(EmbedSaveModal(self.cog, self))
 
     @discord.ui.button(label="Envoyer", style=discord.ButtonStyle.success, emoji="📨", row=2)
@@ -1109,6 +1196,7 @@ class EmbedImportConfirmView(discord.ui.View):
         self.author_id = author_id
         self.draft = draft
         self.name = name
+        self._finished = False
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
@@ -1116,17 +1204,46 @@ class EmbedImportConfirmView(discord.ui.View):
             return False
         return True
 
+    async def _finish(self, interaction: discord.Interaction, result):
+        try:
+            await interaction.response.edit_message(embed=result, view=None)
+        except discord.HTTPException:
+            destination = interaction.followup if interaction.response.is_done() else interaction.response
+            await panels.envoyer(destination, panels.depuis_embed(result), ephemere=True)
+
+    async def _claim(self, interaction: discord.Interaction) -> bool:
+        if self._finished:
+            await panels.envoyer(interaction.response, panels.depuis_embed(
+                embeds.error("Cet import est déjà en cours ou terminé.")), ephemere=True)
+            return False
+        self._finished = True
+        self.stop()
+        return True
+
     @discord.ui.button(label="● Confirmer l'import", style=discord.ButtonStyle.success)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
-        existing = await self.cog.get_template(interaction.guild.id, self.name)
-        if existing:
-            return await interaction.response.edit_message(embed=embeds.error(f"Un modèle nommé « {self.name} » existe déjà — supprimez-le ou choisissez un autre nom."), view=None)
-        await self.cog.create_template(interaction.guild.id, interaction.user.id, self.name, self.draft)
-        await interaction.response.edit_message(embed=embeds.success(f"Modèle **{self.name}** importé et sauvegardé."), view=None)
+        if not await self._claim(interaction):
+            return
+        try:
+            existing = await self.cog.get_template(interaction.guild.id, self.name)
+            if existing:
+                result = embeds.error(f"Un modèle nommé « {self.name} » existe déjà — supprimez-le ou choisissez un autre nom.")
+            else:
+                template_id = await self.cog.create_template(interaction.guild.id, interaction.user.id, self.name, self.draft)
+                if type(template_id) is not int or template_id <= 0:
+                    result = embeds.error("Enregistrement non confirmé. Vérifiez la liste des modèles avant de réessayer.")
+                else:
+                    result = embeds.success(f"Modèle **{self.name}** importé et sauvegardé.")
+        except Exception as exc:
+            logger.warning("Import embed non confirmé (%s)", type(exc).__name__)
+            result = embeds.error("Enregistrement non confirmé. Vérifiez la liste des modèles avant de réessayer.")
+        await self._finish(interaction, result)
 
     @discord.ui.button(label="○ Annuler", style=discord.ButtonStyle.danger)
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.edit_message(embed=embeds.error("Import annulé."), view=None)
+        if not await self._claim(interaction):
+            return
+        await self._finish(interaction, embeds.error("Import annulé."))
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item=None) -> None:
         await _report_ui_error(interaction, error, "confirmation d'import")
@@ -1166,7 +1283,7 @@ class EmbedBuilder(commands.Cog, name="EmbedBuilder"):
         return cur.lastrowid
 
     async def update_template(self, template_id: int, draft: EmbedDraft):
-        await self.bot.db.execute(
+        return await self.bot.db.execute(
             "UPDATE embed_templates SET content = ?, title = ?, description = ?, colour = ?, author_name = ?, "
             "author_icon_url = ?, thumbnail_url = ?, image_url = ?, footer_text = ?, footer_icon_url = ?, "
             "timestamp_enabled = ?, fields_json = ?, buttons_json = ?, updated_at = ? WHERE id = ?",
@@ -1415,10 +1532,10 @@ class EmbedBuilder(commands.Cog, name="EmbedBuilder"):
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error("Le fichier n'est pas un JSON valide.")))
         if not isinstance(data, dict):
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error('Format invalide — un objet JSON est attendu.')))
-        name = (data.get("_name") or "").strip()
-        if not name:
-            return await panels.envoyer(ctx, panels.depuis_embed(embeds.error('Ce fichier ne contient pas de nom de modèle (`_name`) — il ne vient probablement pas de `+embed export`.')))
-        draft = EmbedDraft.from_dict(data)
+        try:
+            name, draft = parse_embed_import(data)
+        except ValueError as exc:
+            return await panels.envoyer(ctx, panels.depuis_embed(embeds.error(f"Ce fichier contient des données invalides : {exc}")))
         errors = draft.validate()
         if errors:
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error('Ce fichier contient des données invalides :\n• ' + '\n• '.join(errors[:10]))))
