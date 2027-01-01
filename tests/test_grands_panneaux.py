@@ -316,7 +316,9 @@ def test_la_photo_de_l_auteur_reste_affichee(db):
     assert "https://a.b/mini.png" in _tout(db.jouer(d.charge(db, 1))["view"])
 
 
-def test_l_image_d_un_message_publie_est_gardee_pour_le_modele(db):
+def test_l_image_d_un_message_publie_est_gardee_pour_le_modele(db, monkeypatch):
+    from utils import member_event_cards
+
     signe = "https://cdn.discordapp.com/attachments/1/2/image.webp?ex=9"
     lus = []
 
@@ -324,14 +326,15 @@ def test_l_image_d_un_message_publie_est_gardee_pour_le_modele(db):
         lus.append(url)
         return _png()
 
-    bot = SimpleNamespace(db=db, http=SimpleNamespace(get_from_cdn=cdn))
+    # Le téléchargement déjà borné (taille, délai, redirections) du projet, pas une lecture sans limite.
+    monkeypatch.setattr(member_event_cards, "fetch_background_image", cdn)
     d = _brouillon()
-    d.image_url = db.jouer(images_perso.reprendre(bot, 1, signe))
+    d.image_url = db.jouer(images_perso.reprendre(db, 1, signe))
     assert lus == [signe] and d.image_url == signe.split("?")[0]
     assert [f.filename for f in db.jouer(d.charge(db, 1))["files"]] == ["image.webp"]
     # Seuls les fichiers de Discord sont téléchargés.
     for autre in ("https://a.b/i.png", "https://cdn.discordapp.evil.com/i.png", "http://169.254.169.254/", None):
-        assert db.jouer(images_perso.reprendre(bot, 1, autre)) == autre
+        assert db.jouer(images_perso.reprendre(db, 1, autre)) == autre
     assert lus == [signe]
 
 

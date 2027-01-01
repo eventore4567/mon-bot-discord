@@ -1513,8 +1513,8 @@ class EmbedBuilder(commands.Cog, name="EmbedBuilder"):
         draft = EmbedDraft.from_message(message)
         if draft is None:
             return await panels.envoyer(ctx, panels.depuis_embed(embeds.error("Ce message n'est pas un embed modifiable ici.")))
-        draft.image_url = await reprendre(self.bot, ctx.guild.id, draft.image_url)
-        draft.thumbnail_url = await reprendre(self.bot, ctx.guild.id, draft.thumbnail_url)
+        draft.image_url = await reprendre(self.bot.db, ctx.guild.id, draft.image_url)
+        draft.thumbnail_url = await reprendre(self.bot.db, ctx.guild.id, draft.thumbnail_url)
         draft.target_message_id = message.id
         draft.target_channel_id = channel.id
         await self.open_builder(ctx, draft)

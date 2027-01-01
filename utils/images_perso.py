@@ -60,15 +60,17 @@ async def enregistrer(db, guild_id: int, fichier: discord.Attachment) -> str:
     return await _garder(db, guild_id, fichier.url, brut)
 
 
-async def reprendre(bot, guild_id: int, url: str | None) -> str | None:
+async def reprendre(db, guild_id: int, url: str | None) -> str | None:
     """L'image d'un message déjà publié : son lien Discord expire, on en garde une copie."""
     if not url or not re.match(r"https://(cdn|media)\.discordapp\.(com|net)/", url):
         return url
+    from .member_event_cards import fetch_background_image
+
+    brut = await fetch_background_image(url)  # arrêté dès que la taille permise est dépassée
     try:
-        brut = await bot.http.get_from_cdn(url)
-        return await _garder(bot.db, guild_id, url, brut) if len(brut) <= MAX_OCTETS else url
-    except (discord.HTTPException, ValueError):
-        return url  # lien déjà mort ou fichier illisible : rien à sauver
+        return await _garder(db, guild_id, url, brut) if brut else url
+    except ValueError:
+        return url  # fichier illisible : rien à sauver
 
 
 async def _garder(db, guild_id: int, lien: str, brut: bytes) -> str:
