@@ -139,7 +139,7 @@ AUTOUR_FRANCAIS = {
 #: ne suffit pas. « tmr » (demain), « f2p » et « nkt » seuls n'y entrent jamais.
 _NIQUE = r"(?:je?|va)?(?:n[iy]?(?:qu?|k)e?r?|bz)"
 _MERE = r"m(?:e?re?)?"
-FAMILLES = tuple((re.compile(motif), sens) for motif, sens in (
+_FAMILLES = (
     (rf"{_NIQUE}ta?{_MERE}", "nique ta mere"),
     (rf"{_NIQUE}ta?{_MERE}la?p(?:u?te?)?", "nique ta mere la pute"),
     (rf"{_NIQUE}ta?gr?(?:and)?{_MERE}", "nique ta grand mere"),
@@ -148,7 +148,8 @@ FAMILLES = tuple((re.compile(motif), sens) for motif, sens in (
     (r"(?:je?|va)ntmr?|j?bstmr", "nique ta mere"),
     (r"ta?m(?:e?re?)?la?p(?:u?te?)?", "ta mere la pute"),
     (r"f(?:il?s?)?(?:de?|2)p(?:u?te?|u)s?", "fils de pute"),
-))
+)
+FAMILLES = tuple((re.compile(motif), sens) for motif, sens in _FAMILLES)
 #: Les mêmes, écrites en plusieurs mots : « nik tmr », « fils 2 pute ». « On les nique tmr » est un match.
 FAMILLES_EN_MORCEAUX = (
     (re.compile(r"(?<!\bles )(?<!\ble )(?<!\bla )(?<!\bvous )\b(?:(?:nique|nk|nq) (?:tmr?|ta mr?|ta mere)|nkta? mr)\b"),
