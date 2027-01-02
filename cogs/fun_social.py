@@ -11,6 +11,7 @@ import logging
 import secrets
 import random
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -415,7 +416,7 @@ class FunMenu(discord.ui.View):
 class FunSocial(commands.Cog, name="FunSocial"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.last_action: dict[tuple[int, int], float] = {}
+        self.last_action: OrderedDict[tuple[int, int], float] = OrderedDict()
 
     def _throttle(self, guild_id: int, user_id: int) -> bool:
         now = time.monotonic()
@@ -424,8 +425,15 @@ class FunSocial(commands.Cog, name="FunSocial"):
         if now - last < 4:
             return True
         self.last_action[key] = now
+        self.last_action.move_to_end(key)
         if len(self.last_action) > 5000:
-            self.last_action = {k: t for k, t in self.last_action.items() if now - t < 180}
+            # Accepted timestamps are monotonic: only the oldest entries can expire.
+            before = len(self.last_action)
+            while self.last_action and now - next(iter(self.last_action.values())) >= 180:
+                self.last_action.popitem(last=False)
+            # Release allocated slots after a large batch expires, not on each action.
+            if len(self.last_action) * 2 < before:
+                self.last_action = OrderedDict(self.last_action)
         return False
 
     async def _aura_classement(self, guild: discord.Guild, target: discord.Member) -> str | None:
@@ -437,20 +445,33 @@ class FunSocial(commands.Cog, name="FunSocial"):
                 "day TEXT NOT NULL, score INTEGER NOT NULL, PRIMARY KEY (guild_id, user_id, day))"
             )
             day = datetime.now(timezone.utc).date().isoformat()
-            score = fixed_score(guild.id, target.id, "aura", limit=9999)
+            score = fixed_score(guild.id, target.id, "aura", limit=9999, day=day)
             await db.execute(
                 "INSERT INTO fun_aura_daily (guild_id, user_id, day, score) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(guild_id, user_id, day) DO UPDATE SET score = excluded.score",
                 (guild.id, target.id, day, score),
             )
             rows = await db.fetchall(
-                "SELECT user_id, score FROM fun_aura_daily WHERE guild_id = ? AND day = ? ORDER BY score DESC, user_id",
-                (guild.id, day),
+                "WITH scoped AS (SELECT user_id, score FROM fun_aura_daily WHERE guild_id=? AND day=?), "
+                "target AS (SELECT user_id, score FROM scoped WHERE user_id=?), "
+                "podium AS (SELECT user_id, score FROM scoped ORDER BY score DESC, user_id LIMIT 3), "
+                "summary AS (SELECT COUNT(*) AS aura_total, 1+COALESCE(SUM(CASE WHEN "
+                "s.score>t.score OR (s.score=t.score AND s.user_id<t.user_id) THEN 1 ELSE 0 END),0) AS aura_rank "
+                "FROM scoped s CROSS JOIN target t) "
+                "SELECT p.user_id, p.score, ROW_NUMBER() OVER (ORDER BY p.score DESC, p.user_id) AS aura_rank, "
+                "summary.aura_total FROM podium p CROSS JOIN summary UNION ALL "
+                "SELECT t.user_id, t.score, summary.aura_rank, summary.aura_total FROM target t CROSS JOIN summary "
+                "WHERE summary.aura_rank>3 ORDER BY aura_rank",
+                (guild.id, day, target.id),
             )
         except Exception:
             logger.warning("Classement d'aura indisponible", exc_info=True)
             return None
-        if len(rows) < 2:
+        target_row = next((row for row in rows if int(row["user_id"]) == target.id), None)
+        if target_row is None or int(target_row["score"]) != score:
+            return None
+        total = int(target_row["aura_total"])
+        if total < 2:
             return "Premier à mesurer son aura aujourd'hui : le classement se remplit avec les suivants."
         medailles = ("1.", "2.", "3.")
         lignes = []
@@ -458,9 +479,9 @@ class FunSocial(commands.Cog, name="FunSocial"):
             membre = guild.get_member(int(row["user_id"]))
             nom = membre.display_name if membre else "membre parti"
             lignes.append(f"{medailles[i]} **{nom[:32]}** — {int(row['score']):,}".replace(",", " "))
-        place = next(i for i, row in enumerate(rows, start=1) if int(row["user_id"]) == target.id)
+        place = int(target_row["aura_rank"])
         if place > 3:
-            lignes.append(f"… {target.display_name[:32]} : **#{place}** sur {len(rows)}")
+            lignes.append(f"… {target.display_name[:32]} : **#{place}** sur {total}")
         return "\n".join(lignes)
 
     async def _count_hug(self, guild_id: int, user_id: int) -> int | None:
@@ -552,11 +573,14 @@ class FunSocial(commands.Cog, name="FunSocial"):
                     "SELECT COALESCE(SUM(total), 0) AS n FROM fun_social_totals "
                     "WHERE guild_id=? AND user_id=?", (ctx.guild.id, target.id),
                 )
-                total = int(row["n"]) if row else 0
+                total = int(row["n"]) if row is not None else None
             except Exception:
-                total = 0
+                logger.warning("Lecture du compteur de câlins indisponible", exc_info=True)
+                total = None
+            description = (f"🤗 **{total}** câlin(s) reçu(s) sur ce serveur."
+                           if total is not None else "Compteur temporairement indisponible. Réessaie plus tard.")
             embed = discord.Embed(title=f"💞 Compteur de câlins de {target.display_name[:60]}",
-                                  description=f"🤗 **{total}** câlin(s) reçu(s) sur ce serveur.",
+                                  description=description,
                                   colour=FUN_COLORS["social"])
             embed.set_thumbnail(url=target.display_avatar.url)
         else:
