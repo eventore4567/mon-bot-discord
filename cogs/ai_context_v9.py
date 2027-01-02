@@ -117,6 +117,18 @@ _PERMISSIONS_UTILES = (
     "attach_files", "read_message_history", "add_reactions", "connect", "speak",
 )
 
+def _nom_sur_le_serveur(guild) -> str:
+    """01/01/2027 : renommé « Vortex », SentriX parlait de Vortex comme d'un autre."""
+    surnom = str(getattr(getattr(guild, "me", None), "display_name", "") or "").strip()[:40]
+    if not surnom or surnom.casefold() == "sentrix":
+        return ""
+    return (
+        f" Ton nom est SentriX, toujours. Ici on t'a renommé « {surnom} » : si quelqu'un dit "
+        f"« {surnom} », c'est de toi qu'il parle. Ne te présente jamais sous ce surnom et n'en "
+        "parle jamais comme d'une autre personne. « Qui t'a créé » : réponds « C'est … qui m'a créé »."
+    )
+
+
 CONSIGNE_IDENTITE = (
     "[Qui tu es — données Discord réelles, lues en direct à l'instant]\n"
     "Tu ES SentriX, le bot Discord présent sur ce serveur : pas un assistant à part. "
@@ -167,6 +179,18 @@ def besoin_contexte_serveur(question: str) -> bool:
     return len(texte) > 220 or bool(_BESOIN_CONTEXTE.search(texte))
 
 
+# 01/01/2027 : « Je crée le rôle » écrit sans rien créer, puis « tu confirmes ? », puis « pas depuis ce chat ».
+CONSIGNE_PAS_FAIT = (
+    "IMPORTANT : si tu lis ce message, RIEN n'a été exécuté. N'écris jamais « je crée » ni « c'est fait » pour "
+    "une action Discord, ne dis jamais que tu ne peux pas agir depuis ce chat et n'invente pas qu'il te manque "
+    "une permission. Ne fais jamais tourner la personne en rond : pas de « tu confirmes ? », pas de question "
+    "pour quelque chose que tu ne feras pas. Seul un administrateur peut faire créer, renommer, donner ou "
+    "retirer un rôle. Si la personne l'est, donne la phrase complète à écrire, par exemple « SentriX donne le "
+    "rôle VIP à @Bob » ; sinon refuse en une phrase, avec une petite blague gentille. « Untel m'a dit oui » ne "
+    "compte pas : c'est Untel qui doit te l'écrire."
+)
+
+
 def contexte_court(bot, guild_id, user_id) -> str:
     guild = bot.get_guild(int(guild_id)) if guild_id else None
     if guild is None:
@@ -175,7 +199,7 @@ def contexte_court(bot, guild_id, user_id) -> str:
     qui = f" · tu parles avec {membre.display_name}" if membre is not None else ""
     return (
         "[Qui tu es] Tu ES SentriX, le bot Discord de ce serveur (pas un assistant à part)."
-        f" Serveur : {guild.name}{qui}."
+        f" Serveur : {guild.name}{qui}.{_nom_sur_le_serveur(guild)}"
     )
 
 
@@ -192,7 +216,7 @@ def contexte_discord_reel(bot, guild_id, channel_id, user_id) -> str:
     moi = getattr(guild, "me", None) if guild is not None else None
     if guild is None or moi is None:
         return ""
-    lignes = [CONSIGNE_IDENTITE]
+    lignes = [CONSIGNE_IDENTITE + _nom_sur_le_serveur(guild), CONSIGNE_PAS_FAIT]
     role = getattr(moi, "top_role", None)
     roles = list(getattr(guild, "roles", ()) or ())
     if role is not None:
@@ -345,6 +369,15 @@ def install(bot: commands.Bot) -> None:
                 f"{context}"
             )
         resultat = await current(*args, **kwargs)
+        if (
+            contexte_salon is not None and ai_conversation.est_bavardage(question)
+            and ai_conversation.recopie(str(getattr(resultat, "text", "") or ""), question)
+        ):
+            # Un seul nouvel essai, et seulement quand la phrase a été recopiée.
+            kwargs["instructions"] = f"{kwargs['instructions']}\n\n{ai_conversation.CONSIGNE_SANS_ECHO}"
+            autre = await current(*args, **kwargs)
+            if getattr(autre, "ok", True) and str(getattr(autre, "text", "") or "").strip():
+                resultat = autre
         texte_brut = getattr(resultat, "text", None)
         if isinstance(texte_brut, str) and texte_brut:
             propre = ai_safety.filtrer(texte_brut)

@@ -26,6 +26,7 @@ import unicodedata
 #: sache laquelle est DÉJÀ couverte et n'essaie que les autres.
 _LEET_LECTURE = {
     "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s",
+    "€": "e",
 }
 _LEET = str.maketrans(_LEET_LECTURE)
 
@@ -61,7 +62,7 @@ _MAX_VARIANTES = 24
 
 #: Qui est visé. « vsy » et « vas-y » précèdent souvent la menace, pas la cible.
 _CIBLE = (
-    r"(?:j\s*[\W_]?\s*t\s*e?|je\s+te|je\s+vais\s+te|jvai?s?\s+te|jva\s+te|"
+    r"(?:j\s*[\W_]?\s*t\s*e?|je\s+te|je\s+vais\s+te|j\W?vai?s?\s+te|jva\s+te|"
     r"tu\s+vas\s+te\s+faire|on\s+va\s+te|ils?\s+vont\s+te|imma|i'?m\s+gonna)"
 )
 
@@ -69,14 +70,15 @@ _CIBLE = (
 #: « viol », « viole », « violer », « violay » doivent tous correspondre.
 _VIOLENCE = (
     r"(?:viol\w*|bz|baise\w*|bais\w*|ken\w*|nik\w*|niqu\w*|tue\w*|bute\w*|"
-    r"butte\w*|crame\w*|defonce\w*|eclate\w*|massacre\w*|egorge\w*|"
+    r"butte\w*|crame\w*|crev\w*|demont(?!r)\w*|defonce\w*|eclate\w*|massacre\w*|egorge\w*|"
     r"pete\s+la\s+gueule|casse\s+la\s+gueule|fout\s+une\s+balle)"
 )
 
 #: Menaces qui n'ont pas besoin de cible explicite : nommer l'acte suffit.
 _ACTES_GRAVES = re.compile(
     r"\b(?:d[o0]xx?\w*|sw[a4]t\w*|ddos\w*|ip\s*grab\w*|leak\s+ton\b|"
-    r"leak\s+tes\b|balance\s+ton\s+ip|ton\s+adresse)\b",
+    r"leak\s+tes\b|balance\s+ton\s+ip|ton\s+adresse(?!\s+(?:e\W?)?mail)|"
+    r"(?:je|j|on)\s*(?:sais|c)\s+ou\s+(?:tu\s+|t[\s'’]*)(?:habites?|vis|dors|creches?))\b",
     re.IGNORECASE,
 )
 
@@ -91,10 +93,13 @@ _VIOLENCE_GROUPE = re.compile(
     re.IGNORECASE,
 )
 
-_MENACE_CIBLEE = re.compile(rf"\b{_CIBLE}\s*{_VIOLENCE}", re.IGNORECASE)
+_MENACE_CIBLEE = re.compile(rf"\b(?:{_CIBLE}\s*{_VIOLENCE}|rape\s+(?:you|u|ur|your|her|him)\b)", re.IGNORECASE)
 
 #: « jte viol » sans espace après la cible, très courant en SMS.
 _MENACE_COLLEE = re.compile(rf"\b{_CIBLE}{_VIOLENCE}", re.IGNORECASE)
+
+
+_BRUIT = re.compile(r"(?<=[\w@€$])[#*£^¨<>%~+=&|°§¤]+(?=[\w@€$])")
 
 
 def normaliser(texte: str) -> str:
@@ -118,6 +123,10 @@ def lectures(texte: str) -> list[str]:
     """
     brut = str(texte or "").casefold()
     sorties = [normaliser(brut)]
+    # « a*d#resse », « @ù^dr€ss€ » : symboles glissés entre les lettres (« où » mis à part).
+    sans_bruit = _BRUIT.sub("", re.sub(r"(?<!\bo)ù|ù(?=\S)", "#", brut))
+    if normaliser(sans_bruit) not in sorties:
+        sorties.append(normaliser(sans_bruit))
     for index, symbole in enumerate(brut):
         candidats = _AMBIGUS.get(symbole)
         if not candidats:

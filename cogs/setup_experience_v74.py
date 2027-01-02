@@ -431,15 +431,16 @@ def _ModalTexteReglement(setup, brouillon):
 
 
 def _ModalImageReglement(setup, brouillon):
-    from .verify_setup_interactive_v78 import ImageModal, _safe_image
+    from .verify_setup_interactive_v78 import ImageModal
 
     modal = ImageModal(brouillon)
 
     async def on_submit(interaction: discord.Interaction):
+        await interaction.response.defer()
         try:
-            brouillon.image_url = _safe_image(str(modal.image.value))
+            brouillon.image_url = await modal.choisie(interaction.client.db, interaction.guild.id)
         except ValueError as exc:
-            return await interaction.response.send_message(str(exc), ephemeral=True)
+            return await interaction.followup.send(str(exc), ephemeral=True)
         await setup.refresh(interaction)
 
     modal.on_submit = on_submit
@@ -1084,41 +1085,6 @@ class SentriXSetupV74(v73.SentriXSetupV73):
 
         palier_select.callback = regler_palier
         container.add_item(discord.ui.ActionRow(palier_select))
-
-        # — Modération par IA (24/11/2026 : « mets l'IA de modération dans setup »)
-        from . import sentrix_ultimate as ultimate
-
-        container.add_item(discord.ui.Separator())
-        action_ia = await ultimate.etat_ia_moderation(self.bot, self.guild.id)
-        # 24/11/2026 Jayden : « juste désactiver activer ». Activée, l'IA
-        # supprime le message suspect et exclut son auteur 10 minutes.
-        bouton_ia = discord.ui.Button(
-            label=t("Désactiver", "Turn off") if action_ia else t("Activer", "Turn on"),
-            style=discord.ButtonStyle.secondary if action_ia else discord.ButtonStyle.success,
-        )
-
-        async def basculer_ia(interaction: discord.Interaction):
-            if not interaction.response.is_done():
-                await interaction.response.defer()
-            await ultimate.regler_ia_moderation(self.bot, self.guild.id, None if action_ia else "timeout")
-            await self.refresh(interaction)
-
-        bouton_ia.callback = basculer_ia
-        container.add_item(discord.ui.Section(
-            discord.ui.TextDisplay(
-                f"### 🤖 {t('Modération par IA', 'AI moderation')}\n"
-                + (
-                    "🟢 " + {
-                        # Revue Codex (PR #722) : l'action réellement enregistrée
-                        # (+sentrixpro aimod peut encore choisir alert/delete).
-                        "alert": t("Active · prévient le staff", "On · alerts staff"),
-                        "delete": t("Active · supprime le message", "On · deletes the message"),
-                    }.get(action_ia, t("Active · supprime et exclut 10 min", "On · deletes and times out 10 min"))
-                    if action_ia else t("⚪ Désactivée", "⚪ Off")
-                )
-            ),
-            accessory=bouton_ia,
-        ))
 
         # — Recours et modmail (25/11/2026 : venaient de l'Enterprise Suite,
         # jamais chargée en production depuis août).

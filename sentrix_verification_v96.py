@@ -317,16 +317,13 @@ class VerificationSetupView(discord.ui.View):
         embed.set_footer(text="SentriX • Vérification • CAPTCHA activé")
         return embed
 
-    def final_embed(self) -> discord.Embed:
-        embed = discord.Embed(
-            title=self.panel_title,
-            description=self.rules_text,
-            colour=discord.Colour.blurple(),
+    async def panneau_final(self, guild: discord.Guild) -> dict:
+        from cogs.verify_setup_interactive_v78 import panneau_public
+
+        return await panneau_public(
+            self.bot, guild, self.rules_text, self.image_url,
+            titre=self.panel_title, couleur=discord.Colour.blurple(),
         )
-        if self.image_url:
-            embed.set_image(url=self.image_url)
-        embed.set_footer(text="SentriX • Vérification sécurisée")
-        return embed
 
     @discord.ui.button(label="3. Modifier le règlement", style=discord.ButtonStyle.secondary, row=2)
     async def edit_rules(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
@@ -338,14 +335,7 @@ class VerificationSetupView(discord.ui.View):
 
     @discord.ui.button(label="Aperçu", style=discord.ButtonStyle.primary, row=2)
     async def preview(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
-        from cogs.verification import VerifyView
-
-        await interaction.response.send_message(
-            content="**Aperçu exact du panneau qui sera publié :**",
-            embed=self.final_embed(),
-            view=VerifyView(),
-            ephemeral=True,
-        )
+        await interaction.response.send_message(**await self.panneau_final(interaction.guild), ephemeral=True)
 
     @discord.ui.button(label="Diagnostic", style=discord.ButtonStyle.secondary, row=2)
     async def diagnostic(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
@@ -435,7 +425,7 @@ class VerificationSetupView(discord.ui.View):
         self._sync_controls()
         await interaction.response.defer(ephemeral=True, thinking=True)
 
-        from cogs.verification import VerifyView
+        from cogs.verify_setup_interactive_v78 import en_edition
 
         old_message_to_delete: discord.Message | None = None
         try:
@@ -461,7 +451,7 @@ class VerificationSetupView(discord.ui.View):
                     try:
                         old_message = await old_channel.fetch_message(int(existing["message_id"]))
                         if old_channel.id == channel.id:
-                            await old_message.edit(embed=self.final_embed(), view=VerifyView())
+                            await old_message.edit(**en_edition(await self.panneau_final(guild)))
                             sent = old_message
                         else:
                             old_message_to_delete = old_message
@@ -469,7 +459,7 @@ class VerificationSetupView(discord.ui.View):
                         pass
 
             if sent is None:
-                sent = await channel.send(embed=self.final_embed(), view=VerifyView())
+                sent = await channel.send(**await self.panneau_final(guild))
 
             await self.bot.db.execute(
                 "INSERT INTO verification_panels_v96(guild_id,channel_id,message_id,role_id,title,rules_text,image_url,updated_at) "

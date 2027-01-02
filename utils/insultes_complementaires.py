@@ -7,11 +7,13 @@ Trois règles pour en ajouter :
 """
 from __future__ import annotations
 
+import re
+
 MOTS = (
     # français, verlan, fautes
     "connard", "connards", "connasse", "connasses", "conasse", "batard", "batarde", "batards",
     "encule", "encules", "enculee", "salope", "salopes", "tepu", "tepus", "tassepe", "pouffiasse",
-    "poufiasse", "tarlouze", "tafiole", "enfoire", "enfoires", "bougnoule", "bougnoules", "youpin",
+    "poufiasse", "tarlouze", "tafiole", "enfoire", "enfoires", "bougnoule", "bougnoules", "bougnoul", "youpin",
     # anglais
     "motherfucker", "motherfuckers", "mothafucka", "dickhead", "cocksucker", "kys",
     # espagnol, portugais, italien, roumain
@@ -30,7 +32,7 @@ MOTS = (
     # arabe, darija, persan
     "شرموطة", "شرموط", "قحبة", "منيوك", "منيك", "متناك", "زامل", "کسکش", "مادرجنده",
     "sharmouta", "charmouta", "sharmuta", "kahba", "qahba", "nikomok", "nikmok",
-    "dinmok", "kosomak", "kousomak",
+    "dinmok", "kosomak", "kousomak", "zamel",
     # hindi, ourdou
     "bhenchod", "behenchod", "bhosdike", "chutiya", "chutiye", "gandu",
     # grec, coréen, japonais (le mot seul dans le message)
@@ -39,7 +41,28 @@ MOTS = (
     "ngentot", "bangsat",
 )
 
+#: Mots blessants seulement quand on en traite quelqu'un : « t'es un déchet », pas « sors les déchets ».
+_TRAITER_DE = ("sale", "espece de", "t es un", "t es une", "tu es un", "tu es une")
+_NOMS = (
+    "abruti", "abrutie", "attarde", "attardee", "cassos", "clochard", "clocharde", "triso", "dechet",
+    "raclure", "fiotte", "suceur", "suceuse", "tass", "truie", "bicot", "debile", "trainee",
+)
+
+_FAMILLE = (
+    "ta mere", "ta daronne", "ta reum", "ta maman", "ta mamie", "ta soeur", "ta race", "ta famille", "ta lignee",
+    "ta grand mere", "ton pere", "ton daron", "ton reup", "ton frere", "tes morts", "tes parents", "tes ancetres",
+    "tes darons", "vos meres", "vos daronnes", "vos races", "vos morts",
+)
+
 EXPRESSIONS = (
+    *(f"{debut} {nom}" for debut in _TRAITER_DE for nom in _NOMS),
+    *(f"{verbe} {qui}" for verbe in ("nique", "niquer", "niquez", "baise", "baiser", "encule") for qui in _FAMILLE),
+    # 01/01/2027
+    "gros abruti", "grosse abrutie", "pauvre abruti", "debile mental", "creve sale chien",
+    "mange tes morts", "ta mere la p", "ta mere la pt", "ta mere la tass", "ferme ta bouche",
+    "ta gle", "ta gl", "grosse pt", "sale pt", "sal pt", "bande de putes", "grosse truie",
+    "sale autiste", "sale trisomique", "sale mongole", "sale porc", "sale chienne", "sale race",
+    "sale renoi", "sale rebeu", "sale babtou", "fck u", "fck you", "fk u", "fk you", "fuk u", "fuk you",
     # français
     "nique ta mere", "niquer ta mere", "nike ta mere", "nique t mere", "nique ta daronne",
     "nique ta reum", "nique toi", "niquez vous", "fils de chien", "fils de chienne", "sale chien va",
@@ -50,7 +73,7 @@ EXPRESSIONS = (
     "sale mongol", "espece de mongol", "ta mere la tchoin", "suce moi", "suce ma bite",
     "mange mes morts",
     # anglais
-    "shut the fuck up", "go kill yourself", "go kill urself", "neck yourself", "fucking retard",
+    "shut the fuck up", "you dick", "you cock", "you nazi", "go kill yourself", "go kill urself", "neck yourself", "fucking retard",
     "you retard", "you re a retard", "you are a retard", "ur a retard", "piece of shit",
     "your mom is a whore", "son of a bitch", "suck my dick", "fuck off", "fuck u",
     # espagnol, portugais, italien, roumain
@@ -112,8 +135,51 @@ AUTOUR_FRANCAIS = {
     "je", "tu", "il", "suce", "grosse", "petite",
 }
 
+#: Familles d'abréviations (01/01/2027, « nktmr » passait) : chacun écrit la sienne, une liste
+#: ne suffit pas. « tmr » (demain), « f2p » et « nkt » seuls n'y entrent jamais.
+_NIQUE = r"(?:je?|va)?(?:n[iy]?(?:qu?|k)e?r?|bz)"
+_MERE = r"m(?:e?re?)?"
+_FAMILLES = (
+    (rf"{_NIQUE}ta?{_MERE}", "nique ta mere"),
+    (rf"{_NIQUE}ta?{_MERE}la?p(?:u?te?)?", "nique ta mere la pute"),
+    (rf"{_NIQUE}ta?gr?(?:and)?{_MERE}", "nique ta grand mere"),
+    (rf"{_NIQUE}ta?ra?ce?", "nique ta race"),
+    (rf"{_NIQUE}(?:te?s?)?mo?rts?", "nique tes morts"),
+    (r"(?:je?|va)ntmr?|j?bstmr", "nique ta mere"),
+    (r"ta?m(?:e?re?)?la?p(?:u?te?)?", "ta mere la pute"),
+    (r"f(?:il?s?)?(?:de?|2)p(?:u?te?|u)s?", "fils de pute"),
+)
+FAMILLES = tuple((re.compile(motif), sens) for motif, sens in _FAMILLES)
+#: Les mêmes, écrites en plusieurs mots : « nik tmr », « fils 2 pute ». « On les nique tmr » est un match.
+FAMILLES_EN_MORCEAUX = (
+    (re.compile(r"(?<!\bles )(?<!\ble )(?<!\bla )(?<!\bvous )\b(?:(?:nique|nk|nq) (?:tmr?|ta mr?|ta mere)|nkta? mr)\b"),
+     "nique ta mere"),
+    (re.compile(r"\b(?:jnique|jnik|jniq|nikes?|niques|niker) (?=(?:ta|ton|tes|vos) )"), "nique "),
+    (re.compile(r"\bfils (?:2|d) ?(?=pute|chien)"), "fils de "),
+    # Le message entier seulement : « le boss va mourir » est une phrase de jeu, et
+    # « please don't kill yourself » un message d'aide.
+    (re.compile(r"^(?:(?:allez )?va (?:mourir|crever)(?: toi)?|(?:just |pls |please )?kill (?:your ?self|urself))$"),
+     "suicide toi"),
+)
+
+
+def sens_abrege(mot: str) -> str | None:
+    """« nktmr », « jnqtm » -> « nique ta mere »."""
+    return next((sens for motif, sens in FAMILLES if motif.fullmatch(mot)), None)
+
+
+#: Mots lus même quand un symbole REMPLACE une lettre : « p*te », « c@nn@rd », « enc#lé ».
+#: « bite » et « con » n'y sont pas : « b*te » (bête) et « c*n » sont trop courts pour trancher.
+MOTS_MASQUES = (
+    "connard", "connards", "connasse", "encule", "encules", "enculer", "batard", "batards", "salope", "salopes",
+    "pute", "putes", "nique", "niquer", "gueule", "foutre", "mere", "daronne", "merde", "race", "suicide",
+    "fuck", "fucking", "motherfucker", "bitch", "asshole", "nigger", "nigga",
+)
+
 #: Formes courtes et fautes, remplacées avant l'analyse.
 ABREVIATIONS = {
+    "vatefairefoutre": "va te faire foutre", "fuckyou": "fuck you", "vtfe": "va te faire encule", "tgle": "ta gueule", "ftgl": "ferme ta gueule",
+    "enkl": "encule", "enclr": "encule", "connrd": "connard", "salpe": "salope",
     "hdp": "hijo de puta", "hpta": "hijueputa", "stfu": "shut the fuck up",
     "vsf": "vai se foder", "vtnc": "vai tomar no cu",
     "conar": "connard", "connar": "connard", "conard": "connard", "conars": "connards", "konar": "connard",
@@ -129,7 +195,7 @@ ABREVIATIONS = {
 #: Cherchées À L'INTÉRIEUR d'un mot (« grosconnard », « connardos »). Longues et sans
 #: équivalent ordinaire : « con » ou « pute » feraient tomber connexion et computer.
 RACINES = (
-    "connard", "connasse", "enculer", "encule", "batard", "niquetamere", "filsdepute", "motherfuck",
+    "connard", "connasse", "enculer", "encule", "batard", "niquetamere", "filsdepute", "motherfuck", "vatefairefoutre",
     "hurensohn", "arschloch", "hijodeputa", "fuckyou", "grossepute", "salepute", "tagueule",
     "nahui", "пидор", "нахуй",
 )

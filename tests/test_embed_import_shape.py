@@ -49,8 +49,12 @@ class Context:
         self.messages = []
         self.author = types.SimpleNamespace(id=10)
         self.message = None
-    async def send(self, *, view):
-        self.messages.append(("confirmation", view))
+        self.guild = types.SimpleNamespace(id=11)
+    async def send(self, *, view=None, **kwargs):
+        if kwargs:
+            self.messages.append(("preview", view, kwargs))
+        else:
+            self.messages.append(("confirmation", view))
 
 def module():
     path = Path(__file__).resolve().parents[1]/"cogs/embed_builder.py"
@@ -68,17 +72,21 @@ def module():
     fn = copy.deepcopy(next(n for n in cls.body if isinstance(n,ast.AsyncFunctionDef) and n.name=="embed_import"))
     fn.decorator_list=[]
     nodes.append(fn)
-    ns={"json":json,"discord":types.SimpleNamespace(Embed=Embed),
+    ns={"json":json,"discord":types.SimpleNamespace(Embed=Embed, AllowedMentions=types.SimpleNamespace(none=lambda: "no-mentions")),
         "panels":Panels,"embeds":Embeds,
         "EmbedImportConfirmView":lambda cog,uid,draft,name:(uid,draft,name)}
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes,type_ignores=[])),str(path),"exec"),ns)
+    async def fake_charge(draft, db, guild_id):
+        assert guild_id == 11 and db == "fake-db"
+        return {"view": "large-preview"}
+    ns["EmbedDraft"].charge = fake_charge
     return ns
 
 class ImportTests(unittest.IsolatedAsyncioTestCase):
     async def inspect(self, data):
         ns=module()
         ctx=Context()
-        await ns["embed_import"](object(),ctx,Attachment(data))
+        await ns["embed_import"](types.SimpleNamespace(bot=types.SimpleNamespace(db="fake-db")),ctx,Attachment(data))
         return ctx.messages
 
     async def rejected(self, data):
@@ -95,6 +103,7 @@ class ImportTests(unittest.IsolatedAsyncioTestCase):
     async def test_export_roundtrip(self):
         result=await self.inspect(self.good())
         self.assertEqual(result[-1][0],"confirmation")
+        self.assertEqual(result[-2], ("preview", "large-preview", {"allowed_mentions":"no-mentions"}))
         uid,d,name=result[-1][1]
         self.assertEqual((uid,name,d.title,d.fields[0]["inline"],d.buttons[0]["url"]),
                          (10,"annonce","Bienvenue",False,"https://example.org"))

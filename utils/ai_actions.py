@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import difflib
 import json
+import random
 import re
 import unicodedata
 from typing import Any
@@ -316,6 +317,10 @@ ACTIONS: dict[str, ActionSpec] = {
     "role.create": ActionSpec(
         "role.create", None, ("name",), ("color",), None, "medium",
         description="créer un rôle",
+    ),
+    "role.rename": ActionSpec(
+        "role.rename", None, ("role", "name"), (), None, "medium",
+        description="renommer un rôle",
     ),
     "role.color": ActionSpec(
         "role.color", None, ("role", "color"), (), None, "medium",
@@ -803,7 +808,8 @@ def looks_action_request(text: str) -> bool:
     # amont, les renvoyait à la conversation : ils n'atteignaient jamais le
     # parseur. Ces deux reconnaissances sont locales, déterministes et gardées
     # contre les questions : si elles reconnaissent la phrase, c'est une demande.
-    if _message_prive(text) is not None or _creation(text) is not None or _ping(text) is not None:
+    if _message_prive(text) is not None or _creation(text) is not None or _ping(text) is not None \
+            or _role_pour_moi(text) is not None:
         return True
 
     # Une question de connaissance ne doit jamais devenir une action par accident.
@@ -849,7 +855,7 @@ def looks_action_request(text: str) -> bool:
 # « crée LA catégorie », « crée-MOI un salon », « ajoute un salon » ou une phrase
 # qui ne commence pas par le verbe ne déclenchaient rien. Et le nom était pris
 # dans le texte normalisé : « Ping live » devenait « ping live ».
-_VERBE_CREATION = r"(?:cr[ée]{1,2}[ée]?r?|creer|cree|ajoute[rz]?|fais|fait|fabrique|make|create)"
+_VERBE_CREATION = r"(?:cr[ée]{1,2}[ée]?r?|creer|cree|ajoute[rz]?|fais|fait|faire|fabrique|make|create)"
 _TEMPS_PASSE = re.compile(
     r"(?:\b(?:as|a|avez|ai|t'?as|j'?ai|deja|déjà|tu\s+avais|il\s+a)\s+)$", re.IGNORECASE,
 )
@@ -990,6 +996,79 @@ def _ping(question: str) -> "ParsedAction | None":
 
 
 
+# 01/01/2027 : « Et donne le moi », « Donne le à @Bob », « Oui donne le rôle » en réponse à
+# SentriX qui venait de nommer le rôle : il redemandait « donner quoi exactement ? ».
+_SUITE_ROLE = re.compile(
+    r"^(?:(?:oui|ouais|ok|et|alors|vas[\s-]?y|go|bah|stp|svp|maintenant)[\s,]+)*"
+    r"(?:donne|ajoute|attribue|file)[rsz]?[\s-]+"
+    r"(?:(?:le|la|ce)(?:\s+r[oô]le)?[\s-]*)?(?:moi(?:[\s-]+(?:le|ce)(?:\s+r[oô]le)?)?|(?:a|à)\s+(?P<cible>\S.*?))?"
+    r"(?:\s+(?:stp|svp|pls|please|merci))*[\s.!?]*$",
+    re.IGNORECASE,
+)
+
+
+def suite_role(question: str, cite: str) -> str | None:
+    """Qui reçoit le rôle que SentriX vient de nommer (``cite``) : « __self__ », un membre, « » si
+    ce n'est pas dit. ``None`` si la phrase ne demande pas de donner ce rôle."""
+    from .ai_image_intents import est_un_oui
+
+    texte = str(question or "").strip()[:200]
+    propose_a_lui = re.search(r"\bte\s+(?:le\s+)?donne", normalize_text(cite)) is not None
+    if est_un_oui(texte) or re.fullmatch(r"(?:oui[\s,]+)?(?:je\s+)?confirm\w*[\s.!]*", texte, re.IGNORECASE):
+        return "__self__" if propose_a_lui else None
+    trouve = _SUITE_ROLE.match(texte)
+    if trouve is None:
+        return None
+    if trouve["cible"]:
+        return trouve["cible"].strip(" .,:;!?")[:120]
+    return "__self__" if propose_a_lui or re.search(r"\bmoi\b", texte, re.IGNORECASE) else ""
+
+
+#: Droit exigé, vérifié avant de poser la moindre question. 01/01/2027, demande du propriétaire :
+#: tout ce qui touche aux rôles est réservé aux administrateurs.
+_ADMIN = ("administrator", "Administrateur")
+DROIT_REQUIS = {
+    "role.create": _ADMIN, "role.rename": _ADMIN, "role.color": _ADMIN,
+    "role.give": _ADMIN, "role.remove": _ADMIN, "role.mass": _ADMIN,
+    "channel.create_voice": ("manage_channels", "Gérer les salons"),
+    "channel.create_text": ("manage_channels", "Gérer les salons"),
+    "category.create": ("manage_channels", "Gérer les salons"),
+}
+
+_REFUS = (
+    "Bien tenté 😏 Il te faut la permission **{droit}** pour ça.",
+    "Mdr non 😅 C'est réservé à ceux qui ont la permission **{droit}**.",
+    "Demande rangée direct à la corbeille 🗑️ Reviens avec la permission **{droit}**.",
+    "Même le bouton rigole 😂 Sans la permission **{droit}**, c'est mort.",
+)
+
+
+def refus(libelle: str) -> str:
+    """Un refus net et drôle : il ne pose aucune question, sinon la personne insiste en boucle."""
+    return random.choice(_REFUS).format(droit=libelle)
+
+
+# « tu peux m'ajouter un rôle ? » : donner un rôle à la personne qui écrit, pas en créer un.
+_ROLE_POUR_MOI = re.compile(
+    r"\b(?:(?:donne|ajoute|mets?)[rsz]?\s*-?\s*moi|(?:m\s*['’e]\s*|me\s+)(?:donne|ajoute|mett?)(?:r|re|s|z)?)\s+"
+    r"(?:le\s+|un\s+|une\s+)?r[oô]le\b\s*(.*)$",
+    re.IGNORECASE,
+)
+
+
+def _role_pour_moi(question: str) -> "ParsedAction | None":
+    trouve = _ROLE_POUR_MOI.search(question)
+    if trouve is None or re.search(r"\b(?:comment|pourquoi|qui|quand)\b", normalize_text(question[: trouve.start()])):
+        return None
+    role = trouve.group(1).strip(" .,:;!?")
+    if normalize_text(role) in {"", "stp", "svp", "s il te plait", "s'il te plait", "s il vous plait"}:
+        role = ""
+    slots = {"target": "__self__"}
+    if role:
+        slots["role"] = role.lstrip("@") if not role.startswith("<@&") else role
+    return ParsedAction("role.give", slots, 97, "local")
+
+
 def _message_prive(question: str) -> "ParsedAction | None":
     texte = question.strip()
     moi = _MP_MOI.match(texte)
@@ -1035,18 +1114,6 @@ def _gestes_courants(question: str, normalized: str) -> ParsedAction | None:
     )
     if prefixe and not prefixe.group(1).casefold() in {"le", "la", "du", "de"}:
         return ParsedAction("config.prefix", {"prefix": prefixe.group(1).strip("«»\"'")}, 97, "local")
-    pour_moi = re.search(
-        r"\b(?:donne|ajoute|mets?)\s*-?\s*moi\s+(?:le\s+|un\s+|une\s+)?r[oô]le\b\s*(.*)$",
-        question, re.IGNORECASE,
-    )
-    if pour_moi:
-        role = pour_moi.group(1).strip(" .,:;!?")
-        if normalize_text(role) in {"", "stp", "svp", "s il te plait", "s'il te plait", "s il vous plait"}:
-            role = ""
-        slots = {"target": "__self__"}
-        if role:
-            slots["role"] = role.lstrip("@") if not role.startswith("<@&") else role
-        return ParsedAction("role.give", slots, 97, "local")
     masse = re.search(
         r"\b(donne|ajoute|mets?|retire|enleve|enlève)\s+(?:le\s+)?r[oô]le\s+(.+?)\s+(?:a|à)\s+(?:tout le monde|tous les membres|tout le serveur)\b",
         question, re.IGNORECASE,
@@ -1131,12 +1198,29 @@ def local_parse(question: str) -> ParsedAction | None:
     if ping is not None:
         return ping
 
+    pour_moi = _role_pour_moi(question)
+    if pour_moi is not None:
+        return pour_moi
+
     creation = _creation(question)
     if creation is not None:
         return creation
 
+    renomme = re.search(
+        r"\b(?:renomme[rsz]?|rename|(?:change|modifie)[rsz]?(?:\s+le\s+nom\s+du)?)\s+(?:le\s+|la\s+)?r[oô]le\s+"
+        r"(.+?)\s+(?:en|to|vers|par|->|=)\s+(.+)$",
+        question, re.IGNORECASE,
+    )
+    if renomme:
+        nouveau = renomme.group(2).strip().strip("«»\"'“”‘’ ").strip(" .,;!")
+        couleur = normalize_text(nouveau) in _COULEURS_ROLE or re.fullmatch(r"#?[0-9a-fA-F]{6}", nouveau)
+        if nouveau and not (couleur and re.match(r"(?:change|modifie)", renomme.group(0), re.IGNORECASE)):
+            return ParsedAction(
+                "role.rename", {"role": renomme.group(1).strip(" .,:;!-")[:100], "name": nouveau[:100]}, 99, "local",
+            )
+
     role_color = re.search(
-        r"\b(?:mets|met|change|modifie)\s+(?:le\s+)?role\s+(.+?)\s+(?:en|couleur)\s+(#[0-9a-fA-F]{6}|[A-Za-zÀ-ÿ]+)\b",
+        r"\b(?:mets|met|change|modifie)\s+(?:le\s+)?r[oô]le\s+(.+?)\s+(?:en|couleur)\s+(#[0-9a-fA-F]{6}|[A-Za-zÀ-ÿ]+)\b",
         question,
         re.IGNORECASE,
     )
@@ -1149,7 +1233,7 @@ def local_parse(question: str) -> ParsedAction | None:
         )
 
     role_change = re.search(
-        r"\b(donne|ajoute|retire|enleve|enlève)\s+(?:le\s+)?role\s+(.+?)\s+(?:a|à|de)\s+@?([^\s,;]+)",
+        r"\b(donne|ajoute|retire|enleve|enlève)\s+(?:(?:le|un|ce)\s+)?r[oô]le\s+(.+?)\s+(?:a|à|de)\s+(?!tou[ts]\b)@?([^\s,;]+)",
         question,
         re.IGNORECASE,
     )
@@ -1653,6 +1737,8 @@ def missing_prompt(intent: str, slot: str, *, target: discord.Member | None = No
             return "Quel nom voulez-vous donner au salon textuel ?"
         if intent == "role.create":
             return "Quel nom voulez-vous donner au rôle ?"
+        if intent == "role.rename":
+            return "Quel nouveau nom voulez-vous donner au rôle ?"
         if intent == "category.create":
             return "Quel nom voulez-vous donner à la catégorie ?"
         if intent == "server.rename":
@@ -1674,6 +1760,15 @@ def missing_prompt(intent: str, slot: str, *, target: discord.Member | None = No
     return f"Quelle valeur voulez-vous utiliser pour « {slot} » ?"
 
 
+def abandonne(answer: str) -> bool:
+    """« non laisse tomber » arrête la question en cours, au lieu de créer un rôle de ce nom."""
+    return re.fullmatch(
+        r"(?:(?:non|nan|nn|ok|en fait|finalement)\W+)*(?:non|nan|nn|rien|stop|annule[rsz]?|oublie|"
+        r"laisse(?: tomber)?|c est bon|c'est bon|tant pis)(?:\W+(?:stp|merci|ca|rien))*\W*",
+        normalize_text(answer),
+    ) is not None
+
+
 def merge_followup(action: ParsedAction, answer: str) -> ParsedAction:
     """Complète UNE action en attente avec une réponse courte."""
     slots = dict(action.slots)
@@ -1682,6 +1777,10 @@ def merge_followup(action: ParsedAction, answer: str) -> ParsedAction:
         return ParsedAction(action.intent, slots, action.confidence, action.source)
     slot = missing[0]
     value = str(answer or "").strip()
+    # « le rôle VIP » nomme le rôle, jamais un membre, même si SentriX attendait le membre.
+    nomme = re.match(r"(?:(?:le|un|du|au)\s+)?r[oô]le\s+(\S.*)$", value, re.IGNORECASE)
+    if nomme and "role" in action.spec.required and not slots.get("role"):
+        slot, value = "role", nomme[1]
     if slot == "duration":
         duration = normalize_duration(value)
         if duration:

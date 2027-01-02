@@ -50,6 +50,25 @@ _AMBIGUOUS_STANDALONE_TERMS = frozenset({
     "ami", "amie", "amis", "amies", "hard", "del", "got",
 })
 
+# 01/01/2027 : relecture des 1 544 mots latins de la liste. Ceux-ci sont des mots, prénoms,
+# villes, jeux ou marques ordinaires ici : « tant pis », « chut », « râpé », « p'tit », « Pau »,
+# « Brad Pitt », « Sega ». Ils ne comptent que dits DE quelqu'un : « tu es un … », « espèce de … ».
+_MOTS_ORDINAIRES = frozenset({
+    "pis", "chut", "tit", "tits", "bordel", "rape", "perse", "pau", "franc", "bourre", "bourree", "gerbe", "gerber", "monta",
+    "montare", "calice", "rosette", "sas", "satan", "trique", "bonze", "voyeur", "domination", "intercourse",
+    "tanga", "tette", "topless", "pano", "panna", "pina", "pinto", "pico", "pesce", "vacca", "burro", "concha",
+    "olla", "orina", "saco", "martillo", "comer", "inferno", "infierno", "cocaina", "heroina", "drogas",
+    "peter", "johny", "pitt", "mona", "moona", "anita", "randi", "amador", "lolita", "sega", "playboy",
+    "octopussy", "stake", "gotten", "gol", "nicht", "nackt", "naakt", "mutta", "muts", "mose", "mufti", "maal",
+    "hol", "kur", "bur", "gat", "gote", "gotu", "griet", "lund", "muna", "pik", "pok", "poot", "poep", "poppen", "rov",
+    "saala", "sulin", "topa", "troia", "xana", "fava", "hawas", "aso", "asbak", "balen", "biga", "beurt", "cyc",
+    "dodel", "fing", "kun", "loffa", "mopse", "pallo", "palle", "palli", "pataka", "pippa", "piru", "potta", "reika",
+    "sike", "subba", "tavara", "tasak", "tirare", "toeter", "twinkie", "vogeln", "watje", "zinne", "aranha", "ariano",
+    "cadavere", "casci", "camisinha", "escort", "jutsku", "strapon", "viagra", "cialis", "vibrator", "penis", "vagina",
+    "vulva", "rectum", "clitoris", "semen", "genitals", "pubes", "nudity", "sexual", "sexually", "sexuality",
+    "homosexual", "heterosexual", "erotic", "erotism", "orgasm", "eunuch", "swastika",
+})
+
 # Mots parfaitement ordinaires en français que le dataset multilingue contient
 # comme insultes. Mesuré le 2026-10-14 sur 151 mots français courants : ces
 # trois-là, et eux seuls, faisaient supprimer des phrases banales —
@@ -65,7 +84,35 @@ _AMBIGUOUS_STANDALONE_TERMS = frozenset({
 # vérification sur les 12 760 mots du dépôt : la compaction ne crée que deux
 # détections nouvelles, « pelle »->« pele » et « conn »->« con » — la seconde
 # étant une abréviation de code, et « con » une vraie insulte.
-_TERMES_ORDINAIRES_SAUF_SI_CIBLE = frozenset({"balle", "folle", "pelle", "pele"})
+# 01/01/2027 : « ma chatte a 3 ans », « un film sur les nazis »…
+_TERMES_ORDINAIRES_SAUF_SI_CIBLE = frozenset({
+    "balle", "folle", "pelle", "pele", "chatte", "tanche", "nazi", "cock", "dick", "cum", "hooker", "twink",
+    "bander", "emmerder",
+})
+#: « quel bordel » est dans la liste des phrases, mais ne vise personne.
+_PHRASES_ORDINAIRES = frozenset({("quel", "bordel")})
+#: Mots ordinaires qu'un symbole coupe sur une insulte : « con-tact », « dis*pute », « tg_bot ».
+#: Une liste, et non une règle : « con_kevin » et « kevin-con » restent des insultes.
+_MOTS_COUPES = frozenset(
+    "dispute disputes disputer compute computer computed depute deputee deputes repute reputation impute amputer "
+    "ampute puter puteaux pdf tgbot tgid tgv "
+    "contact contacts contacte contacter contexte contextes concours config configs configuration "
+    "configurer conseil conseils conseiller contenu contenus content contents contente contrat contre contraire "
+    "control controle controler controller convoi connexion connexions connection connect connecte connecter "
+    "connecteur connaitre connais connait connaissance conduire conduite confiance confiant confirme confirmer "
+    "confirmation conflit confort conge congrats connu conquete conscience consigne consignes console consoles "
+    "constant construire construction consulter conte container continent continue continuer convention "
+    "conversation conversion convertir concert concerts concept conception concerne condition conditions "
+    "conclure conclusion concret concurrent seconde secondes second secondaire deconnecte deconnecter deconnexion "
+    "balcon faucon flacon bacon falcon icon icone silicone reconnaitre rencontre rencontrer "
+    "calcul calculer reculer culture cultures cultiver articuler vehicule ridicule particule "
+    "assassin assets asset assemble assembler assez assiette assurance classe class password passer "
+    "pedale pedaler petit petite petits petites titre titres".split()
+)
+#: « p@te à pizza » est une pâte ; « t'es une p@te » et « fils de p@te », non.
+_PATE_RE = re.compile(r"(?i)\bp@tes?(?=\s+(?:(?:[àa] )?(?:pizza|tarte|tartiner|cr[eê]pe)|au (?:beurre|pesto|saumon)|carbo|bolo|feuillet|bris[ée]))")
+_EXPRESSIONS_ORDINAIRES_RE = re.compile(r"\b(?:gueule de bois|maine coons?)\b")
+_MOT_COUPE_RE = re.compile(r"(?<![^\W_])[^\W_]++(?:[^\w\s.,;:/?!'’\"()\[\]«»…]+[^\W_]+|_+[^\W_]+)+")
 
 # Les tokens de 1–2 caractères sont beaucoup trop ambigus dans un dataset
 # multilingue pour justifier une suppression de message à eux seuls.
@@ -131,11 +178,21 @@ _REPORTING_MARKERS = (
 _ATTRIBUTIONS = (
     "tu es", "t es", "tu n es", "vous etes", "t as", "tu as",
     "espece de", "bande de", "sale", "quelle", "quel", "t etais", "tu etais",
+    "you are", "you re", "ur a", "such a", "you fucking",
+)
+
+
+#: Juste avant le mot : « tu es un », « t'es qu'une », « espèce de », « sale ».
+_DIT_DE_QUELQU_UN_RE = re.compile(
+    r"\b(?:(?:es|etes|etais|as|you are|you re|ur)(?: qu| que| vraiment| trop)? (?:un|une|des|a|an)"
+    r"(?: gros| grosse| sale| petit| petite)?|espece de|bande de|sale|sales)(?: |$)"
 )
 
 
 #: Mots autour d'un terme isolé pris en compte pour juger sa cible.
 _RAYON_CONTEXTE = 8
+#: Jusqu'à ce nombre de mots, tout le message sert de contexte.
+_MESSAGE_COURT = 40
 _BLAGUES = ("je rigole", "jrigole", "jrg", "jdec", "je deconne", "mdr", "ptdr", "lol", "jk", "just kidding")
 
 
@@ -204,6 +261,28 @@ def normalize_message(text: str) -> str:
 # en remplacement : « a1 » ne doit pas cesser d'être « a1 » sous prétexte qu'il
 # pourrait se lire « ai ».
 _LEET_TOKEN = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
+
+
+#: « s@lope », « put€ », « n!que » : avant que la ponctuation ne devienne un espace.
+_SYMBOLES = str.maketrans({"@": "a", "€": "e", "$": "s", "!": "i"})
+#: Un mot et ses symboles. La ponctuation ordinaire sépare : « t'es », « peut-être », « a/b ».
+_MOT_A_SYMBOLES_RE = re.compile(r"[^\s'’\-_./,:;()\[\]\"«»…`]+")
+_SYMBOLE_RE = re.compile(r"[^\w\s]|_")
+_LETTRES_LEET = {"o": "o0", "i": "i1", "e": "e3", "a": "a4", "s": "s5", "t": "t7"}
+
+
+def _recoller_mot_coupe(trouve: re.Match[str]) -> str:
+    """« con-tact » → « contact », « dis*pute » → « dispute ». Tout autre mot reste tel quel."""
+    colle = normalize_message(re.sub(r"[\W_]+", "", trouve.group(0)))
+    return colle if colle in _MOTS_COUPES else trouve.group(0)
+
+
+def _motif_masque(mot: str) -> re.Pattern[str]:
+    """« c*nn#ard » pour « connard » : un symbole (#) s'ajoute ou remplace une lettre."""
+    return re.compile("#*" + "#*".join(f"[{_LETTRES_LEET.get(lettre, lettre)}#]" for lettre in mot) + "#*")
+
+
+_MASQUES = tuple((mot, _motif_masque(mot)) for mot in complements.MOTS_MASQUES)
 
 
 _REPETITIONS_RE = re.compile(r"(.)\1+")
@@ -284,6 +363,7 @@ GROUPES_COMPLEMENTAIRES = (
     (4, ("ta", "mere", "chienne")), (4, ("ta", "mere", "pute")), (4, ("ta", "mere", "salope")),
     (4, ("ta", "soeur", "chienne")), (4, ("ta", "soeur", "pute")), (4, ("ta", "soeur", "salope")),
     (4, ("ta", "daronne", "pute")), (4, ("ta", "daronne", "chienne")),
+    (1, ("nique", "ta", "mere")),
 )
 
 PHRASES_COMPLEMENTAIRES = (
@@ -302,8 +382,15 @@ def developper_abreviations(normalized: str) -> str:
     if not normalized:
         return normalized
     mots = normalized.split()
-    developpes = [ABREVIATIONS.get(_compacter_repetitions(mot), ABREVIATIONS.get(mot, mot)) for mot in mots]
-    return " ".join(developpes)
+    developpes = [
+        ABREVIATIONS.get(_compacter_repetitions(mot), ABREVIATIONS.get(mot))
+        or complements.sens_abrege(_compacter_repetitions(mot)) or mot
+        for mot in mots
+    ]
+    texte = " ".join(developpes)
+    for motif, sens in complements.FAMILLES_EN_MORCEAUX:
+        texte = motif.sub(sens, texte)
+    return texte
 
 
 def est_expression_de_jeu(texte: str) -> bool:
@@ -439,6 +526,34 @@ class MultilingualModerationDataset:
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
             logger.exception("Impossible de charger le dataset multilingue AutoMod : %s", self.path)
 
+    def _lire_symboles(self, text: str) -> str:
+        """« n@ùk#t*m£r », « c*nnard » : un mot truffé de symboles n'est relu que s'il devient un mot connu."""
+        text = _DISCORD_MARKUP_RE.sub(" ", _URL_RE.sub(" ", text))
+        text = _PATE_RE.sub("pate", text)
+        text = _MOT_COUPE_RE.sub(_recoller_mot_coupe, text)
+        return _MOT_A_SYMBOLES_RE.sub(lambda trouve: self._lire_mot(trouve.group(0)), text)
+
+    def _lire_mot(self, mot: str) -> str:
+        # « où » est le seul mot français avec un « ù » : ailleurs, c'est une touche tapée au hasard.
+        marque = mot if mot.casefold() == "où" else re.sub("[ùÙ]", "#", mot)
+        if len(mot) > 60 or not _SYMBOLE_RE.search(marque):
+            return mot
+        masque = re.sub("#{3,}", "##", "".join(
+            "#" if _SYMBOLE_RE.fullmatch(c) else normalize_message(c) for c in marque.rstrip("!?")
+        ))
+        lettres = len(masque.replace("#", ""))
+        for cible, motif in _MASQUES:
+            # Assez de vraies lettres pour reconnaître le mot : « p*te » oui, « p**e » non.
+            if lettres * 5 >= len(cible) * 3 and motif.fullmatch(masque):
+                return cible
+        sans_bruit = re.sub(r"[^\w@€$!]", "", marque.rstrip("!?*#"))
+        for lu in (normalize_message(sans_bruit.translate(_SYMBOLES)), normalize_message(_SYMBOLE_RE.sub("", marque))):
+            if len(lu) >= 2 and any(
+                f in self._vocabulaire or complements.sens_abrege(f) for f in (lu, *_formes_etirees(lu))
+            ):
+                return lu
+        return mot
+
     def _corriger(self, normalized: str) -> str:
         """Ramène les mots étirés, collés ou épelés à la forme que l'index connaît."""
         mots: list[str] = []
@@ -450,13 +565,19 @@ class MultilingualModerationDataset:
             if suite:
                 # « f.d.p », « n t m », « t g » : recollé seulement si le tout est connu.
                 colle = "".join(suite)
-                connu = colle == "tg" or (len(suite) >= 3 and colle in self._vocabulaire)
+                connu = colle == "tg" or (len(suite) >= 3 and (
+                    colle in self._vocabulaire or colle in complements.RACINES or complements.sens_abrege(colle) is not None
+                ))
                 mots.extend([colle] if connu else suite)
                 suite = []
             if not mot:
                 break
             if mot not in self._vocabulaire:
                 mot = next((f for f in _formes_etirees(mot) if f in self._vocabulaire), mot)
+            if mot not in self._vocabulaire and len(mot) >= 4 and not mot.isalpha() and not mot.isdigit():
+                lu = mot.translate(_LEET_TOKEN)  # « m3re », « n1ktmr »
+                if lu in self._vocabulaire or complements.sens_abrege(lu):
+                    mot = lu
             if mot not in self._vocabulaire and len(mot) > 5:
                 lu = mot.translate(_LEET_TOKEN)
                 if not any(e in lu for e in complements.RACINES_EXCEPTIONS):
@@ -526,10 +647,10 @@ class MultilingualModerationDataset:
         if not self.loaded or not isinstance(text, str) or not text.strip():
             return None
 
-        normalized = normalize_message(text)
+        normalized = normalize_message(self._lire_symboles(text))
         if not normalized:
             return None
-        normalized = developper_abreviations(self._corriger(normalized))
+        normalized = developper_abreviations(self._corriger(_EXPRESSIONS_ORDINAIRES_RE.sub("…", normalized)))
         if est_expression_de_jeu(text):
             # Seule l'expression est excusée : « je te baise au foot sale fdp » reste une insulte.
             normalized = " ".join(_BAISE_JEU_RE.sub(" ", normalized).split())
@@ -561,11 +682,28 @@ class MultilingualModerationDataset:
     def _analyser(self, text: str, normalized: str, tokens: tuple[str, ...]) -> ModerationMatch | None:
         # Les motifs les plus précis passent avant le mot isolé. Cela permet aux logs
         # de distinguer réellement une phrase ou un groupe avec des mots intercalés.
+        # 01/01/2027 : dans un long texte, le contexte se lit AUTOUR de la phrase. « exemple »
+        # à l'autre bout, ou une citation au début, excusait tout le reste. Un message court
+        # se lit en entier : « je signale que … il m'a dit … » reste un signalement.
+        long = len(tokens) > _MESSAGE_COURT
+        citee: ModerationMatch | None = None
+        reste = list(tokens)
         for index, token in enumerate(tokens):
             for phrase in self._phrases_by_first.get(token, ()):
-                if tokens[index:index + len(phrase)] == phrase:
-                    confidence, targeted, reason = _context_confidence(normalized, "phrase")
-                    return ModerationMatch("phrase", confidence, targeted, reason)
+                fin = index + len(phrase)
+                if tokens[index:fin] == phrase and phrase not in _PHRASES_ORDINAIRES:
+                    autour = normalized if not long else " ".join(
+                        tokens[max(0, index - _RAYON_CONTEXTE):fin + _RAYON_CONTEXTE]
+                    )
+                    trouvee = ModerationMatch("phrase", *_context_confidence(autour, "phrase"))
+                    if trouvee.confidence >= 0.70:
+                        return trouvee
+                    citee = citee or trouvee
+                    reste[index:fin] = ["…"] * len(phrase)
+        if citee is not None:
+            # La citation mise de côté, une autre insulte du message garde son propre verdict.
+            autre = self._analyser(text, " ".join(reste), tuple(reste))
+            return autre if autre is not None and autre.confidence > citee.confidence else citee
 
         compact = normalized.replace(" ", "")
         for first_character in set(compact):
@@ -610,6 +748,10 @@ class MultilingualModerationDataset:
                     continue
                 if token in _AMBIGUOUS_STANDALONE_TERMS:
                     continue
+                if token in _MOTS_ORDINAIRES and not _DIT_DE_QUELQU_UN_RE.search(
+                    " ".join(tokens[max(0, index - 4):index]) if index is not None else normalized
+                ):
+                    continue
                 if index is None:
                     voisinage = normalized
                 else:
@@ -621,7 +763,10 @@ class MultilingualModerationDataset:
                     targeted, reason = False, "plaisanterie annoncée (« je rigole », « mdr »…)"
                 if token in _TERMES_ORDINAIRES_SAUF_SI_CIBLE and not _attribue_a_quelquun(voisinage):
                     continue
-                if reduit_message:
+                # Dans un long texte sans code, seul un « exemple » ou « je cite » PROCHE excuse.
+                if reduit_message and (not long or "`" in text or any(
+                    marqueur in voisinage for marqueur in _CONTEXT_MARKERS
+                )):
                     candidat = ModerationMatch(
                         "mot_contextuel", min(confidence, 0.30), targeted,
                         "contexte explicatif ou citation probable",

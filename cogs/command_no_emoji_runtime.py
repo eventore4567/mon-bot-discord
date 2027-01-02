@@ -50,8 +50,10 @@ def clean_text(value: object | None, *, fallback: str = "") -> str:
 
 
 def clean_embed(embed: discord.Embed | None) -> discord.Embed | None:
-    if embed is None:
-        return None
+    from utils.panneau_perso import EmbedPerso
+
+    if embed is None or isinstance(embed, EmbedPerso):
+        return embed
     cleaned = embed.copy()
     if cleaned.title is not None:
         cleaned.title = clean_text(cleaned.title, fallback="SentriX")[:256]

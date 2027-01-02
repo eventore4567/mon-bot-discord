@@ -871,6 +871,7 @@ class Ai(commands.Cog, name="Ai"):
         # Il est volontairement en RAM : ce n'est pas une donnée métier et il expire vite.
         self._pending_actions: dict[tuple[int, int], tuple[float, ai_actions.ParsedAction]] = {}
         self._recent_targets: dict[tuple[int, int], tuple[float, int]] = {}
+        self._reponses_attendues: dict[int, tuple[float, int]] = {}  # salon → (expire, personne)
         # Turbo IA : évite de relire la même identité créateur et de retokeniser tout le
         # catalogue de commandes à chaque message naturel.
         self._creator_cache: tuple[float, object | None] | None = None
@@ -1379,6 +1380,39 @@ class Ai(commands.Cog, name="Ai"):
             mention_author=False,
             allowed_mentions=discord.AllowedMentions.none(),
         )
+        self._reponses_attendues[message.channel.id] = (time.monotonic() + 60.0, message.author.id)
+
+    def _repond_a_la_question(self, message: discord.Message) -> bool:
+        """« Humain » écrit juste après « Quel nom… ? », sans répondre ni mentionner : seulement le
+        message suivant de la personne interrogée, s'il ne répond pas à quelqu'un d'autre."""
+        attendues = self.__dict__.get("_reponses_attendues", {})
+        attendue = attendues.get(message.channel.id)
+        if attendue is None or attendue[1] != message.author.id:
+            return False
+        del attendues[message.channel.id]
+        return attendue[0] > time.monotonic() and getattr(message, "reference", None) is None
+
+    def _suite_de_role(self, message: discord.Message, question: str) -> ai_actions.ParsedAction | None:
+        """« donne-le moi » en réponse à SentriX qui vient de nommer UN rôle existant."""
+        cite = getattr(getattr(message, "reference", None), "resolved", None)
+        if cite is None or getattr(getattr(cite, "author", None), "id", None) != getattr(self.bot.user, "id", 0):
+            return None
+        texte = str(getattr(cite, "content", "") or "")
+        cible = ai_actions.suite_role(question, texte)
+        if cible is None:
+            return None
+        noms = re.findall(r"<@&\d{15,22}>", texte) + re.findall(r"\*\*([^*\n]{1,100})\*\*", texte)
+        roles = {role for nom in noms if (role := self._resolve_native_role(message.guild, nom)[0]) is not None}
+        if len(roles) == 1:
+            role = f"<@&{roles.pop().id}>"
+        else:
+            # Rôle annoncé mais jamais créé : l'action le dit, au lieu de redemander une confirmation sans fin.
+            annonces = set(re.findall(r"r[oô]le \*\*([^*\n]{1,100})\*\*", texte, re.IGNORECASE))
+            if roles or len(annonces) != 1:
+                return None
+            role = annonces.pop()
+        slots = {"role": role, **({"target": cible} if cible else {})}
+        return ai_actions.ParsedAction("role.give", slots, 99, "local")
 
     @staticmethod
     def _native_slot_grounded(message: discord.Message, value: object) -> bool:
@@ -1848,14 +1882,14 @@ class Ai(commands.Cog, name="Ai"):
                 await reply("Je n’ai pas pu créer ce salon. Vérifiez mes permissions et la limite de salons.")
             return True
 
-        if intent in {"role.create", "role.color", "role.give", "role.remove"}:
+        if intent in {"role.create", "role.rename", "role.color", "role.give", "role.remove"}:
             if not actor.guild_permissions.manage_roles:
                 await reply("Vous n’avez pas la permission **Gérer les rôles**.")
                 return True
             if not me.guild_permissions.manage_roles:
                 await reply("Il me manque la permission **Gérer les rôles**.")
                 return True
-            if intent == "role.color":
+            if intent in {"role.color", "role.rename"}:
                 role, ambiguous = self._resolve_native_role(guild, str(action.slots.get("role") or ""))
                 if ambiguous:
                     await reply("Plusieurs rôles portent ce nom. Mentionnez directement le rôle.")
@@ -1864,7 +1898,7 @@ class Ai(commands.Cog, name="Ai"):
                     await reply("Je ne trouve pas ce rôle, ou Discord ne permet pas de le modifier.")
                     return True
                 colour = self._parse_native_colour(str(action.slots.get("color") or ""))
-                if colour is None:
+                if intent == "role.color" and colour is None:
                     await reply("Couleur invalide. Utilisez un nom simple comme **rouge** ou un code **#RRGGBB**.")
                     return True
                 if actor.id != guild.owner_id and actor.top_role <= role:
@@ -1874,10 +1908,15 @@ class Ai(commands.Cog, name="Ai"):
                     await reply("Mon rôle SentriX doit être au-dessus du rôle à modifier.")
                     return True
                 try:
+                    if intent == "role.rename":
+                        ancien = role.name
+                        await role.edit(name=str(action.slots["name"])[:100], reason=reason)
+                        await reply(f"Rôle **{ancien}** renommé en **{str(action.slots['name'])[:100]}**.")
+                        return True
                     await role.edit(colour=colour, reason=reason)
                     await reply(f"Couleur de **{role.name}** mise à jour.")
                 except (discord.Forbidden, discord.HTTPException):
-                    await reply("Je n’ai pas pu modifier la couleur de ce rôle.")
+                    await reply("Je n’ai pas pu modifier ce rôle.")
                 return True
 
             if intent == "role.create":
@@ -2305,6 +2344,18 @@ class Ai(commands.Cog, name="Ai"):
         spec = action.spec
         if spec is None:
             return False
+
+        # 01/01/2027 : SentriX demandait le nom du rôle à une personne qui n'a pas le droit d'en
+        # créer. Le refus vient maintenant avant toute question.
+        droit, libelle = ai_actions.DROIT_REQUIS.get(action.intent, (None, ""))
+        if droit and not getattr(getattr(message.author, "guild_permissions", None), droit, False):
+            self._pending_actions.pop(self._pending_key(message), None)
+            await message.reply(
+                ai_actions.refus(libelle),
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return True
 
         # La confirmation vient de ai_actions.exige_confirmation(), pas d'une
         # liste d'intentions écrite ici. Avant, cette condition était
@@ -2916,7 +2967,15 @@ class Ai(commands.Cog, name="Ai"):
             return await self._send_generated_image_natural(message, question)
 
         # 1) Une réponse courte peut compléter une action commencée juste avant.
+        suite = self._suite_de_role(message, question)
+        if suite is not None:
+            self._pending_actions.pop(self._pending_key(message), None)
+            return await self._handle_parsed_action(message, suite, prefix)
         pending = self._take_pending(message)
+        if pending is not None and ai_actions.abandonne(question):
+            self._pending_actions.pop(self._pending_key(message), None)
+            await message.reply("OK, j’oublie.", mention_author=False)
+            return True
         if pending is not None:
             completed = ai_actions.merge_followup(pending, question)
             if completed.slots != pending.slots:
@@ -3073,6 +3132,7 @@ class Ai(commands.Cog, name="Ai"):
         if message.author.bot or not message.guild:
             return
         content = message.content.strip()
+        reponse_attendue = Ai._repond_a_la_question(self, message)
         image_attachments = list(message.attachments)
         pending_key = (message.guild.id, message.channel.id, message.author.id)
         pending = _PENDING_IMAGE_FOLLOWUPS.get(pending_key)
@@ -3149,7 +3209,8 @@ class Ai(commands.Cog, name="Ai"):
             # y répondre continue aussi la conversation (utils/reponses_ia).
             or reponses_ia.est_reponse_ia(referenced)
         )
-        if not mentioned and not name_trigger and not reponse_a_l_ia and not (
+        reponse_attendue = reponse_attendue and bool(content) and not (mentioned or name_trigger or reponse_a_l_ia)
+        if not mentioned and not name_trigger and not reponse_a_l_ia and not reponse_attendue and not (
             image_attachments and (pending or reply_to_bot)
         ):
             return
@@ -3164,9 +3225,11 @@ class Ai(commands.Cog, name="Ai"):
         if await self._channel_blocks_ai(message.guild.id, message.channel.id):
             return
 
+        from utils import ai_conversation
+
         question = content
         if mentioned:
-            question = re.sub(r"<@!?\d+>", "", question, count=1).strip()
+            question = ai_conversation.sans_mention_du_bot(question, bot_id)
         elif name_trigger:
             question = content[name_match.end():].lstrip(" ,:-").strip()
         # Une image postée en réponse à une capture déjà visible est aussi
@@ -3225,6 +3288,8 @@ class Ai(commands.Cog, name="Ai"):
             # Une image à comprendre n'est PAS une commande naturelle.
             if not attachments and await self._invoke_natural_command(message, question, prefix):
                 return
+            if reponse_attendue:
+                return  # ce n'était pas une réponse : SentriX ne s'invite pas dans la discussion
         except Exception:
             # Une action naturelle ne doit JAMAIS disparaître silencieusement : le détail
             # reste dans les logs, mais l'utilisateur reçoit immédiatement une réponse.
@@ -3248,8 +3313,8 @@ class Ai(commands.Cog, name="Ai"):
         # send_sentrix_reply : ne JAMAIS leur passer de nouveaux paramètres.
         # L'image validée circule uniquement dans le contexte de cette tâche.
         images = await _images_from_discord_attachments(attachments)
+        question = ai_conversation.mentions_en_pseudos(question, message)
         token = _PASSIVE_IMAGE_CONTEXT.set(tuple(images))
-        from utils import ai_conversation
         jeton_salon = ai_conversation.CONTEXTE_SALON.set("")
         try:
             async with message.channel.typing():

@@ -83,10 +83,7 @@ ALL_ERROR_CODES = frozenset({
 
 ERROR_MESSAGES = {
     ERROR_NO_KEY: "Aucune clé OpenAI n'est configurée sur ce bot. Contactez un administrateur.",
-    ERROR_SENSITIVE_CONTENT: (
-        "Cette demande n’est pas autorisée. SentriX accepte uniquement les questions générales "
-        "sur le corps humain, par exemple le rôle du nez, des bras, du cœur ou des poumons."
-    ),
+    ERROR_SENSITIVE_CONTENT: "Ça, je n'y touche pas 😅 Demande-moi autre chose.",
     ERROR_CYBER_POLICY: (
         "🚫 Cette demande a été bloquée par le système de sécurité d'OpenAI (elle ressemble "
         "à une demande de cybersécurité offensive / piratage). Si ta demande concernait la "

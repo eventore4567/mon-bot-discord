@@ -141,25 +141,37 @@ def test_ia_indisponible_le_classement_par_nom_s_applique(monkeypatch):
     assert asyncio.run(cp.ai_reclassify(s, plan)) == {}
 
 
-def test_le_panneau_du_reglement_a_une_banniere_et_repart_sans_si_refuse(monkeypatch):
+def test_le_panneau_du_reglement_repart_sans_son_image_si_elle_est_refusee(tmp_path):
+    """Mis à jour le 01/01/2027 : le règlement est publié en grand panneau, avec l'image
+    choisie par le serveur en haut (plus de bannière SentriX imposée). La garantie reste
+    la même : une image refusée par Discord ne fait jamais manquer le règlement."""
+    from database.db import Database
+
     envois = []
 
     class _Salon:
         id = 10
 
         async def send(self, **kwargs):
-            envois.append({**kwargs, "image": kwargs["embed"].image.url})
-            if "file" in kwargs:
+            envois.append(str(kwargs["view"].to_components()))
+            if "https://a.b/r.png" in envois[-1]:
                 raise discord.HTTPException(SimpleNamespace(status=400, reason="Bad"), "image refusée")
             return SimpleNamespace(id=99)
 
-    monkeypatch.setattr(rules, "_rules_banner_file", lambda: discord.File(__file__, filename=rules._RULES_BANNER_NAME))
-    guild = SimpleNamespace(id=1, get_channel=lambda _i: None)
-    bot = SimpleNamespace(get_cog=lambda _n: None)
-    publie = asyncio.run(rules._publish_public_panel(
-        bot, guild, _Salon(), rules="Respect", image_url="",
-        previous_channel_id=None, message_id=None,
-    ))
-    assert publie.id == 99
-    assert envois[0]["image"] == f"attachment://{rules._RULES_BANNER_NAME}"
-    assert "file" not in envois[1] and not envois[1]["image"]
+    async def publier(image_url):
+        db = Database(str(tmp_path / "t.db"))
+        await db.connect()
+        try:
+            return await rules._publish_public_panel(
+                SimpleNamespace(get_cog=lambda _n: None, db=db),
+                SimpleNamespace(id=1, get_channel=lambda _i: None), _Salon(), rules="Respect",
+                image_url=image_url, previous_channel_id=None, message_id=None,
+            )
+        finally:
+            await db.close()
+
+    assert asyncio.run(publier("https://a.b/r.png")).id == 99
+    assert len(envois) == 2 and "a.b" not in envois[1] and "Respect" in envois[1]
+    envois.clear()
+    asyncio.run(publier(""))
+    assert len(envois) == 1 and "media" not in envois[0]   # rien de configuré : aucune image
