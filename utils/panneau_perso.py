@@ -14,6 +14,8 @@ import discord
 MAX_TEXTE = 4000  # limite Discord, tous les blocs de texte d'un message réunis
 MARQUE = 20270101  # « id » du cadre : reconnaît nos panneaux parmi les messages du bot
 MARQUE_CHAMPS = MARQUE * 10  # le bloc des champs, pour les rouvrir un par un ; loin des id que Discord numérote
+MARQUE_PIED = MARQUE_CHAMPS + 1
+MARQUE_TEXTE_FINAL = MARQUE_CHAMPS + 2
 FIN_CHAMP = "\u2063\n"  # caractère invisible : un « ### » écrit dans un champ n'en crée pas un autre
 MAX_COMPOSANTS = 40  # par message, boutons et traits compris
 
@@ -112,7 +114,14 @@ def panneau(
     for index, bloc in enumerate(blocs):
         if index:
             boite.add_item(discord.ui.Separator())
-        bloc = _Texte(bloc, id=MARQUE_CHAMPS if bloc is rubriques else None)
+        identifiant = MARQUE_CHAMPS if bloc is rubriques else None
+        if pied and index == len(blocs) - 1:
+            identifiant = MARQUE_PIED
+        elif not pied and index == len(blocs) - 1 - bool(rubriques):
+            if identifiant is None and bloc.startswith("-# ") and "\n" not in bloc:
+                # Ne pas confondre une note écrite dans la description et le pied.
+                identifiant = MARQUE_TEXTE_FINAL
+        bloc = _Texte(bloc, id=identifiant)
         if vignette and not index:
             boite.add_item(discord.ui.Section(bloc, accessory=discord.ui.Thumbnail(vignette)))
         else:
@@ -149,8 +158,16 @@ def relire(message: Any) -> dict[str, Any] | None:
         "buttons": [], "fields": [], "title": None, "footer_text": None, "image_url": None, "thumbnail_url": None,
     }
     blocs: list[str] = []
+    fin_marquee = False
 
     def noter(bloc: Any) -> None:
+        nonlocal fin_marquee
+        if bloc.id == MARQUE_PIED:
+            lu["footer_text"] = bloc.content.removeprefix("-# ")
+            fin_marquee = True
+            return
+        if bloc.id == MARQUE_TEXTE_FINAL:
+            fin_marquee = True
         if bloc.id != MARQUE_CHAMPS:
             blocs.append(bloc.content)
             return
@@ -172,7 +189,7 @@ def relire(message: Any) -> dict[str, Any] | None:
                 {"label": b.label or "", "emoji": str(b.emoji) if b.emoji else None, "url": b.url, "style": "link"}
                 for b in c.children if getattr(b, "url", None)
             ]
-    if blocs and blocs[-1].startswith("-# ") and "\n" not in blocs[-1]:
+    if not fin_marquee and blocs and blocs[-1].startswith("-# ") and "\n" not in blocs[-1]:
         lu["footer_text"] = blocs.pop()[3:]
     texte = "\n---\n".join(blocs)
     grand = re.match(r"(?:\*\*([^\n]{1,256})\*\*\n)?# ([^\n]{1,256})(?:\n|$)", texte)
